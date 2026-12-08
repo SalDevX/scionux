@@ -17,7 +17,7 @@ A tiling session for DevOS on the MacBook, modelled on Omarchy's hotkeys, themes
 | `picker/` | The dwm session's theme and background pickers, Omarchy's image carousel, in C; its sizes are in `picker/config.h` |
 | `polkit/` | The dwm session's password dialog for administrator actions, Omarchy's, in C, in place of polkit-gnome's; its sizes and text are in `polkit/config.h` |
 | `osd/` | The dwm session's on-screen display for volume and brightness, Omarchy's, in C; its sizes and glyphs are in `osd/config.h` |
-| `network/` | The bar's network panel, Omarchy's, in C: being written (phase 2); `devos-network --demo` shows it with invented networks. Its sizes are in `network/config.h` |
+| `network/` | The bar's network panel, Omarchy's, in C on NetworkManager (libnm); the bar's network button opens it through `devos-panel network`. `devos-network --demo` shows it with invented networks. Its sizes are in `network/config.h` |
 | `panel/` | The bar's drop-down panels (audio, network, Bluetooth, power, calendar), Omarchy's, in Python and GTK 3 |
 | `dwlb/` | The dwl session's bar, built from source (cloned) |
 | `folio/` | Folio, Omarchy's file manager, built from source (cloned); `session/devos-files` runs it |

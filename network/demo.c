@@ -157,6 +157,7 @@ dstart(void)
 	net.havestats = 1;
 	snprintf(net.bandsel, sizeof net.bandsel, "auto");
 	snprintf(net.dns, sizeof net.dns, "DHCP");
+	snprintf(net.portaluri, sizeof net.portaluri, "http://example.com/");
 	connectedto("Lighthouse");
 	if (state && !strcmp(state, "portal")) {
 		connectedto("Harbour Library");
@@ -257,4 +258,10 @@ dsetdns(const char *provider)
 	netchanged();
 }
 
-const Backend demo = { dstart, dopen, dconnect, ddisconnect, dforget, dsetwifi, dsetband, dsetdns };
+static void
+dsecret(void (*cb)(const char *, const char *, const char *, int, const char *))
+{
+	cb(net.name, "WPA", "correct horse battery staple", 0, NULL);
+}
+
+const Backend demo = { dstart, dopen, dconnect, ddisconnect, dforget, dsetwifi, dsetband, dsetdns, dsecret };

@@ -43,6 +43,8 @@ typedef struct {
 	int nbands;
 	char pendingband[8];         /* asked for and not yet in place */
 
+	char portaluri[256];         /* the page a portal redirects to its login */
+
 	char dns[16];                /* DHCP, Cloudflare, Google, AliDNS or Custom */
 	char pendingdns[16];
 
@@ -71,6 +73,11 @@ typedef struct {
 	void (*setwifi)(int on);
 	void (*setband)(const char *band);
 	void (*setdns)(const char *provider);
+	/* the connected network's saved secret for its QR code: cb gets the
+	 * SSID, "WPA", "WEP" or "nopass", the password, whether it's hidden, or
+	 * an error with the rest NULL */
+	void (*secret)(void (*cb)(const char *ssid, const char *type, const char *password, int hidden,
+	                          const char *error));
 } Backend;
 
 extern const Backend demo, nm;

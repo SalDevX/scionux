@@ -6,19 +6,20 @@ bar (bar/devos-bar) under the button that opened them.
 x is where along the bar to open, which devos-bar passes in DEVOS_BAR_X;
 without either, the panel opens under the pointer. One panel is open at a
 time: opening another closes it, and opening the same one again just
-closes it."""
+closes it.
+
+A panel rewritten in C (phase 2: network/devos-network) takes its slot here
+when it's built: this script keeps the one-at-a-time rule and execs it,
+before loading GTK, so the C panel doesn't wait on Python's start."""
 
 import os
 import signal
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-
-import common  # noqa: E402  (asks for GTK 3 before anything loads it)
-from gi.repository import Gdk, Gtk  # noqa: E402
-
+HERE = os.path.dirname(os.path.realpath(__file__))
 PANELS = {"audio": "audio", "network": "network", "bluetooth": "bluetooth",
           "power": "power", "calendar": "calendar_panel"}
+NATIVE = {"network": os.path.join(HERE, "..", "network", "devos-network")}
 PIDFILE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "devos-panel.pid")
 
 
@@ -28,7 +29,8 @@ def running():
         pid, kind = open(PIDFILE).read().split()
         pid = int(pid)
         with open(f"/proc/{pid}/cmdline", "rb") as f:
-            if b"devos-panel" not in f.read():
+            cmdline = f.read()
+            if b"devos-panel" not in cmdline and b"devos-network" not in cmdline:
                 return None
         return pid, kind
     except (OSError, ValueError):
@@ -46,6 +48,18 @@ def main():
         os.kill(other[0], signal.SIGTERM)
         if other[1] == kind:
             return 0
+
+    native = NATIVE.get(kind)
+    if native and os.access(native, os.X_OK):
+        with open(PIDFILE, "w") as f:
+            f.write(f"{os.getpid()} {kind}\n")
+        x = sys.argv[2:3] or ([os.environ["DEVOS_BAR_X"]] if os.environ.get("DEVOS_BAR_X") else [])
+        os.execv(native, [native] + x)
+
+    sys.path.insert(0, HERE)
+    global common, Gdk, Gtk
+    import common  # noqa: E402  (asks for GTK 3 before anything loads it)
+    from gi.repository import Gdk, Gtk  # noqa: E402
 
     if len(sys.argv) > 2:
         x = int(sys.argv[2])

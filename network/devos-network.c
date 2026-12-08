@@ -19,9 +19,11 @@
 #include <glib.h>
 #include <glib-unix.h>
 #include <math.h>
+#include <qrencode.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "devos.h"
 #include "net.h"
@@ -95,6 +97,16 @@ static int phrase;
 static double switchon = -1;          /* the Wi-Fi switch's knob, sliding */
 static struct timespec switchfrom;
 
+/* the QR code overlay (Omarchy's wifiqr panel): the window covers the
+ * monitor while it shows */
+enum { QR_OFF, QR_LOADING, QR_SHOWN, QR_FAILED };
+static int qrstate;
+static QRcode *qr;
+static char qrssid[sizeof net.name], qrpass[256], qrerror[128];
+static int qrsecured, qrreveal;
+static DvRect qrpassbox, qrcontent;
+static int monx, mony, monw, monh;
+
 static int tiphit = -1;               /* the hit whose tooltip shows */
 static guint tipid;
 
@@ -161,10 +173,20 @@ canshare(void)
 	return net.kind == KIND_WIFI && w && w->known && w->security != SEC_EAP;
 }
 
+/* Omarchy's speed test needs its own client; the button shows only with
+ * devos-network-speedtest on PATH. */
 static int
 canspeed(void)
 {
-	return *net.iface != '\0';
+	static int have = -1;
+	char *p;
+
+	if (have < 0) {
+		p = g_find_program_in_path("devos-network-speedtest");
+		have = p != NULL;
+		g_free(p);
+	}
+	return have && *net.iface != '\0';
 }
 
 static int
@@ -545,13 +567,14 @@ details(cairo_t *cr, double y, int draw)
 		v1 = fmax(v1, dv_textwidth(cr, font, values[i], DV_BODYSMALL, PANGO_WEIGHT_NORMAL) + 1);
 		v2 = fmax(v2, dv_textwidth(cr, font, values[i + 1], DV_BODYSMALL, PANGO_WEIGHT_NORMAL) + 1);
 	}
-	/* past that, the gap before the second pair gives up to 12px before
-	 * anything is cut: an address shouldn't lose its last digits for two */
+	/* past that, the three gaps give way, down to 8px each, before
+	 * anything is cut: the values are right-aligned, so a gap is only air,
+	 * and an address shouldn't lose its last digits to it */
 	gap = 20;
-	extra = (cw - l1 - v1 - l2 - v2 - 3 * 20) / 2;
+	extra = (cw - l1 - v1 - l2 - v2 - 3 * gap) / 2;
 	if (extra < 0) {
-		gap = fmax(8, 20 + 2 * extra);
-		extra = (cw - l1 - v1 - l2 - v2 - 2 * 20 - gap) / 2;
+		gap = fmax(8, gap + 2 * extra / 3);
+		extra = (cw - l1 - v1 - l2 - v2 - 3 * gap) / 2;
 	}
 	v1 += extra;
 	v2 += extra;
@@ -559,10 +582,10 @@ details(cairo_t *cr, double y, int draw)
 		double ry = y + (i / 2) * (rowh + DV_LABELGAP);
 
 		vw = i % 2 ? v2 : v1;
-		x = ox + (i % 2 ? l1 + v1 + 20 + gap : 0);
+		x = ox + (i % 2 ? l1 + v1 + 2 * gap : 0);
 		dv_rgba(cr, theme.fg, 0.6);
 		dv_label(cr, font, labels[i], DV_BODYSMALL, PANGO_WEIGHT_NORMAL, x, ry, 0, DV_LEFT);
-		x += (i % 2 ? l2 : l1) + 20 + vw;
+		x += (i % 2 ? l2 : l1) + gap + vw;
 		dv_rgba(cr, i < 2 && lossy ? theme.urgent : theme.fg, 1);
 		dv_label(cr, font, values[i], DV_BODYSMALL, PANGO_WEIGHT_NORMAL, x, ry, vw, DV_RIGHT);
 		if (i >= 6 && strcmp(values[i], "--"))
@@ -953,11 +976,17 @@ resize(void)
 	}
 }
 
+static void drawqr(void);
+
 static void
 draw(void)
 {
 	cairo_t *cr;
 
+	if (qrstate != QR_OFF) {
+		drawqr();
+		return;
+	}
 	resize();
 	cr = context(surface);
 	cairo_push_group(cr);
@@ -1005,6 +1034,151 @@ redraw(void)
 {
 	if (!redrawid)
 		redrawid = g_idle_add(redrawnow, NULL);
+}
+
+/* ------------------------------------------------------------------- QR */
+
+/* WIFI: payload's escaping (omarchy-network-qr's escape_wifi_qr) */
+static void
+qrescape(GString *g, const char *v)
+{
+	for (; *v; v++) {
+		if (strchr("\\;,:", *v))
+			g_string_append_c(g, '\\');
+		g_string_append_c(g, *v);
+	}
+}
+
+static void
+gotsecret(const char *ssid, const char *type, const char *password, int hidden, const char *error)
+{
+	GString *g;
+
+	if (qrstate == QR_OFF)
+		return;
+	if (error || !ssid) {
+		qrstate = QR_FAILED;
+		snprintf(qrerror, sizeof qrerror, "%s", error ? error : "Could not generate the Wi-Fi QR code");
+		redraw();
+		return;
+	}
+	g = g_string_new("WIFI:T:");
+	g_string_append(g, type);
+	g_string_append(g, ";S:");
+	qrescape(g, ssid);
+	g_string_append(g, ";P:");
+	qrescape(g, password);
+	g_string_append(g, ";");
+	if (hidden)
+		g_string_append(g, "H:true;");
+	g_string_append(g, ";");
+	/* qrencode's defaults, as the CLI omarchy-network-qr runs */
+	qr = QRcode_encodeString(g->str, 0, QR_ECLEVEL_L, QR_MODE_8, 1);
+	memset(g->str, 0, g->len);
+	g_string_free(g, TRUE);
+	snprintf(qrssid, sizeof qrssid, "%s", ssid);
+	snprintf(qrpass, sizeof qrpass, "%s", password);
+	qrsecured = strcmp(type, "nopass") != 0;
+	qrstate = qr ? QR_SHOWN : QR_FAILED;
+	if (!qr)
+		snprintf(qrerror, sizeof qrerror, "Could not generate the Wi-Fi QR code");
+	redraw();
+}
+
+static void
+showqr(void)
+{
+	qrstate = QR_LOADING;
+	qrreveal = 0;
+	tiphit = -1;
+	dv_xmonitor(dpy, screen, &monx, &mony, &monw, &monh);
+	XMoveResizeWindow(dpy, win, monx, mony, monw, monh);
+	cairo_xlib_surface_set_size(surface, monw, monh);
+	backend->secret(gotsecret);
+	redraw();
+}
+
+/* The overlay: a scrim over the screen and, in the middle, the network's
+ * name, the code on white, how to use it and the password on a click. */
+static void
+drawqr(void)
+{
+	static const double white[3] = { 1, 1, 1 }, red[3] = { 1, 0x6b / 255.0, 0x6b / 255.0 };
+	cairo_t *cr = context(surface);
+	char name[sizeof qrssid];
+	double y, h = 0, w, th = dv_textheight(cr, font, DV_BODYSMALL), ch = dv_textheight(cr, font, DV_CAPTION);
+	int margin = 4, n = qr ? qr->width + 2 * margin : 0, module = n ? (int)fmax(4, floor(240.0 / n)) : 0;
+	int i, j;
+	PangoLayout *l;
+	PangoAttrList *attrs;
+
+	snprintf(name, sizeof name, "%s", *qrssid ? qrssid : *net.name ? net.name : "Wi-Fi");
+	upper(name);
+	cairo_push_group(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_rgba(cr, 0, 0, 0, 0.78);
+	cairo_paint(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+
+	/* the column's height, to centre it: spacing 16 between what shows */
+	h = ch;
+	if (qrstate == QR_SHOWN)
+		h += 16 + n * module + 16 + th + (qrsecured ? 16 + th : 0);
+	else
+		h += 16 + th;
+	y = round((monh - h) / 2);
+	qrcontent = (DvRect){ monw / 2.0 - 170, y, 340, h };
+
+	l = dv_text(cr, font, name, DV_CAPTION, PANGO_WEIGHT_BOLD);
+	attrs = pango_attr_list_new();
+	pango_attr_list_insert(attrs, pango_attr_letter_spacing_new(2 * PANGO_SCALE));
+	pango_layout_set_attributes(l, attrs);
+	pango_attr_list_unref(attrs);
+	pango_layout_set_width(l, 320 * PANGO_SCALE);
+	pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
+	pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
+	dv_rgba(cr, white, 0.55);
+	cairo_move_to(cr, monw / 2.0 - 160, y);
+	pango_cairo_show_layout(cr, l);
+	g_object_unref(l);
+	y += ch + 16;
+
+	if (qrstate == QR_LOADING || qrstate == QR_FAILED) {
+		dv_rgba(cr, qrstate == QR_FAILED ? red : white, qrstate == QR_FAILED ? 1 : 0.55);
+		dv_label(cr, font, qrstate == QR_FAILED ? qrerror : "Generating QR code…", DV_BODYSMALL,
+		         PANGO_WEIGHT_NORMAL, monw / 2.0, y, 320, DV_CENTER);
+	} else {
+		double x0 = round(monw / 2.0 - n * module / 2.0);
+
+		dv_roundrect(cr, x0, y, n * module, n * module, DV_RADIUS);
+		cairo_set_source_rgb(cr, 1, 1, 1);
+		cairo_fill(cr);
+		cairo_set_source_rgb(cr, 0x11 / 255.0, 0x11 / 255.0, 0x11 / 255.0);
+		for (i = 0; i < qr->width; i++)
+			for (j = 0; j < qr->width; j++)
+				if (qr->data[i * qr->width + j] & 1)
+					cairo_rectangle(cr, x0 + (j + margin) * module, y + (i + margin) * module, module, module);
+		cairo_fill(cr);
+		y += n * module + 16;
+		dv_rgba(cr, white, 0.55);
+		dv_label(cr, font, "Scan to join this network", DV_BODYSMALL, PANGO_WEIGHT_NORMAL, monw / 2.0, y, 320,
+		         DV_CENTER);
+		y += th + 16;
+		if (qrsecured) {
+			const char *t = qrreveal ? qrpass : "Show password";
+
+			w = fmin(320, dv_textwidth(cr, font, t, DV_BODYSMALL, PANGO_WEIGHT_NORMAL));
+			dv_rgba(cr, white, qrreveal ? 1 : 0.6);
+			dv_label(cr, font, t, DV_BODYSMALL, PANGO_WEIGHT_NORMAL, monw / 2.0, y, 320, DV_CENTER);
+			qrpassbox = (DvRect){ monw / 2.0 - w / 2, y, w, th };
+		}
+	}
+	cairo_pop_group_to_source(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	cairo_surface_flush(surface);
+	XFlush(dpy);
 }
 
 /* ---------------------------------------------------------------- actions */
@@ -1136,15 +1310,43 @@ run(const char *cmd)
 }
 
 static void
+reaped(GPid pid, gint status, gpointer data)
+{
+	g_spawn_close_pid(pid);
+}
+
+/* left to xsel, which keeps serving the clipboard after we close */
+static void
 copy(const char *text)
 {
-	char *quoted = g_shell_quote(text), *cmd = g_strdup_printf("sh -c 'printf %%s %s | xclip -selection clipboard'",
-	                                                            quoted);
+	char *argv[] = { "xsel", "--clipboard", "--input", NULL };
+	GError *err = NULL;
+	GPid pid;
+	int in;
 
-	/* left to xclip, which keeps the selection after we close */
-	run(cmd);
-	g_free(cmd);
-	g_free(quoted);
+	if (!g_spawn_async_with_pipes(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL,
+	                              &pid, &in, NULL, NULL, &err)) {
+		fprintf(stderr, "devos-network: %s\n", err->message);
+		g_error_free(err);
+		return;
+	}
+	if (write(in, text, strlen(text)) < 0)
+		perror("devos-network: xsel");
+	close(in);
+	g_child_watch_add(pid, reaped, NULL);
+}
+
+static void quit(void);
+
+/* The portal's login: NM's check page in the browser, which the portal
+ * redirects; the panel steps aside. */
+static void
+openportal(void)
+{
+	char *argv[] = { "xdg-open", net.portaluri, NULL };
+
+	g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+	quit();
 }
 
 static void
@@ -1167,7 +1369,7 @@ activate(void)
 		int qr = canshare() ? 0 : -1, speed = canspeed() ? canshare() : -1;
 
 		if (headerindex == qr)
-			run("devos-network-qr");
+			showqr();
 		else if (headerindex == speed)
 			run("devos-network-speedtest");
 		else
@@ -1175,7 +1377,7 @@ activate(void)
 		break;
 	}
 	case S_PORTAL:
-		run("devos-network-portal");
+		openportal();
 		break;
 	case S_BAND:
 		if (bandauto)
@@ -1353,6 +1555,11 @@ keypress(XKeyEvent *e)
 	int busy = net.action == ACT_CONNECT && !strcmp(net.actionssid, promptssid);
 
 	text[len > 0 ? len : 0] = '\0';
+	if (qrstate != QR_OFF) {
+		if (sym == XK_Escape)
+			quit();
+		return;
+	}
 	if (promptopen && !busy && !failshown) {
 		promptkey(sym, text, len, e->state);
 		redraw();
@@ -1418,8 +1625,12 @@ hitat(double x, double y)
 static void
 motion(double x, double y)
 {
-	int i = hitat(x, y), hc;
+	int i, hc;
 	Hit *h;
+
+	if (qrstate != QR_OFF)
+		return;
+	i = hitat(x, y);
 
 	px = x, py = y;
 	if (i != tiphit) {
@@ -1469,6 +1680,15 @@ press(XButtonEvent *e)
 	int i;
 	Hit *h;
 
+	if (qrstate != QR_OFF) {
+		/* the password shows on a click; the content takes clicks; the
+		 * scrim closes */
+		if (qrstate == QR_SHOWN && qrsecured && dv_in(qrpassbox, e->x, e->y))
+			qrreveal = !qrreveal, redraw();
+		else if (!dv_in(qrcontent, e->x, e->y))
+			quit();
+		return;
+	}
 	if (e->x < 0 || e->y < 0 || e->x >= width || e->y >= winh) {
 		quit();
 		return;
@@ -1485,7 +1705,7 @@ press(XButtonEvent *e)
 	h = &hits[i];
 	switch (h->kind) {
 	case H_QR:
-		run("devos-network-qr");
+		showqr();
 		break;
 	case H_SPEED:
 		run("devos-network-speedtest");
@@ -1494,7 +1714,7 @@ press(XButtonEvent *e)
 		togglewifi();
 		break;
 	case H_PORTAL:
-		run("devos-network-portal");
+		openportal();
 		break;
 	case H_COPYIP:
 		copy(net.ip);
