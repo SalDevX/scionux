@@ -48,6 +48,7 @@
 #include <librsvg/rsvg.h>
 #include <pango/pangocairo.h>
 
+#include "devos.h"
 #include "config.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
@@ -104,22 +105,16 @@ struct Icon { char *key; cairo_surface_t *surface; int mono; Icon *next; };
 typedef struct Launch Launch;
 struct Launch { char *key; double until; int nwins; Launch *next; };
 
-typedef struct { char *path; int size, min, max, type; } IconDir; /* type: 0 fixed, 1 scalable, 2 threshold */
-typedef struct { char *name; char *bases[MAXDIRS]; int nbases; IconDir *dirs; int ndirs; } Theme;
 
 static Display *dpy;
-static int screen, sw, sh, depth, composited;
+static int screen, sw, sh, composited;
 static Window root, dockwin, zonewin;
-static Visual *visual;
-static Colormap colormap;
+static DvVisual vis;
 static Atom atom[AtomLast];
 
 static Entry *entries;
 static char *appdirs[MAXDIRS];
 static int nappdirs;
-static Theme themes[8];
-static int nthemes;
-static char owndir[PATH_MAX]; /* the dock's icons/, ahead of the theme */
 static Icon *icons;
 static Launch *launches;
 
@@ -134,7 +129,7 @@ static int visibility = VisAuto;
 
 static long curdesk, placeddesk = -1;
 static Window active;
-static double bg[3] = { 0.10, 0.11, 0.15 }, fg[3] = { 0.88, 0.88, 0.88 }, accent[3] = { 0.2, 0.8, 1.0 };
+static DvTheme theme;
 
 /* What is on screen */
 static int occupied, fullscreen, autohide, revealed, shown;
@@ -295,39 +290,11 @@ getcardinal(Window w, Atom a, long def)
 
 /* --------------------------------------------------------------- the theme */
 
-static void
-parsehex(const char *s, double rgb[3])
-{
-	unsigned int r, g, b;
 
-	if (s[0] == '#' && sscanf(s + 1, "%2x%2x%2x", &r, &g, &b) == 3) {
-		rgb[0] = r / 255.0;
-		rgb[1] = g / 255.0;
-		rgb[2] = b / 255.0;
-	}
-}
-
-/* dwm's colours, which devos-theme renders from the theme: its background
- * and foreground are the theme's, and the selected background its accent. */
 static void
 loadcolors(void)
 {
-	char path[PATH_MAX], name[32], value[32];
-	const char *home = getenv("HOME");
-	FILE *f;
-
-	snprintf(path, sizeof path, "%s/.local/state/devos/theme/dwm-colors", home ? home : "");
-	if (!(f = fopen(path, "r")))
-		return;
-	while (fscanf(f, "%31s %31s", name, value) == 2) {
-		if (!strcmp(name, "normbg"))
-			parsehex(value, bg);
-		else if (!strcmp(name, "normfg"))
-			parsehex(value, fg);
-		else if (!strcmp(name, "selbg"))
-			parsehex(value, accent);
-	}
-	fclose(f);
+	dv_themeload(&theme);
 }
 
 /* ------------------------------------------------------------ desktop files */
@@ -590,188 +557,27 @@ matchentry(const char *class, const char *instance)
 
 /* -------------------------------------------------------------------- icons */
 
-static int
-distance(IconDir *d, int want)
-{
-	switch (d->type) {
-	case 1:
-		return want < d->min ? d->min - want : want > d->max ? want - d->max : 0;
-	case 2:
-		return want < d->min ? d->min - want : want > d->max ? want - d->max : 0;
-	default:
-		return abs(d->size - want);
-	}
-}
 
-/* Reads a theme's index.theme: its folders, and the themes it inherits from,
- * which are added after it. */
-static void
-addtheme(const char *name, char **bases, int nbases)
-{
-	char path[PATH_MAX], line[8192], section[512] = "", inherits[1024] = "", *eq, *k, *v, *tok, *save;
-	char **dirnames = NULL;
-	int ndirnames = 0, i, j, threshold = 2;
-	struct stat st;
-	Theme *t;
-	FILE *f = NULL;
 
-	for (i = 0; i < nthemes; i++)
-		if (!strcmp(themes[i].name, name))
-			return;
-	if (nthemes == (int)LENGTH(themes))
-		return;
-	t = &themes[nthemes];
-	memset(t, 0, sizeof *t);
-	for (i = 0; i < nbases; i++) {
-		snprintf(path, sizeof path, "%s/%s", bases[i], name);
-		if (stat(path, &st) || !S_ISDIR(st.st_mode))
-			continue;
-		t->bases[t->nbases++] = xstrdup(path);
-		if (!f) {
-			snprintf(path, sizeof path, "%s/%s/index.theme", bases[i], name);
-			f = fopen(path, "r");
-		}
-	}
-	if (!t->nbases)
-		return;
-	t->name = xstrdup(name);
-	nthemes++;
-	if (!f)
-		return;
 
-	while (fgets(line, sizeof line, f)) {
-		k = trim(line);
-		if (*k == '[') {
-			snprintf(section, sizeof section, "%.*s", (int)strcspn(k + 1, "]"), k + 1);
-			for (i = 0, j = -1; i < ndirnames && j < 0; i++)
-				if (!strcmp(dirnames[i], section))
-					j = i;
-			if (j >= 0) {
-				t->dirs = realloc(t->dirs, (t->ndirs + 1) * sizeof *t->dirs);
-				memset(&t->dirs[t->ndirs], 0, sizeof *t->dirs);
-				t->dirs[t->ndirs].path = xstrdup(section);
-				t->dirs[t->ndirs].min = t->dirs[t->ndirs].max = -1;
-				t->ndirs++;
-				threshold = 2;
-			}
-			continue;
-		}
-		if (!(eq = strchr(k, '=')))
-			continue;
-		*eq = '\0';
-		k = trim(k);
-		v = trim(eq + 1);
-		if (!strcmp(section, "Icon Theme")) {
-			if (!strcmp(k, "Directories")) {
-				for (tok = strtok_r(v, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
-					dirnames = realloc(dirnames, (ndirnames + 1) * sizeof *dirnames);
-					dirnames[ndirnames++] = xstrdup(trim(tok));
-				}
-			} else if (!strcmp(k, "Inherits")) {
-				snprintf(inherits, sizeof inherits, "%s", v);
-			}
-			continue;
-		}
-		if (!t->ndirs || strcmp(t->dirs[t->ndirs - 1].path, section))
-			continue;
-		IconDir *d = &t->dirs[t->ndirs - 1];
-		if (!strcmp(k, "Size"))
-			d->size = atoi(v);
-		else if (!strcmp(k, "MinSize"))
-			d->min = atoi(v);
-		else if (!strcmp(k, "MaxSize"))
-			d->max = atoi(v);
-		else if (!strcmp(k, "Threshold"))
-			threshold = atoi(v);
-		else if (!strcmp(k, "Scale") && atoi(v) > 1)
-			d->size = -1000; /* for scaled screens; never the closest */
-		else if (!strcmp(k, "Type"))
-			d->type = !strcmp(v, "Scalable") ? 1 : !strcmp(v, "Threshold") ? 2 : 0;
-		if (d->type == 2) {
-			d->min = d->size - threshold;
-			d->max = d->size + threshold;
-		}
-	}
-	fclose(f);
-	for (i = 0; i < t->ndirs; i++) {
-		if (t->dirs[i].min < 0)
-			t->dirs[i].min = t->dirs[i].size;
-		if (t->dirs[i].max < 0)
-			t->dirs[i].max = t->dirs[i].size;
-	}
-	for (i = 0; i < ndirnames; i++)
-		free(dirnames[i]);
-	free(dirnames);
-	for (tok = strtok_r(inherits, ",", &save); tok; tok = strtok_r(NULL, ",", &save))
-		addtheme(trim(tok), bases, nbases);
-}
-
-/* The icon theme GTK apps use: GTK's own settings, then Xfce's. */
-static void
-icontheme(char *out, size_t n)
-{
-	char path[PATH_MAX], line[1024], *p, *q;
-	const char *home = getenv("HOME");
-	const char *files[] = { ".config/gtk-3.0/settings.ini", ".gtkrc-2.0",
-		".config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml" };
-	unsigned int i;
-	FILE *f;
-
-	*out = '\0';
-	for (i = 0; i < LENGTH(files) && !*out; i++) {
-		snprintf(path, sizeof path, "%s/%s", home ? home : "", files[i]);
-		if (!(f = fopen(path, "r")))
-			continue;
-		while (fgets(line, sizeof line, f) && !*out) {
-			if ((p = strstr(line, "gtk-icon-theme-name")) && (p = strchr(p, '='))) {
-				p = trim(p + 1);
-				p += *p == '"';
-				p[strcspn(p, "\"\n")] = '\0';
-				snprintf(out, n, "%s", p);
-			} else if (strstr(line, "\"IconThemeName\"") && (p = strstr(line, "value=\""))) {
-				p += 7;
-				if ((q = strchr(p, '"')))
-					*q = '\0';
-				snprintf(out, n, "%s", p);
-			}
-		}
-		fclose(f);
-	}
-}
-
+/* Our own drawing of an app the theme has no silhouette for, by its icon
+ * name, in icons/ beside the binary: kept here, as the app's own install
+ * would undo a desktop file's. */
 static void
 setupicons(void)
 {
-	char *bases[MAXDIRS], path[PATH_MAX], name[256], *dirs, *tok, *save, *p;
-	const char *home = getenv("HOME"), *datahome = getenv("XDG_DATA_HOME"), *datadirs = getenv("XDG_DATA_DIRS");
-	int n = 0;
-	ssize_t n2;
+	char path[PATH_MAX], *p;
+	ssize_t n;
 
-	snprintf(path, sizeof path, "%s/.icons", home ? home : "");
-	bases[n++] = xstrdup(path);
-	if (datahome && *datahome)
-		snprintf(path, sizeof path, "%s/icons", datahome);
-	else
-		snprintf(path, sizeof path, "%s/.local/share/icons", home ? home : "");
-	bases[n++] = xstrdup(path);
-	dirs = xstrdup(datadirs && *datadirs ? datadirs : "/usr/local/share:/usr/share");
-	for (tok = strtok_r(dirs, ":", &save); tok && n < MAXDIRS; tok = strtok_r(NULL, ":", &save)) {
-		snprintf(path, sizeof path, "%s/icons", tok);
-		bases[n++] = xstrdup(path);
+	if ((n = readlink("/proc/self/exe", path, sizeof path - 7)) > 0) {
+		path[n] = '\0';
+		if ((p = strrchr(path, '/'))) {
+			strcpy(p, "/icons");
+			dv_iconsetup(path);
+			return;
+		}
 	}
-	free(dirs);
-
-	if ((n2 = readlink("/proc/self/exe", path, sizeof path - 1)) > 0) {
-		path[n2] = '\0';
-		if ((p = strrchr(path, '/')))
-			*p = '\0';
-		snprintf(owndir, sizeof owndir, "%s/icons", path);
-	}
-
-	icontheme(name, sizeof name);
-	if (*name)
-		addtheme(name, bases, n);
-	addtheme("hicolor", bases, n);
+	dv_iconsetup(NULL);
 }
 
 static void
@@ -793,132 +599,8 @@ setupappdirs(void)
 	free(dirs);
 }
 
-/* An icon file drawn into a px-square surface. */
-static cairo_surface_t *
-loadfile(const char *path, int px)
-{
-	cairo_surface_t *s, *png;
-	cairo_t *cr;
-	RsvgHandle *h;
-	RsvgRectangle vp = { 0, 0, px, px };
-	GError *err = NULL;
-	int ok = 0, w, hh;
-	double scale;
 
-	s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, px, px);
-	cr = cairo_create(s);
-	if (endswith(path, ".svg")) {
-		if ((h = rsvg_handle_new_from_file(path, &err))) {
-			ok = rsvg_handle_render_document(h, cr, &vp, &err);
-			g_object_unref(h);
-		}
-		if (err)
-			g_error_free(err);
-	} else if (endswith(path, ".png")) {
-		png = cairo_image_surface_create_from_png(path);
-		if (cairo_surface_status(png) == CAIRO_STATUS_SUCCESS) {
-			w = cairo_image_surface_get_width(png);
-			hh = cairo_image_surface_get_height(png);
-			scale = (double)px / (w > hh ? w : hh);
-			cairo_translate(cr, (px - w * scale) / 2, (px - hh * scale) / 2);
-			cairo_scale(cr, scale, scale);
-			cairo_set_source_surface(cr, png, 0, 0);
-			cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
-			cairo_paint(cr);
-			ok = 1;
-		}
-		cairo_surface_destroy(png);
-	}
-	cairo_destroy(cr);
-	if (!ok) {
-		cairo_surface_destroy(s);
-		return NULL;
-	}
-	return s;
-}
 
-/* An icon by name, from the icon theme's set closest to the size want,
- * drawn px square. A picture smaller than px only scales up well as an SVG;
- * a small PNG gives way to the theme's larger icon. */
-static cairo_surface_t *
-lookupicon(const char *name, int want, int px)
-{
-	static const char *exts[] = { "svg", "png" };
-	char path[PATH_MAX], best[PATH_MAX];
-	int i, j, b, e, d, bestd, bestsize = 0;
-	struct stat st;
-	cairo_surface_t *large;
-
-	if (!name || !*name)
-		return NULL;
-	if (name[0] == '/')
-		return loadfile(name, px);
-	/* Our own drawing of an app the theme has no silhouette for, by its icon
-	 * name: kept here, as the app's own install would undo a desktop file's. */
-	if (*owndir) {
-		snprintf(path, sizeof path, "%s/%s.svg", owndir, name);
-		if (!stat(path, &st))
-			return loadfile(path, px);
-	}
-	for (i = 0; i < nthemes; i++) {
-		bestd = INT_MAX;
-		for (j = 0; j < themes[i].ndirs; j++) {
-			d = distance(&themes[i].dirs[j], want);
-			if (d >= bestd)
-				continue;
-			for (b = 0; b < themes[i].nbases; b++)
-				for (e = 0; e < (int)LENGTH(exts); e++) {
-					snprintf(path, sizeof path, "%s/%s/%s.%s", themes[i].bases[b],
-						themes[i].dirs[j].path, name, exts[e]);
-					if (d < bestd && !stat(path, &st)) {
-						bestd = d;
-						bestsize = themes[i].dirs[j].type == 1 ? px : themes[i].dirs[j].size;
-						snprintf(best, sizeof best, "%s", path);
-					}
-				}
-		}
-		if (bestd == INT_MAX)
-			continue;
-		if (want < px && bestsize < px && endswith(best, ".png") && (large = lookupicon(name, px, px)))
-			return large;
-		return loadfile(best, px);
-	}
-	for (e = 0; e < (int)LENGTH(exts); e++) {
-		snprintf(path, sizeof path, "/usr/share/pixmaps/%s.%s", name, exts[e]);
-		if (!stat(path, &st))
-			return loadfile(path, px);
-	}
-	return NULL;
-}
-
-/* Whether an icon is all one colour, like Gruvbox's silhouettes, so it can
- * be drawn in the theme's own. */
-static int
-monochrome(cairo_surface_t *s)
-{
-	unsigned char *pix = cairo_image_surface_get_data(s);
-	int w = cairo_image_surface_get_width(s), h = cairo_image_surface_get_height(s);
-	int stride = cairo_image_surface_get_stride(s), x, y, c, n = 0;
-	int lo[3] = { 255, 255, 255 }, hi[3] = { 0, 0, 0 };
-	uint32_t v;
-	unsigned int a, ch;
-
-	cairo_surface_flush(s);
-	for (y = 0; y < h; y++)
-		for (x = 0; x < w; x++) {
-			v = *(uint32_t *)(pix + y * stride + x * 4);
-			a = v >> 24;
-			if (a < 160)
-				continue; /* edges blend into the background */
-			n++;
-			for (c = 0; c < 3; c++) {
-				ch = (v >> (16 - 8 * c) & 0xff) * 255 / a;
-				lo[c] = (int)ch < lo[c] ? (int)ch : lo[c];
-				hi[c] = (int)ch > hi[c] ? (int)ch : hi[c];
-			}
-		}
-	return n > 0 && hi[0] - lo[0] <= 40 && hi[1] - lo[1] <= 40 && hi[2] - lo[2] <= 40;
-}
 
 /* The icon a window carries itself, for apps without a desktop file. */
 static cairo_surface_t *
@@ -992,17 +674,17 @@ geticon(Item *it)
 		if (!strcmp(ic->key, it->key))
 			return ic;
 	if (it->entry)
-		themed = !!(s = lookupicon(it->entry->icon, iconlookup, iconpx()));
+		themed = !!(s = dv_icon(it->entry->icon, iconlookup, iconpx()));
 	if (!s && it->nwins)
 		s = windowicon(it->wins[0]->win, iconpx());
 	if (!s && it->entry)
-		themed = !!(s = lookupicon("application-x-executable", iconlookup, iconpx()));
+		themed = !!(s = dv_icon("application-x-executable", iconlookup, iconpx()));
 	if (!s)
 		return NULL; /* tried again next time: a window may set its icon late */
 	ic = ecalloc(1, sizeof *ic);
 	ic->key = xstrdup(it->key);
 	ic->surface = s;
-	ic->mono = tinticons && themed && monochrome(s);
+	ic->mono = tinticons && themed && dv_iconmono(s);
 	ic->next = icons;
 	icons = ic;
 	return ic;
@@ -1608,16 +1290,6 @@ readmenu(void)
 
 /* ---------------------------------------------------- placing and drawing */
 
-static void
-roundrect(cairo_t *cr, double x, double y, double w, double h, double r)
-{
-	cairo_new_sub_path(cr);
-	cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, 0);
-	cairo_arc(cr, x + w - r, y + h - r, r, 0, M_PI / 2);
-	cairo_arc(cr, x + r, y + h - r, r, M_PI / 2, M_PI);
-	cairo_arc(cr, x + r, y + r, r, M_PI, 3 * M_PI / 2);
-	cairo_close_path(cr);
-}
 
 /* Omarchy's apps button: nine rounded squares in the bar's text colour. */
 static void
@@ -1627,10 +1299,10 @@ drawgrid(cairo_t *cr)
 	double r = fmax(1, round(sq * 0.2)), start = (iconsize - (3 * sq + 2 * gap)) / 2;
 	int i, j;
 
-	cairo_set_source_rgb(cr, fg[0], fg[1], fg[2]);
+	cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
 	for (i = 0; i < 3; i++)
 		for (j = 0; j < 3; j++)
-			roundrect(cr, start + j * (sq + gap), start + i * (sq + gap), sq, sq, r);
+			dv_roundrect(cr, start + j * (sq + gap), start + i * (sq + gap), sq, sq, r);
 	cairo_fill(cr);
 }
 
@@ -1645,13 +1317,13 @@ drawmission(cairo_t *cr)
 	double y = (iconsize - (top + gap + bottom)) / 2, half = (w - gap) / 2;
 	double r = fmax(1, round(iconsize * 0.05));
 
-	cairo_set_source_rgb(cr, fg[0], fg[1], fg[2]);
+	cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
 	cairo_set_line_width(cr, lw);
-	roundrect(cr, x + lw / 2, y + lw / 2, half - lw, top - lw, r);
+	dv_roundrect(cr, x + lw / 2, y + lw / 2, half - lw, top - lw, r);
 	cairo_stroke(cr);
-	roundrect(cr, x + half + gap + lw / 2, y + lw / 2, half - lw, top - lw, r);
+	dv_roundrect(cr, x + half + gap + lw / 2, y + lw / 2, half - lw, top - lw, r);
 	cairo_stroke(cr);
-	roundrect(cr, x + lw / 2, y + top + gap + lw / 2, w - lw, bottom - lw, r);
+	dv_roundrect(cr, x + lw / 2, y + top + gap + lw / 2, w - lw, bottom - lw, r);
 	cairo_stroke(cr);
 }
 
@@ -1687,11 +1359,11 @@ draw(void)
 	img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
 	cr = cairo_create(img);
 	if (!composited) {
-		cairo_set_source_rgb(cr, bg[0], bg[1], bg[2]);
+		cairo_set_source_rgb(cr, theme.bg[0], theme.bg[1], theme.bg[2]);
 		cairo_paint(cr);
 	}
-	roundrect(cr, 0, shelfinset, w, slot() - 2 * shelfinset, round(slot() * 0.2));
-	cairo_set_source_rgba(cr, bg[0], bg[1], bg[2], composited ? shelfalpha : 1);
+	dv_roundrect(cr, 0, shelfinset, w, slot() - 2 * shelfinset, round(slot() * 0.2));
+	cairo_set_source_rgba(cr, theme.bg[0], theme.bg[1], theme.bg[2], composited ? shelfalpha : 1);
 	cairo_fill(cr);
 
 	for (int pass = 0; pass < 2; pass++)
@@ -1719,15 +1391,15 @@ draw(void)
 			if ((icon = geticon(it))) {
 				cairo_scale(cr, (double)iconsize / iconpx(), (double)iconsize / iconpx());
 				if (icon->mono) {
-					cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], alpha);
+					cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], alpha);
 					cairo_mask_surface(cr, icon->surface, 0, 0);
 				} else {
 					cairo_set_source_surface(cr, icon->surface, 0, 0);
 					cairo_paint_with_alpha(cr, alpha);
 				}
 			} else {
-				roundrect(cr, 2, 2, iconsize - 4, iconsize - 4, iconsize * 0.2);
-				cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], 0.35 * alpha);
+				dv_roundrect(cr, 2, 2, iconsize - 4, iconsize - 4, iconsize * 0.2);
+				cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], 0.35 * alpha);
 				cairo_fill(cr);
 			}
 		}
@@ -1735,7 +1407,7 @@ draw(void)
 	}
 	cairo_destroy(cr);
 
-	win = cairo_xlib_surface_create(dpy, dockwin, visual, w, h);
+	win = cairo_xlib_surface_create(dpy, dockwin, vis.visual, w, h);
 	cr = cairo_create(win);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
 	cairo_set_source_surface(cr, img, 0, 0);
@@ -2201,12 +1873,12 @@ gridiconof(Entry *e)
 	for (ic = gicons; ic; ic = ic->next)
 		if (!strcmp(ic->key, e->id))
 			return ic;
-	if (!(s = lookupicon(e->icon, gridicon, gridicon)))
-		s = lookupicon("application-x-executable", gridicon, gridicon);
+	if (!(s = dv_icon(e->icon, gridicon, gridicon)))
+		s = dv_icon("application-x-executable", gridicon, gridicon);
 	ic = ecalloc(1, sizeof *ic);
 	ic->key = xstrdup(e->id);
 	ic->surface = s; /* none is remembered too, so it isn't looked for again */
-	ic->mono = tinticons && s && monochrome(s);
+	ic->mono = tinticons && s && dv_iconmono(s);
 	ic->next = gicons;
 	gicons = ic;
 	return ic;
@@ -2235,7 +1907,7 @@ painticon(cairo_t *cr, Entry *e, double x, double y)
 	if (!ic->surface)
 		return;
 	if (ic->mono) {
-		cairo_set_source_rgb(cr, fg[0], fg[1], fg[2]);
+		cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
 		cairo_mask_surface(cr, ic->surface, x, y);
 	} else {
 		cairo_set_source_surface(cr, ic->surface, x, y);
@@ -2263,12 +1935,12 @@ paintcell(cairo_t *cr, int i, int x, int y)
 		pw = log.width + 2 * GMD;
 		pw = pw > g.cellw - 2 * GGUTTER ? g.cellw - 2 * GGUTTER : pw;
 		ph = log.height + 2 * GXS;
-		roundrect(cr, x + (g.cellw - pw) / 2.0, ny - GXS, pw, ph, 6);
-		cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], 0.08);
+		dv_roundrect(cr, x + (g.cellw - pw) / 2.0, ny - GXS, pw, ph, 6);
+		cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], 0.08);
 		cairo_fill(cr);
-		cairo_set_source_rgb(cr, accent[0], accent[1], accent[2]);
+		cairo_set_source_rgb(cr, theme.accent[0], theme.accent[1], theme.accent[2]);
 	} else {
-		cairo_set_source_rgb(cr, fg[0], fg[1], fg[2]);
+		cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
 	}
 	cairo_move_to(cr, x + GGUTTER + GMD, ny);
 	pango_cairo_show_layout(cr, l);
@@ -2277,7 +1949,7 @@ paintcell(cairo_t *cr, int i, int x, int y)
 	if (sel && *(ver = versionof(e->id))) {
 		l = textlayout(cr, ver, 10, textw, 1);
 		pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
-		cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], 0.58);
+		cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], 0.58);
 		cairo_move_to(cr, x + GGUTTER + GMD, ny + log.height + 2 * GXS);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
@@ -2308,21 +1980,21 @@ paintmenu(cairo_t *cr)
 	menux = menux > sw - menuw - 8 ? sw - menuw - 8 : menux;
 	menuy = menuy > sh - menuh - 8 ? sh - menuh - 8 : menuy;
 
-	roundrect(cr, menux + 0.5, menuy + 0.5, menuw - 1, menuh - 1, GRADIUS);
-	cairo_set_source_rgb(cr, bg[0], bg[1], bg[2]);
+	dv_roundrect(cr, menux + 0.5, menuy + 0.5, menuw - 1, menuh - 1, GRADIUS);
+	cairo_set_source_rgb(cr, theme.bg[0], theme.bg[1], theme.bg[2]);
 	cairo_fill_preserve(cr);
-	cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], 0.4);
+	cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], 0.4);
 	cairo_set_line_width(cr, 1);
 	cairo_stroke(cr);
 	for (i = 0; i < 2; i++) {
 		if (i == menuhover) {
-			roundrect(cr, menux + pad, menuy + pad + i * GROWH, menuw - 2 * pad, GROWH, 6);
-			cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], 0.08);
+			dv_roundrect(cr, menux + pad, menuy + pad + i * GROWH, menuw - 2 * pad, GROWH, 6);
+			cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], 0.08);
 			cairo_fill(cr);
 		}
 		l = textlayout(cr, menulabel(i), 12, 0, 1);
 		pango_layout_get_pixel_size(l, NULL, &w);
-		cairo_set_source_rgb(cr, fg[0], fg[1], fg[2]);
+		cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
 		cairo_move_to(cr, menux + pad + 10, menuy + pad + i * GROWH + (GROWH - w) / 2.0);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
@@ -2351,23 +2023,23 @@ paintgrid(void)
 		goto show;
 	}
 
-	cairo_set_source_rgba(cr, bg[0], bg[1], bg[2], composited ? scrimalpha : 1);
+	cairo_set_source_rgba(cr, theme.bg[0], theme.bg[1], theme.bg[2], composited ? scrimalpha : 1);
 	cairo_paint(cr);
 
-	roundrect(cr, g.cardx + GBORDER / 2.0, g.cardy + GBORDER / 2.0, g.cardw - GBORDER, g.cardh - GBORDER, GRADIUS);
-	cairo_set_source_rgb(cr, bg[0], bg[1], bg[2]);
+	dv_roundrect(cr, g.cardx + GBORDER / 2.0, g.cardy + GBORDER / 2.0, g.cardw - GBORDER, g.cardh - GBORDER, GRADIUS);
+	cairo_set_source_rgb(cr, theme.bg[0], theme.bg[1], theme.bg[2]);
 	cairo_fill_preserve(cr);
-	cairo_set_source_rgb(cr, fg[0], fg[1], fg[2]);
+	cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
 	cairo_set_line_width(cr, GBORDER);
 	cairo_stroke(cr);
 
 	/* the search, or what to do */
-	roundrect(cr, hx, hy, hw, GHEADER, 6);
-	cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], 0.06);
+	dv_roundrect(cr, hx, hy, hw, GHEADER, 6);
+	cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], 0.06);
 	cairo_fill(cr);
 	l = textlayout(cr, *gridfilter ? gridfilter : "Search apps…", 16, hw - 20, 1);
 	pango_layout_get_pixel_size(l, NULL, &h);
-	cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], *gridfilter ? 1 : 0.58);
+	cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], *gridfilter ? 1 : 0.58);
 	cairo_move_to(cr, hx + 10, hy + (GHEADER - h) / 2.0);
 	pango_cairo_show_layout(cr, l);
 	g_object_unref(l);
@@ -2386,7 +2058,7 @@ paintgrid(void)
 		l = textlayout(cr, msg, 14, g.vieww - 20, 1);
 		pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
 		pango_layout_get_pixel_size(l, NULL, &h);
-		cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], 0.7);
+		cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], 0.7);
 		cairo_move_to(cr, g.viewx + 10, g.viewy + (g.viewh - h) / 2.0);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
@@ -2396,7 +2068,7 @@ paintgrid(void)
 
 show:
 	cairo_destroy(cr);
-	win = cairo_xlib_surface_create(dpy, gridwin, visual, sw, sh);
+	win = cairo_xlib_surface_create(dpy, gridwin, vis.visual, sw, sh);
 	cr = cairo_create(win);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
 	cairo_set_source_surface(cr, img, 0, 0);
@@ -3072,7 +2744,6 @@ static void
 setup(void)
 {
 	XSetWindowAttributes wa = { 0 };
-	XVisualInfo vi;
 	XClassHint ch = { "devos-dock", "devos-dock" };
 	long noshadow = 0;
 	const char *home = getenv("HOME"), *cfg = getenv("XDG_CONFIG_HOME");
@@ -3087,23 +2758,15 @@ setup(void)
 	XSetErrorHandler(xerror);
 	fcntl(ConnectionNumber(dpy), F_SETFD, FD_CLOEXEC);
 
-	if (XMatchVisualInfo(dpy, screen, 32, TrueColor, &vi)) {
-		visual = vi.visual;
-		depth = 32;
-		colormap = XCreateColormap(dpy, root, visual, AllocNone);
-	} else {
-		visual = DefaultVisual(dpy, screen);
-		depth = DefaultDepth(dpy, screen);
-		colormap = DefaultColormap(dpy, screen);
-	}
+	dv_xvisual(dpy, screen, &vis);
 	wa.override_redirect = True;
 	wa.background_pixel = 0;
 	wa.border_pixel = 0;
-	wa.colormap = colormap;
+	wa.colormap = vis.cmap;
 	wa.cursor = XCreateFontCursor(dpy, XC_hand2);
 	wa.event_mask = ExposureMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask
 		| EnterWindowMask | LeaveWindowMask;
-	dockwin = XCreateWindow(dpy, root, 0, sh, 1, 1, 0, depth, InputOutput, visual,
+	dockwin = XCreateWindow(dpy, root, 0, sh, 1, 1, 0, vis.depth, InputOutput, vis.visual,
 		CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWColormap | CWCursor | CWEventMask, &wa);
 	XSetClassHint(dpy, dockwin, &ch);
 	XStoreName(dpy, dockwin, "devos-dock");
@@ -3115,7 +2778,7 @@ setup(void)
 	/* The app grid: the whole screen, over everything while it's open. */
 	wa.cursor = XCreateFontCursor(dpy, XC_left_ptr);
 	wa.event_mask = ExposureMask | KeyPressMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask;
-	gridwin = XCreateWindow(dpy, root, 0, 0, sw, sh, 0, depth, InputOutput, visual,
+	gridwin = XCreateWindow(dpy, root, 0, 0, sw, sh, 0, vis.depth, InputOutput, vis.visual,
 		CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWColormap | CWCursor | CWEventMask, &wa);
 	XSetClassHint(dpy, gridwin, &(XClassHint){ "devos-apps", "devos-dock" });
 	XStoreName(dpy, gridwin, "devos-apps");
@@ -3147,6 +2810,7 @@ setup(void)
 	for (i = 0; i <= MAXITEMS; i++)
 		hoverscales[i] = 1;
 	tuck = tuckto = dockh();
+	dv_themedefaults(&theme);
 	loadcolors();
 	setupappdirs();
 	setupicons();

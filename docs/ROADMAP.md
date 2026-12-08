@@ -40,6 +40,8 @@ Nothing here is committed yet, and a stranger couldn't build it. Before anyone e
 
 ## Phase 1: the shared library (about two weeks)
 
+**Done 2026-12-08** for what the programs shared: theme, draw, window and icons are in `lib/`, and all nine programs are on it, each compared pixel for pixel with its old build (see `CLAUDE.md`). Not built yet, since no program shares them today: the style header, the widgets and the loop. They come with phase 2, where the panels are the first to need them.
+
 The same code is copied from program to program today: `loadcolors()` and `parsehex()` are in all 9, `roundrect()` in 7, the keyboard and pointer grab with its retry in 5, the icon-theme lookup in the dock and notify. A fix in one doesn't reach the others.
 
 A small C library, `lib/` (name to be decided), linked statically into each program:
