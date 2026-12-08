@@ -2912,6 +2912,11 @@ main(int argc, char *argv[])
 			double left = fmax(0, hidedeadline - now());
 			wake = wake < 0 ? left : fmin(wake, left);
 		}
+		/* Drawing reads replies, and with them any events that came first:
+		 * those wait in Xlib's queue, not on the socket, and select would
+		 * sleep past them (a screen resize then landed a change late). */
+		if (QLength(dpy))
+			wake = 0;
 		if (wake < 0) {
 			lasttick = 0;
 		} else {

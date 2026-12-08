@@ -246,6 +246,26 @@ save(void)
 	g_free(path);
 }
 
+/* feh draws the wallpaper once, at the screen's size then: after the screen
+ * grows or shrinks it is drawn again, or it would stay cut or tiled. */
+static void
+rewallpaper(void)
+{
+	static unsigned int lastw, lasth;
+	char *argv[] = { "devos-background", "restore", NULL };
+	Window r;
+	int x, y;
+	unsigned int w, h, b, depth;
+
+	if (!XGetGeometry(dpy, root, &r, &x, &y, &w, &h, &b, &depth) || (w == lastw && h == lasth))
+		return;
+	if (lastw)
+		g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+		              NULL, NULL, NULL, NULL);
+	lastw = w;
+	lasth = h;
+}
+
 static void
 exited(GPid pid, gint status, gpointer data)
 {
@@ -258,8 +278,10 @@ exited(GPid pid, gint status, gpointer data)
 	runnext();
 	if (!running && g_queue_is_empty(&queue)) {
 		readall();
-		if (data)
+		if (data) {
 			save();
+			rewallpaper();
+		}
 		dsdone(ok ? NULL : "Couldn't change the display");
 	}
 }
@@ -331,6 +353,7 @@ start(void *display)
 		return 0;
 	XRRSelectInput(dpy, root, RRScreenChangeNotifyMask | RROutputChangeNotifyMask | RRCrtcChangeNotifyMask);
 	readall();
+	rewallpaper(); /* the size the wallpaper was drawn at */
 	return 1;
 }
 

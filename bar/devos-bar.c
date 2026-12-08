@@ -1019,7 +1019,8 @@ main(int argc, char *argv[])
 			wake = trayclose - t;
 		if (!statuspid && statusrestart && statusrestart - t < wake)
 			wake = statusrestart - t;
-		if (wake < 0)
+		/* events already read into Xlib's queue don't wake select */
+		if (wake < 0 || QLength(dpy))
 			wake = 0;
 		tv.tv_sec = (long)wake / 1000;
 		tv.tv_usec = ((long)wake % 1000) * 1000;
