@@ -123,6 +123,7 @@ As in Omarchy, the coding agents know how this desktop is made. `agents/skills/`
 | a bar plugin | `~/.config/devos/bar/plugins/<name>/` | on the bar, left of its own icons, after `devos-dwm-bar reload` |
 | an app | `~/Work/<name>`, a C program on `lib/` from a scaffold | the app grid, after `make install` |
 | a game | `~/Games/<name>/index.html`, three.js | the app grid and `devos-game`, in a window of its own |
+| a program to run all session | an executable (or a link to one) in `~/.config/devos/autostart/` | started at login, stopped at logout |
 
 A bar plugin is a folder with an executable `status`, which runs all session and prints `glyph<TAB>label[<TAB>urgent]` each time what it shows changes, and an optional `click`, run with the button. Games open in Chromium's app mode with a profile of their own, so best scores stay, in the current theme; Q or Escape closes them.
 

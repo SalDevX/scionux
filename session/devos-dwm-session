@@ -91,6 +91,11 @@ start devos-dwm-dock              # Omarchy's dock
 start devos-osd daemon            # Omarchy's OSD, for the volume and brightness keys
 start devos-dwm-gestures          # trackpad gestures (session/gestures.conf)
 start devos-dashboard daemon      # Mission Control, hidden until F3 or four fingers up
+# Your own programs: each executable in ~/.config/devos/autostart, started
+# like the ones above and stopped with them at logout.
+for program in "$HOME"/.config/devos/autostart/*; do
+  [[ -f $program && -x $program ]] && start "$program"
+done
 # DevOS's agent skills (agents/skills) linked where each coding agent looks,
 # so an agent asked to make a theme or an app finds how it's done here.
 devos-agent skills >/dev/null 2>&1 &
