@@ -121,7 +121,8 @@ toggles() {
 
 # The agents panel's icon (agents/devos-agents), always shown, urgent when a
 # limit the agents use is 90% gone (Panel.qml's alarming): any record's
-# fullest window not yet reset. The records are devos-agent-usage's.
+# fullest window not yet reset, or a prepaid balance down to its last 10%.
+# The records are devos-agent-usage's.
 agents() {
   local usage=${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agents/usage
   if python3 -I - "$usage" 2>/dev/null <<'PY'; then
@@ -132,6 +133,13 @@ for path in glob.glob(os.path.join(sys.argv[1], "*.json")):
         record = json.load(open(path))
     except (OSError, ValueError):
         continue
+    balance = record.get("balance") or {}
+    try:
+        if float(balance.get("funded") or 0) > 0 and \
+                float(balance.get("remaining") or 0) / float(balance["funded"]) <= 0.1:
+            sys.exit(0)
+    except (TypeError, ValueError):
+        pass
     for limit in record.get("limits") or []:
         try:
             percent = float(limit.get("percent", -1))

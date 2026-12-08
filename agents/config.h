@@ -12,6 +12,10 @@ static const int tickms      = 30000; /* "resets in" is redrawn this often while
 
 /* The coding agent each subscription opens (Panel.qml's harnesses), for the
  * collectors this session has. */
+/* The providers that sign in with an API key saved in OpenCode, and open
+ * there (Panel.qml's keyProviders). */
+static const char *keyproviders[] = { "fireworks", "openrouter", "deepseek", "minimax", "synthetic", "zai" };
+
 static const char *harnesses[][2] = {
 	{ "claude", "claude" }, { "codex", "codex" }, { "opencode", "opencode" }, { "grok", "grok" },
 };

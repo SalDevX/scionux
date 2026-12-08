@@ -61,6 +61,7 @@
 #define GL_ADD     "\U000f0415"
 #define GL_CLOSE   "\U000f0156"
 #define GL_CHECK   "\U000f012c"
+#define GL_MORE    "\U000f01d8"
 
 #define MAXLINES   16
 #define MAXWINDOWS 8
@@ -99,6 +100,12 @@ typedef struct {
 	int naccounts;             /* two or more: a block per account */
 	int autoswitch, threshold; /* its registry's switch mode */
 	int resets;                /* Codex's free resets, and when the next lapses */
+	int keyprovider;           /* runs in OpenCode, on its key */
+	int hasbalance, hasspend;
+	double balance, funded;    /* balance: remaining and funded */
+	double spent, cap, days[31]; /* spend: amount, a monthly cap, a day each */
+	int ndays, estimated, utc;
+	char currency[8], spendcurrency[8], through[16];
 	gint64 resetsexpire;
 } Line;
 
@@ -111,16 +118,41 @@ static char defaultagent[32];
 /* ------------------------------------------------------------------- view */
 
 enum { H_MARK, H_STAR, H_LAUNCH, H_STARTER, H_LIMIT, H_NOTE, H_PLAN, H_ACCOUNT, H_USE, H_AUTO,
-       H_ADD, H_HEROLAUNCH, H_CHOICE, H_PASTELINK, H_REOPEN, H_FIELDOK, H_RENAME };
+       H_ADD, H_HEROLAUNCH, H_CHOICE, H_PASTELINK, H_REOPEN, H_FIELDOK, H_RENAME, H_SPEND };
 
 /* the add screen's subscriptions, the ones devos-agent-account signs in to */
-static const char *choices[][2] = { { "claude", "Claude Code" }, { "codex", "Codex" }, { "grok", "Grok" } };
-static cairo_surface_t *choicemarks[LENGTH(choices)];
+/* signInProviders: the add screen's tiles in two groups, Omarchy's
+ * subscriptions and pay as you go, each ending in More, which lists the
+ * ones that sign in with a key, and for pay as you go any other provider
+ * OpenCode signs in to (in a terminal, OpenCode's own picker). */
+enum { G_SUB, G_PAYG, G_MORESUB, G_MOREPAYG };
+typedef struct {
+	const char *id, *name;
+	int group, more; /* more: the group a More tile opens, or -1 */
+} Choice;
+static const Choice choices[] = {
+	{ "claude", "Claude", G_SUB, -1 },
+	{ "codex", "Codex", G_SUB, -1 },
+	{ "grok", "Grok", G_SUB, -1 },
+	{ "more-subscriptions", "More", G_SUB, G_MORESUB },
+	{ "fireworks", "Fireworks", G_PAYG, -1 },
+	{ "openrouter", "OpenRouter", G_PAYG, -1 },
+	{ "more-providers", "More", G_PAYG, G_MOREPAYG },
+	{ "minimax", "MiniMax", G_MORESUB, -1 },
+	{ "synthetic", "Synthetic", G_MORESUB, -1 },
+	{ "zai", "Z.ai", G_MORESUB, -1 },
+	{ "deepseek", "DeepSeek", G_MOREPAYG, -1 },
+	{ "opencode-other", "Another provider in OpenCode\u2026", G_MOREPAYG, -1 },
+};
+static cairo_surface_t *choicemarks[LENGTH(choices)], *choicesmall[LENGTH(choices)];
+static int addmore = -1; /* the More list open */
+static int addkeyentry;  /* the field takes an API key */
+static char pastehint[256];
 static int adding;
 
 /* the add screen's stages, as Omarchy's addStage: the subscriptions, naming
  * a second account, its sign-in running, and a failed one */
-enum { ADD_PICK, ADD_NAME, ADD_RUNNING, ADD_ERROR };
+enum { ADD_PICK, ADD_NAME, ADD_RUNNING, ADD_ERROR, ADD_MORE };
 static int addstage, addchoice = -1;
 static char addchecks[LENGTH(choices)][16]; /* add --check: first, additional, missing */
 static char addfield[256];                  /* the name, or the code to paste */
@@ -168,6 +200,7 @@ static char usagedir[1024], exedir[1024];
 
 static void redraw(void);
 static void findharness(Line *l);
+static void readmoney(Line *l, JsonObject *rec);
 
 /* -------------------------------------------------------------- reading */
 
@@ -520,11 +553,13 @@ readrecords(void)
 		rec = json_node_get_object(json_parser_get_root(p));
 
 		/* providerHasData, providerHasSubscription */
-		hasdata = num(rec, "totalPrompts") > 0 || num(rec, "totalSessions") > 0 || num(rec, "activeDays") > 0 ||
+		hasdata = obj(rec, "balance") || obj(rec, "spend") ||
+		          num(rec, "totalPrompts") > 0 || num(rec, "totalSessions") > 0 || num(rec, "activeDays") > 0 ||
 		          num(rec, "todayPrompts") > 0 || num(rec, "todaySessions") > 0 ||
 		          (arr(rec, "limits") && json_array_get_length(arr(rec, "limits"))) ||
 		          (num(rec, "ready") && *str(rec, "tierLabel"));
-		hassub = (arr(rec, "limits") && json_array_get_length(arr(rec, "limits"))) || *str(rec, "tierLabel") ||
+		hassub = obj(rec, "balance") || obj(rec, "spend") ||
+		         (arr(rec, "limits") && json_array_get_length(arr(rec, "limits"))) || *str(rec, "tierLabel") ||
 		         (arr(rec, "accounts") && json_array_get_length(arr(rec, "accounts")) > 1);
 		if (!hasdata) {
 			g_object_unref(p);
@@ -588,6 +623,7 @@ readrecords(void)
 				l->resets = (int)num(obj(rec, "resetCredits"), "available");
 				l->resetsexpire = parsetime(str(obj(rec, "resetCredits"), "nextExpiresAt"));
 			}
+			readmoney(l, rec);
 			findharness(l);
 			l->mark = loadmark(l->id);
 		}
@@ -657,6 +693,34 @@ readdefault(void)
 	g_free(path);
 }
 
+/* A prepaid balance and the spend, as the record keeps them. */
+static void
+readmoney(Line *l, JsonObject *rec)
+{
+	JsonObject *b = obj(rec, "balance"), *sp = obj(rec, "spend");
+	JsonArray *days;
+	int i, n;
+
+	if ((l->hasbalance = b != NULL)) {
+		l->balance = num(b, "remaining");
+		l->funded = num(b, "funded");
+		snprintf(l->currency, sizeof l->currency, "%s", str(b, "currency"));
+	}
+	if ((l->hasspend = sp != NULL)) {
+		l->spent = num(sp, "amount");
+		l->cap = num(sp, "cap");
+		l->estimated = num(sp, "estimated") != 0;
+		l->utc = num(sp, "utc") != 0;
+		snprintf(l->spendcurrency, sizeof l->spendcurrency, "%s", str(sp, "currency"));
+		snprintf(l->through, sizeof l->through, "%s", str(sp, "through"));
+		days = arr(sp, "days");
+		n = days ? (int)json_array_get_length(days) : 0;
+		/* the last 31 at most, ending on the record's day */
+		for (i = n > 31 ? n - 31 : 0, l->ndays = 0; i < n; i++)
+			l->days[l->ndays++] = json_node_get_double(json_array_get_element(days, i));
+	}
+}
+
 /* The coding agent a line opens, when it's installed; NULL otherwise. */
 static const char *
 harness(const Line *l)
@@ -671,6 +735,15 @@ findharness(Line *l)
 	int i;
 
 	*l->harness = '\0';
+	/* a provider OpenCode runs on its key opens there (opensInAgent) */
+	for (i = 0; i < (int)LENGTH(keyproviders); i++)
+		if (!strcmp(keyproviders[i], l->id))
+			l->keyprovider = 1;
+	if (l->keyprovider && (prog = g_find_program_in_path("opencode"))) {
+		g_free(prog);
+		snprintf(l->harness, sizeof l->harness, "opencode");
+		return;
+	}
 	for (i = 0; i < (int)LENGTH(harnesses); i++)
 		if (!strcmp(harnesses[i][0], l->id) && (prog = g_find_program_in_path(harnesses[i][1]))) {
 			g_free(prog);
@@ -966,6 +1039,134 @@ accounthead(cairo_t *cr, int li, int ai, double y, int draw)
 	return h;
 }
 
+/* formatMoney: $, € and £ by sign, other currencies by code */
+static void
+money(double v, const char *currency, char *out, size_t size)
+{
+	const char *c = *currency ? currency : "USD";
+	char code[8];
+	int i;
+
+	for (i = 0; c[i] && i < 7; i++)
+		code[i] = g_ascii_toupper(c[i]);
+	code[i] = '\0';
+	if (!isfinite(v))
+		v = 0;
+	if (!strcmp(code, "USD"))
+		snprintf(out, size, "$%.2f", v);
+	else if (!strcmp(code, "EUR"))
+		snprintf(out, size, "\u20ac%.2f", v);
+	else if (!strcmp(code, "GBP"))
+		snprintf(out, size, "\u00a3%.2f", v);
+	else
+		snprintf(out, size, "%s %.2f", code, v);
+}
+
+/* Balance: what's left, filling a meter with what's been spent when the
+ * record says how much was put in, in the urgent colour at its last 10%. */
+static double
+balancerow(cairo_t *cr, const Line *l, double y, int draw)
+{
+	double h = dv_textheight(cr, font, DV_BODYSMALL), titlew = cw * LABELRATIO;
+	double valuew = ceil(dv_textwidth(cr, font, "00h 00m", DV_BODYSMALL, PANGO_WEIGHT_NORMAL));
+	int alarming = l->funded > 0 && l->balance / l->funded <= 0.1;
+	char v[48];
+
+	if (!draw)
+		return h;
+	dv_rgba(cr, theme.fg, 1);
+	dv_label(cr, font, "Balance", DV_BODYSMALL, PANGO_WEIGHT_NORMAL, ox, y, titlew, DV_LEFT);
+	money(l->balance, l->currency, v, sizeof v);
+	valuew = fmax(valuew, dv_textwidth(cr, font, v, DV_BODYSMALL, PANGO_WEIGHT_NORMAL));
+	if (l->funded > 0)
+		dv_meter(cr, &theme, ox + titlew, round(y + (h - METERH) / 2), ox + cw - valuew - 20 - (ox + titlew), METERH,
+		         1 - l->balance / l->funded, alarming);
+	if (alarming)
+		dv_rgba(cr, theme.urgent, 1);
+	else
+		dv_darker(cr, theme.fg, 1.55, 1);
+	dv_label(cr, font, v, DV_BODYSMALL, PANGO_WEIGHT_NORMAL, ox + cw, y, 0, DV_RIGHT);
+	return h;
+}
+
+/* The date of one of the spend's days, the last being the record's own. */
+static void
+spendday(const Line *l, int i, char *out, size_t size)
+{
+	GDateTime *last = NULL, *day;
+	int y, m, d;
+
+	if (sscanf(l->through, "%d-%d-%d", &y, &m, &d) == 3)
+		last = g_date_time_new_local(y, m, d, 12, 0, 0);
+	if (!last)
+		last = g_date_time_new_now_local();
+	day = g_date_time_add_days(last, -(l->ndays - 1 - i));
+	snprintf(out, size, "%d %s", g_date_time_get_day_of_month(day),
+	         (const char *[]){ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
+	                           "Dec" }[g_date_time_get_month(day) - 1]);
+	g_date_time_unref(day);
+	g_date_time_unref(last);
+}
+
+/* Spend: against a monthly cap, this month's meter; without one, a bar for
+ * each of the last 30 days, scaled to the busiest, standing on the title's
+ * baseline, the one under the pointer lit and named in its tooltip. */
+static double
+spendrow(cairo_t *cr, const Line *l, int li, double y, int draw)
+{
+	double h = dv_textheight(cr, font, DV_BODYSMALL), titlew = cw * LABELRATIO;
+	double valuew = ceil(dv_textwidth(cr, font, "00h 00m", DV_BODYSMALL, PANGO_WEIGHT_NORMAL));
+	double base = textbaseline(cr, DV_BODYSMALL, PANGO_WEIGHT_NORMAL), busiest = 0, x0, w, bw, gap = 2, stub = 2;
+	int alarming = l->cap > 0 && l->spent / l->cap >= 0.9, i;
+	char v[112], a[48], c[48], tip[96], day[16];
+
+	if (!draw)
+		return h;
+	dv_rgba(cr, theme.fg, 1);
+	dv_label(cr, font, l->cap > 0 ? "This month" : "Last 30 days", DV_BODYSMALL, PANGO_WEIGHT_NORMAL, ox, y, titlew,
+	         DV_LEFT);
+	money(l->spent, l->spendcurrency, a, sizeof a);
+	if (l->estimated)
+		snprintf(v, sizeof v, "\u2248 %s", a);
+	else if (l->cap > 0)
+		money(l->cap, l->spendcurrency, c, sizeof c), snprintf(v, sizeof v, "%s of %s", a, c);
+	else
+		snprintf(v, sizeof v, "%s", a);
+	valuew = fmax(valuew, dv_textwidth(cr, font, v, DV_BODYSMALL, PANGO_WEIGHT_NORMAL));
+	x0 = ox + titlew;
+	w = ox + cw - valuew - 20 - x0;
+	if (l->cap > 0) {
+		dv_meter(cr, &theme, x0, round(y + (h - METERH) / 2), w, METERH, l->spent / l->cap, alarming);
+	} else if (l->ndays > 0) {
+		for (i = 0; i < l->ndays; i++)
+			busiest = fmax(busiest, l->days[i]);
+		bw = (w - gap * (l->ndays - 1)) / l->ndays;
+		for (i = 0; i < l->ndays; i++) {
+			double bx = x0 + i * (bw + gap), cost = l->days[i];
+			double bh = cost > 0 && busiest > 0 ? fmax(stub, base * cost / busiest) : stub;
+			DvRect col = { bx - gap / 2, y, bw + gap, h };
+			int hot = dv_in(col, px, py);
+
+			dv_roundrect(cr, bx, y + base - bh, bw, bh, fmin(bw, bh) / 2);
+			if (hot)
+				dv_rgba(cr, theme.accent, 1);
+			else
+				dv_rgba(cr, theme.fg, cost > 0 ? 1 : DV_FILLCHOSEN);
+			cairo_fill(cr);
+			spendday(l, i, day, sizeof day);
+			money(cost, l->spendcurrency, c, sizeof c);
+			snprintf(tip, sizeof tip, l->estimated ? "%s: \u2248 %s" : "%s: %s", day, c);
+			addhit(col, H_SPEND, li * 32 + i, tip);
+		}
+	}
+	if (alarming)
+		dv_rgba(cr, theme.urgent, 1);
+	else
+		dv_darker(cr, theme.fg, 1.55, 1);
+	dv_label(cr, font, v, DV_BODYSMALL, PANGO_WEIGHT_NORMAL, ox + cw, y, 0, DV_RIGHT);
+	return h;
+}
+
 /* resetCreditsText: Codex's free resets, and when the next one lapses */
 static void
 resetstext(const Line *l, char *out, size_t size)
@@ -1103,6 +1304,11 @@ section(cairo_t *cr, int li, double y0, int draw)
 			y += limitrow(cr, &l->limits[i], l->stale, l->fetched, l->note, i == 0, li * MAXWINDOWS + i, y, draw);
 		}
 	}
+	/* a balance, or else the spend, under any limits */
+	if (l->hasbalance || (l->hasspend && (l->cap > 0 || l->ndays > 0))) {
+		y += l->nlimits > 0 || l->naccounts ? 12 : 16;
+		y += l->hasbalance ? balancerow(cr, l, y, draw) : spendrow(cr, l, li, y, draw);
+	}
 	resetstext(l, resets, sizeof resets);
 	if (*resets) {
 		y += 12;
@@ -1189,48 +1395,136 @@ installed(const char *program)
 	return path != NULL;
 }
 
-/* The add screen: a separator, then each subscription's mark over its name,
- * three across; one not installed is dimmed and says so. */
+static int
+choiceok(int i)
+{
+	if (choices[i].more >= 0 || !strcmp(choices[i].id, "opencode-other"))
+		return 1;
+	return strcmp(addchecks[i], "missing") && (*addchecks[i] || installed(choices[i].id));
+}
+
+static void
+choicetip(int i, char *tip, size_t size)
+{
+	if (choices[i].more >= 0 || !strcmp(choices[i].id, "opencode-other"))
+		*tip = '\0';
+	else if (!choiceok(i))
+		snprintf(tip, size, strcmp(choices[i].id, "claude") && strcmp(choices[i].id, "codex") &&
+		                    strcmp(choices[i].id, "grok") ? "%s runs in OpenCode, which isn't installed"
+		                                                   : "%s isn't installed", choices[i].name);
+	else if (!strcmp(addchecks[i], "additional"))
+		snprintf(tip, size, "Add another %s account", choices[i].name);
+	else
+		snprintf(tip, size, "Sign in to %s", choices[i].name);
+}
+
+/* AddChoice: a large mark (More's glyph in its square) over its name. */
+static double
+tile(cairo_t *cr, int i, DvRect r, int draw)
+{
+	double marks = round(DV_DISPLAY * 1.6), nameh = dv_textheight(cr, font, DV_BODY);
+	int ok = choiceok(i), hot = ok && (lit(H_CHOICE, i) || dv_in(r, px, py)), scale = hot;
+	char tip[128];
+	double top = r.y + 8;
+
+	if (!draw)
+		return marks + 10 + nameh + 16;
+	cairo_push_group(cr);
+	cairo_save(cr);
+	cairo_translate(cr, r.x + r.w / 2, top + marks / 2);
+	if (scale)
+		cairo_scale(cr, 1.08, 1.08);
+	if (choices[i].more >= 0) {
+		dv_rgba(cr, hot ? theme.accent : theme.fg, 1);
+		dv_label(cr, font, GL_MORE, (int)marks, PANGO_WEIGHT_NORMAL, 0, -dv_textheight(cr, font, (int)marks) / 2, 0,
+		         DV_CENTER);
+	} else if (choicemarks[i]) {
+		double mw = cairo_image_surface_get_width(choicemarks[i]);
+		double mh = cairo_image_surface_get_height(choicemarks[i]);
+
+		cairo_set_source_surface(cr, choicemarks[i], -mw / 2, -mh / 2);
+		cairo_paint(cr);
+	}
+	cairo_restore(cr);
+	dv_rgba(cr, hot ? theme.accent : theme.fg, 1);
+	dv_label(cr, font, choices[i].name, DV_BODY, PANGO_WEIGHT_BOLD, round(r.x + r.w / 2), top + marks + 10, r.w,
+	         DV_CENTER);
+	cairo_pop_group_to_source(cr);
+	cairo_paint_with_alpha(cr, ok ? 1 : 0.5);
+	choicetip(i, tip, sizeof tip);
+	addhit(r, H_CHOICE, i, tip);
+	return r.h;
+}
+
+/* Pick, in two blocks: a subscription, or pay as you go, four across. */
 static double
 picksection(cairo_t *cr, double y0, int draw)
 {
-	double y = y0, markh = 40, nameh = dv_textheight(cr, font, DV_CAPTION);
-	double tileh = markh + 6 + nameh + 12, tilew = (cw - 2 * 10) / 3;
+	static const char *heads[] = { "USE A SUBSCRIPTION", "USE PAY AS YOU GO" };
+	double y = y0, tileh = tile(cr, 0, (DvRect){ 0 }, 0), tilew = (cw - 3 * 10) / 4;
+	int g, i, n;
+
+	for (g = G_SUB; g <= G_PAYG; g++) {
+		if (g > G_SUB) {
+			y += 14;
+			if (draw)
+				dv_separator(cr, &theme, ox, y, cw);
+			y += 1 + 10;
+		}
+		y += dv_header(cr, &theme, font, draw ? heads[g] : NULL, ox, y);
+		y += 10;
+		for (i = n = 0; i < (int)LENGTH(choices); i++) {
+			if (choices[i].group != g)
+				continue;
+			if (n && n % 4 == 0)
+				y += tileh + 10;
+			tile(cr, i, (DvRect){ ox + (n % 4) * (tilew + 10), y, tilew, tileh }, draw);
+			n++;
+		}
+		y += tileh;
+	}
+	return y - y0;
+}
+
+/* More: the providers behind a More tile, a row each, then for pay as you
+ * go OpenCode's own sign-in for the rest. */
+static double
+moresection(cairo_t *cr, double y0, int draw)
+{
+	double y = y0, rowh = 36, markw = 20, nameh = dv_textheight(cr, font, DV_BODY);
 	int i;
 
-	for (i = 0; draw && i < (int)LENGTH(choices); i++) {
-		DvRect r = { ox + i * (tilew + 10), y, tilew, tileh };
-		int ok = installed(choices[i][0]) && strcmp(addchecks[i], "missing");
-		int hot = ok && (lit(H_CHOICE, i) || dv_in(r, px, py));
+	y += dv_header(cr, &theme, font, draw ? (addmore == G_MORESUB ? "USE A SUBSCRIPTION" : "USE PAY AS YOU GO") : NULL,
+	               ox, y);
+	for (i = 0; i < (int)LENGTH(choices); i++) {
+		DvRect r = { ox, y + 4, cw, rowh };
+		int other = !strcmp(choices[i].id, "opencode-other"), ok, hot;
 		char tip[128];
 
+		if (choices[i].group != addmore)
+			continue;
+		y += 4 + rowh;
+		if (!draw)
+			continue;
+		ok = choiceok(i);
+		hot = ok && (lit(H_CHOICE, i) || dv_in(r, px, py));
 		cairo_push_group(cr);
-		if (choicemarks[i]) {
-			double mw = cairo_image_surface_get_width(choicemarks[i]);
-			double mh = cairo_image_surface_get_height(choicemarks[i]);
-			double scale = hot ? 1.08 : 1;
+		dv_surface(cr, r, theme.fg, hot ? DV_HOT : 0);
+		if (!other && choicesmall[i]) {
+			double mh = cairo_image_surface_get_height(choicesmall[i]);
 
-			cairo_save(cr);
-			cairo_translate(cr, r.x + r.w / 2, r.y + 6 + markh / 2);
-			cairo_scale(cr, scale, scale);
-			cairo_set_source_surface(cr, choicemarks[i], -mw / 2, -mh / 2);
+			cairo_set_source_surface(cr, choicesmall[i], r.x + 8, round(r.y + (rowh - mh) / 2));
 			cairo_paint(cr);
-			cairo_restore(cr);
 		}
 		dv_rgba(cr, hot ? theme.accent : theme.fg, 1);
-		dv_label(cr, font, choices[i][1], DV_CAPTION, PANGO_WEIGHT_BOLD, round(r.x + r.w / 2), r.y + 6 + markh + 6, r.w,
-		         DV_CENTER);
+		dv_label(cr, font, choices[i].name, DV_BODY, other ? PANGO_WEIGHT_NORMAL : PANGO_WEIGHT_BOLD,
+		         r.x + 8 + markw + 10, r.y + (rowh - nameh) / 2, r.w - (8 + markw + 10) - 8, DV_LEFT);
 		cairo_pop_group_to_source(cr);
 		cairo_paint_with_alpha(cr, ok ? 1 : 0.5);
-		if (!ok)
-			snprintf(tip, sizeof tip, "%s isn't installed (%s)", choices[i][1], choices[i][0]);
-		else if (!strcmp(addchecks[i], "additional"))
-			snprintf(tip, sizeof tip, "Add another %s account", choices[i][1]);
-		else
-			snprintf(tip, sizeof tip, "Sign in to %s", choices[i][1]);
+		choicetip(i, tip, sizeof tip);
 		addhit(r, H_CHOICE, i, tip);
 	}
-	return tileh;
+	return y - y0;
 }
 
 /* TextField with FieldConfirm inside its right end: the name, or the code. */
@@ -1264,7 +1558,7 @@ linkrow(cairo_t *cr, const char *text, int kind, double y, int draw)
 static int
 pastelinkshown(void)
 {
-	return addchoice >= 0 && !strcmp(choices[addchoice][0], "claude") && !addneedspaste && !addchecking;
+	return addchoice >= 0 && !strcmp(choices[addchoice].id, "claude") && !addneedspaste && !addchecking;
 }
 
 /* What's being set up, after the separator: naming it, the sign-in as the
@@ -1282,6 +1576,9 @@ addsection(cairo_t *cr, double y0, int draw)
 	case ADD_PICK:
 		y += picksection(cr, y, draw);
 		break;
+	case ADD_MORE:
+		y += moresection(cr, y, draw);
+		break;
 	case ADD_NAME:
 		dv_darker(cr, theme.fg, 1.55, 1);
 		y += wrapped(cr, "Name this account. It signs in through a private window, so your browser's current "
@@ -1296,8 +1593,9 @@ addsection(cairo_t *cr, double y0, int draw)
 			break;
 		}
 		dv_rgba(cr, theme.fg, 1);
-		y += wrapped(cr, addchecking ? "Checking the code\u2026" : "Log in through your browser", DV_BODY,
-		             PANGO_WEIGHT_BOLD, ox, y, cw, draw);
+		y += wrapped(cr, addkeyentry ? (addneedspaste ? "Paste your API key" : "Checking the key\u2026")
+		                 : addchecking ? "Checking the code\u2026" : "Log in through your browser",
+		             DV_BODY, PANGO_WEIGHT_BOLD, ox, y, cw, draw);
 		/* only what the plain line doesn't say: which window, when private */
 		if (addprivate && !addchecking) {
 			y += 10;
@@ -1328,10 +1626,10 @@ addsection(cairo_t *cr, double y0, int draw)
 		if (addneedspaste) {
 			y += 10;
 			dv_darker(cr, theme.fg, 1.55, 1);
-			y += wrapped(cr, "If the page shows a code instead of finishing, paste it here.", DV_CAPTION,
-			             PANGO_WEIGHT_NORMAL, ox, y, cw, draw);
+			y += wrapped(cr, *pastehint ? pastehint : "If the page shows a code instead of finishing, paste it here.",
+			             DV_CAPTION, PANGO_WEIGHT_NORMAL, ox, y, cw, draw);
 			y += 6;
-			y += fieldrow(cr, y, "Code", 1, draw);
+			y += fieldrow(cr, y, addkeyentry ? "API key" : "Code", 1, draw);
 		}
 		if (pastelinkshown()) {
 			y += 10;
@@ -1354,15 +1652,15 @@ static double
 layout(cairo_t *cr, int draw)
 {
 	double y = oy, bw = 34, heroh, trailw = adding ? bw : 2 * bw + 6;
-	int setup = adding && addstage != ADD_PICK && addchoice >= 0;
-	const char *meta = setup ? "Setting up" : adding ? "Add an account"
+	int setup = adding && addstage != ADD_PICK && addstage != ADD_MORE && addchoice >= 0;
+	const char *meta = setup ? "Setting up" : adding ? "Subscription or pay as you go"
 	                   : nphrases ? phrases[phrase % nphrases] : "Let's make something cool";
 	char tip[96];
 	int i;
 
 	nhits = 0;
 	heroh = dv_hero(cr, &theme, font, ox, y, cw, setup ? "" : GL_AGENTS, theme.fg, 1,
-	                setup ? choices[addchoice][1] : "Agents", meta, NULL, adding ? 1 : metaalpha, trailw, bw, draw);
+	                setup ? choices[addchoice].name : adding ? "Add an agent" : "Agents", meta, NULL, adding ? 1 : metaalpha, trailw, bw, draw);
 	if (draw && setup && setupmark) {
 		double mh = cairo_image_surface_get_height(setupmark);
 
@@ -1534,7 +1832,8 @@ static void
 launch(int li)
 {
 	const char *h = harness(&lines[li]);
-	char *argv[] = { "devos-agent", "open", (char *)h, NULL };
+	char *argv[] = { "devos-agent", lines[li].keyprovider ? "provider" : "open",
+	                 lines[li].keyprovider ? lines[li].id : (char *)h, NULL };
 
 	if (!h)
 		return;
@@ -1650,9 +1949,14 @@ setadding(int on)
 	*addfield = '\0';
 	if (was)
 		regrab();
-	for (i = 0; i < (int)LENGTH(choices); i++) {
-		if (on && !choicemarks[i])
-			choicemarks[i] = loadmarksize(choices[i][0], 40);
+	addmore = -1;
+	for (i = 0; on && i < (int)LENGTH(choices); i++) {
+		if (choices[i].more >= 0 || !strcmp(choices[i].id, "opencode-other"))
+			continue;
+		if (!choicemarks[i])
+			choicemarks[i] = loadmarksize(choices[i].id, (int)round(DV_DISPLAY * 1.6));
+		if (!choicesmall[i])
+			choicesmall[i] = loadmarksize(choices[i].id, 20);
 	}
 	cursoron = 0;
 	curkind = curindex = -1;
@@ -1670,7 +1974,7 @@ readchecks(const char *out)
 		char **f = g_strsplit(*l, " ", 2);
 
 		for (i = 0; f[0] && f[1] && i < (int)LENGTH(choices); i++)
-			if (!strcmp(f[0], choices[i][0]))
+			if (!strcmp(f[0], choices[i].id))
 				snprintf(addchecks[i], sizeof addchecks[i], "%s", g_strstrip(f[1]));
 		g_strfreev(f);
 	}
@@ -1715,7 +2019,12 @@ signinline(char *line)
 	GRegex *code = g_regex_new("(?:^|code:)\\s*([A-Z0-9]{4}-[A-Z0-9]{4})\\s*$", 0, 0, NULL);
 	GRegex *url = g_regex_new("(https://\\S+)", 0, 0, NULL);
 
-	if (g_str_has_prefix(text, "@@devos status ")) {
+	if (g_str_has_prefix(text, "@@devos key ")) {
+		/* an API key is the sign-in: the field takes it, under what it's for */
+		snprintf(pastehint, sizeof pastehint, "%s", text + 12);
+		addneedspaste = addkeyentry = addphase = 1;
+		addchecking = 0;
+	} else if (g_str_has_prefix(text, "@@devos status ")) {
 		snprintf(addstatus, sizeof addstatus, "%s", text + 15);
 		addphase = 1;
 	} else if (g_str_has_prefix(text, "@@devos done ")) {
@@ -1789,7 +2098,7 @@ static void
 startadd(const char *name)
 {
 	char label[sizeof addfield];
-	const char *argv[] = { "devos-agent-account", "add", "--events", choices[addchoice][0], label, NULL };
+	const char *argv[] = { "devos-agent-account", "add", "--events", choices[addchoice].id, label, NULL };
 	GError *err = NULL;
 	GDataInputStream *in;
 
@@ -1800,7 +2109,8 @@ startadd(const char *name)
 	addprivate = !strcmp(addchecks[addchoice], "additional");
 	snprintf(addstatus, sizeof addstatus, "Starting\u2026");
 	*addcode = *addurl = *addresult = *addfield = '\0';
-	addphase = addneedspaste = addchecking = 0;
+	addphase = addneedspaste = addchecking = addkeyentry = 0;
+	*pastehint = '\0';
 	addproc = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE |
 	                                  G_SUBPROCESS_FLAGS_STDERR_MERGE, &err);
 	if (!addproc) {
@@ -1829,7 +2139,24 @@ chooseadd(int i)
 {
 	char *out = NULL;
 
-	if (!installed(choices[i][0]) || !strcmp(addchecks[i], "missing"))
+	char *other[] = { "devos-ui", "term", "devos-agent", "bash", "-c",
+	                  "opencode auth login; echo; read -rsn1 -p 'Press any key to close.'", NULL };
+
+	/* More opens its list; the rest of OpenCode's providers sign in there */
+	if (choices[i].more >= 0) {
+		addmore = choices[i].more;
+		addstage = ADD_MORE;
+		cursoron = 0;
+		curkind = curindex = -1;
+		redraw();
+		return;
+	}
+	if (!strcmp(choices[i].id, "opencode-other")) {
+		spawn(other);
+		quit();
+		return;
+	}
+	if (!choiceok(i))
 		return;
 	/* the check hasn't answered yet: ask again, and wait this once */
 	if (!*addchecks[i] && g_spawn_command_line_sync("devos-agent-account add --check", &out, NULL, NULL, NULL))
@@ -1838,7 +2165,7 @@ chooseadd(int i)
 	addchoice = i;
 	if (setupmark)
 		cairo_surface_destroy(setupmark);
-	setupmark = loadmarksize(choices[i][0], DV_DISPLAY);
+	setupmark = loadmarksize(choices[i].id, DV_DISPLAY);
 	if (!strcmp(addchecks[i], "additional")) {
 		addstage = ADD_NAME;
 		*addfield = '\0';
@@ -1866,7 +2193,8 @@ submitpaste(void)
 	g_free(line);
 	memset(addfield, 0, sizeof addfield);
 	addneedspaste = 0;
-	addchecking = 1;
+	/* a key's heading says it's being checked; a code's link goes away */
+	addchecking = !addkeyentry;
 	redraw();
 }
 
@@ -1955,7 +2283,10 @@ activate(int kind, int index)
 		toggleauto(&lines[index / MAXACCOUNTS]);
 		break;
 	case H_ADD:
-		setadding(!adding);
+		if (adding && addstage == ADD_MORE)
+			addstage = ADD_PICK, cursoron = 0, redraw();
+		else
+			setadding(!adding);
 		break;
 	case H_CHOICE:
 		chooseadd(index);
@@ -2007,10 +2338,20 @@ rows(Row *out, int max)
 	r->kind[r->n] = H_ADD, r->index[r->n++] = 0;
 	if (adding) {
 		if (addstage == ADD_PICK) {
-			r = &out[n++];
-			r->n = 0;
-			for (i = 0; i < (int)LENGTH(choices) && i < 3; i++)
-				r->kind[r->n] = H_CHOICE, r->index[r->n++] = i;
+			int g, k;
+
+			for (g = G_SUB; g <= G_PAYG; g++)
+				for (i = k = 0; i < (int)LENGTH(choices); i++) {
+					if (choices[i].group != g)
+						continue;
+					if (k++ % 4 == 0)
+						r = &out[n++], r->n = 0;
+					r->kind[r->n] = H_CHOICE, r->index[r->n++] = i;
+				}
+		} else if (addstage == ADD_MORE) {
+			for (i = 0; i < (int)LENGTH(choices); i++)
+				if (choices[i].group == addmore)
+					r = &out[n++], r->n = 0, r->kind[r->n] = H_CHOICE, r->index[r->n++] = i;
 		} else if (signingin()) {
 			if (pastelinkshown())
 				r = &out[n++], r->n = 0, r->kind[r->n] = H_PASTELINK, r->index[r->n++] = 0;
@@ -2180,7 +2521,9 @@ keypress(XKeyEvent *e)
 	}
 	switch (sym) {
 	case XK_Escape:
-		if (adding)
+		if (adding && addstage == ADD_MORE)
+			addstage = ADD_PICK, cursoron = 0, redraw();
+		else if (adding)
 			setadding(0);
 		else
 			quit();

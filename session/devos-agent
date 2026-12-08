@@ -1,12 +1,14 @@
 #!/bin/bash
 # The default coding agent, as in Omarchy: one hotkey opens it in a terminal,
 # another drops it down as a console, and a prompt can start it on a task.
-#   devos-agent [run|launch|open <agent>|pick|prompt <text>|default [name]]
+#   devos-agent [run|launch|open <agent>|provider <id>|pick|prompt <text>|default [name]]
 #
 # run      runs the agent here, in the current terminal (what the others start)
 # launch   opens it in a new terminal window (Super + Shift + Ctrl + A)
 # open     opens <agent> in a new terminal, whichever the default is (the
 #          agents panel's terminal buttons)
+# provider opens OpenCode in a new terminal on a key provider's model
+#          (deepseek, fireworks, openrouter, minimax, synthetic, zai)
 # pick     chooses the default from the agents installed
 # prompt   opens it in a new terminal, starting on <text>
 # default  prints the default, or sets it
@@ -72,6 +74,51 @@ run() {
   fi
 }
 
+# A pay-as-you-go provider has no harness of its own, so it opens in
+# OpenCode, on one of its models passed at launch rather than written to
+# OpenCode's config (Omarchy's `omarchy agent --provider`): the model last used
+# there, so a switch made in a session sticks; else the one its usage record
+# spent most tokens on; else the first OpenCode lists. The record names a
+# model by its short name, so OpenCode's own list supplies the id.
+run_provider() {
+  local provider=$1 oc=$1 model
+  [[ $provider == "fireworks" ]] && oc=fireworks-ai
+  cd "$(workdir)" || return
+  model=$(opencode models 2>/dev/null | python3 -Ic '
+import json, os, re, sys
+oc, provider = sys.argv[1], sys.argv[2]
+state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+listed = [l.strip()[len(oc) + 1:] for l in sys.stdin if l.startswith(oc + "/")]
+def load(path):
+  try:
+    with open(path) as f:
+      return json.load(f)
+  except (OSError, ValueError):
+    return {}
+last = next((r.get("modelID") for r in load(os.path.join(state, "opencode", "model.json")).get("recent", [])
+             if r.get("providerID") == oc), None)
+if last in listed:
+  print(last); sys.exit()
+ids = {}
+for m in listed:
+  short = re.sub(r"(\d)p(\d)", r"\1.\2", m.rsplit("/", 1)[-1])
+  ids.setdefault(short, m)
+usage = load(os.path.join(state, "omarchy", "agents", "usage", provider + ".json")).get("modelUsage") or {}
+used = sorted(usage, key=lambda k: -sum(v for v in usage[k].values() if isinstance(v, (int, float))))
+for m in used:
+  if m in ids:
+    print(ids[m]); sys.exit()
+if listed:
+  print(listed[0])
+' "$oc" "$provider")
+  if [[ -n $model ]]; then
+    # OpenCode's shared background service wouldn't see the choice.
+    OPENCODE_CONFIG_CONTENT=$(python3 -Ic 'import json, sys; print(json.dumps({"model": sys.argv[1]}))' "$oc/$model") \
+      exec opencode --standalone
+  fi
+  exec opencode
+}
+
 case ${1:-launch} in
   run) run "$2" ;;
   launch) setsid -f devos-ui term devos-agent devos-agent run >/dev/null 2>&1 ;;
@@ -79,6 +126,12 @@ case ${1:-launch} in
     [[ -n $2 ]] && command -v "$2" >/dev/null || { echo "devos-agent: no agent $2" >&2; exit 1; }
     DEVOS_AGENT=$2 setsid -f devos-ui term devos-agent devos-agent run >/dev/null 2>&1
     ;;
+  provider)
+    [[ ${2:-} =~ ^(deepseek|fireworks|openrouter|minimax|synthetic|zai)$ ]] || { echo "devos-agent: no provider ${2:-}" >&2; exit 1; }
+    command -v opencode >/dev/null || { echo "devos-agent: OpenCode isn't installed" >&2; exit 1; }
+    setsid -f devos-ui term devos-agent devos-agent run-provider "$2" >/dev/null 2>&1
+    ;;
+  run-provider) run_provider "$2" ;;
   prompt) setsid -f devos-ui term devos-agent devos-agent run "$2" >/dev/null 2>&1 ;;
   pick) pick >/dev/null ;;
   default)

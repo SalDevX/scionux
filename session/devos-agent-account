@@ -10,6 +10,7 @@
 #   devos-agent-account use [provider] [account|next]
 #   devos-agent-account list [provider]
 #   devos-agent-account add [--events] [provider] [name]   sign in to one more
+#   devos-agent-account add [--events] <deepseek|fireworks|openrouter|minimax|synthetic|zai>
 #   devos-agent-account add --check
 #   devos-agent-account browse [--private] <url>
 #   devos-agent-account reauth <provider> <account>
@@ -25,6 +26,12 @@
 # Past the threshold (95% unless set) the usage update notifies, and a click on
 # the notification switches, as in Omarchy. In auto mode (Omarchy's October
 # Autoswitch, the panel's Autoswitch link) it switches by itself and says so.
+#
+# Pay-as-you-go providers and the coding plans that sign in with a key
+# (DeepSeek, Fireworks, OpenRouter; MiniMax, Synthetic, Z.ai) are added as
+# Omarchy adds them: the key is the sign-in, checked with the provider by its
+# own usage collector before it's saved in OpenCode, which runs on it. One key
+# each; adding again replaces which one OpenCode uses.
 
 set -uo pipefail
 
@@ -46,11 +53,36 @@ provider_ok() {
   [[ ${1:-} == "claude" || ${1:-} == "codex" || ${1:-} == "grok" ]]
 }
 
+# The providers an API key signs in to, with OpenCode's id for each.
+key_providers=(fireworks openrouter deepseek minimax synthetic zai)
+
+key_ok() {
+  local p
+  for p in "${key_providers[@]}"; do
+    [[ ${1:-} == "$p" ]] && return 0
+  done
+  return 1
+}
+
+opencode_id() {
+  if [[ $1 == "fireworks" ]]; then
+    echo fireworks-ai
+  else
+    echo "$1"
+  fi
+}
+
 name_of() {
   case $1 in
     claude) echo "Claude" ;;
     codex) echo "Codex" ;;
     grok) echo "Grok" ;;
+    deepseek) echo "DeepSeek" ;;
+    fireworks) echo "Fireworks" ;;
+    openrouter) echo "OpenRouter" ;;
+    minimax) echo "MiniMax" ;;
+    synthetic) echo "Synthetic" ;;
+    zai) echo "Z.ai" ;;
   esac
 }
 
@@ -297,6 +329,77 @@ check() {
       echo "$p first"
     fi
   done
+  # A key needs OpenCode to run on; adding another replaces the one it uses.
+  for p in "${key_providers[@]}"; do
+    if command -v opencode >/dev/null; then
+      echo "$p first"
+    else
+      echo "$p missing"
+    fi
+  done
+}
+
+# An API key as the sign-in (Omarchy's key_login). It travels only through
+# stdin and the environment, never a command line. The provider has to answer
+# for it first: its collector runs in a throwaway home with the key, and a
+# refusal or no answer saves nothing.
+key_add() {
+  local name key status code oc id check_args=(--force)
+  provider=$1
+  name=$(name_of "$provider")
+  oc=$(opencode_id "$provider")
+  command -v opencode >/dev/null || fail "OpenCode isn't installed. Install it, then add $name again."
+  check_home=""
+  trap '[[ -n $check_home ]] && rm -rf "$check_home"' EXIT
+  trap 'exit 130' TERM INT
+
+  if [[ $events == "true" ]]; then
+    printf '@@devos key %s
+@@devos status %s
+' "It's checked with $name, then saved in OpenCode." \
+      "It's checked with $name, then saved in OpenCode."
+    read -r key || exit 130
+  else
+    read -rsp "$name API key: " key || exit 130
+    echo
+  fi
+  key=${key//[[:space:]]/}
+  [[ -n $key ]] || fail "The $name sign-in didn't finish."
+
+  # Fireworks answers for a key in a second but takes about twenty for its
+  # full usage, so it only checks the key.
+  [[ $provider == "fireworks" ]] && check_args=(--check-key)
+  check_home=$(mktemp -d) || fail "Couldn't reach $name to check that key. Try again in a moment."
+  status=$(env HOME="$check_home" XDG_CONFIG_HOME="$check_home/.config" XDG_DATA_HOME="$check_home/.local/share" \
+    XDG_STATE_HOME="$check_home/.local/state" XDG_CACHE_HOME="$check_home/.cache" "${provider^^}_API_KEY=$key" \
+    "$here/../agents/collectors/$provider" "${check_args[@]}" 2>/dev/null |
+    python3 -Ic 'import json, sys; print(json.load(sys.stdin).get("usageStatusText") or "")' 2>/dev/null)
+  code=$?
+  rm -rf "$check_home"
+  check_home=""
+  (( code == 0 )) || fail "Couldn't reach $name to check that key. Try again in a moment."
+  # A key the provider answered for is fine even with nothing left on it, and
+  # OpenRouter says its balance is unavailable only after accepting the key.
+  case $status in
+    "" | "Out of credits") ;;
+    "Sign-in expired") fail "$name didn't accept that key." ;;
+    "Balance unavailable") [[ $provider == "openrouter" ]] || fail "Couldn't reach $name to check that key. Try again in a moment." ;;
+    *) fail "Couldn't reach $name to check that key. Try again in a moment." ;;
+  esac
+
+  # OpenCode imports a credential as inactive when it has one already, so
+  # it's switched to by its id after.
+  id="devos-$EPOCHSECONDS-$$"
+  KEY=$key python3 -Ic 'import json, os, sys
+print(json.dumps([{"id": sys.argv[1], "integrationID": sys.argv[2], "label": sys.argv[3], "active": True,
+                   "value": {"type": "key", "key": os.environ["KEY"]}}]))' "$id" "$oc" "$name" |
+    opencode auth import >/dev/null 2>&1 && opencode auth switch "$oc" "$id" >/dev/null 2>&1 ||
+    fail "OpenCode didn't save the $name key."
+
+  update --force "$provider"
+  # The first agent set up on a machine with none chosen becomes the default.
+  [[ $(devos-agent default 2>/dev/null) == "none" ]] && devos-agent default opencode
+  finish "Signed in to $name." "$name is ready to code" "Its key is saved in OpenCode."
 }
 
 # Signing in: the first account where the CLI always looks, through the normal
@@ -305,6 +408,10 @@ add() {
   local name recovered account login
   provider=${1:-}
   local label=${2:-}
+  if key_ok "$provider"; then
+    key_add "$provider"
+    return
+  fi
   if ! provider_ok "$provider"; then
     [[ $events == "true" ]] && usage
     provider=$(printf '%s\n' Claude Codex Grok | devos-ui menu "Add an agent:") || exit 130
