@@ -390,7 +390,7 @@ drawfield(cairo_t *cr, Rect m, double dx)
 {
 	double x = m.x + (m.w - fieldwidth) / 2.0 + dx, y = m.y + (m.h - fieldheight) / 2.0;
 	double tx = x + outline + padding, tw = fieldwidth - 2 * (outline + padding);
-	const double *border = failshown ? urgent : accent;
+	const double *border = failshown ? theme.urgent : theme.accent;
 	char msg[64];
 
 	dv_roundrect(cr, x, y, fieldwidth, fieldheight, radius);

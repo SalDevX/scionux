@@ -12,3 +12,7 @@ $(DEVOSDIR)libdevos.a: FORCE
 
 FORCE:
 .PHONY: FORCE
+
+# The rules above aren't the program's goal: let make pick the program's
+# first target as the default, as if this file weren't included.
+.DEFAULT_GOAL :=

@@ -35,6 +35,7 @@
 #include <cairo.h>
 #include <pango/pangocairo.h>
 
+#include "devos.h"
 #include "config.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
@@ -63,15 +64,14 @@ typedef struct { int x0, x1, kind, arg; } Hit;
 typedef struct { Window icon, wrap; int mapped; } TrayIcon;
 
 static Display *dpy;
-static int screen, sw, depth;
+static int screen, sw;
 static Window root, barwin, trayowner;
-static Visual *visual;
-static Colormap colormap;
+static DvVisual vis;
 static Atom atom[AtomLast];
 static cairo_surface_t *surface;
 static PangoFontDescription *textfont, *glyphfont;
 
-static double bg[3] = { 0.10, 0.11, 0.15 }, fg[3] = { 0.88, 0.88, 0.88 }, accent[3] = { 0.2, 0.8, 1 };
+static DvTheme theme;
 static long state[BarLast] = { 1, 0, 0, 1, 0 };
 static int ntags = 9, mapped = -1, nshown = 5;
 static char layout[16];
@@ -201,47 +201,20 @@ sendroot(Atom type, long data)
 
 /* --------------------------------------------------------------- the theme */
 
-static void
-parsehex(const char *s, double rgb[3])
-{
-	unsigned int r, g, b;
-
-	if (s[0] == '#' && sscanf(s + 1, "%2x%2x%2x", &r, &g, &b) == 3) {
-		rgb[0] = r / 255.0;
-		rgb[1] = g / 255.0;
-		rgb[2] = b / 255.0;
-	}
-}
-
-/* dwm's colours, which devos-theme renders from the theme: the background,
- * the foreground, and the accent dwm marks the focused window with. */
+/* The theme's colours: the background, the foreground, and the accent dwm
+ * marks the focused window with. */
 static void
 loadcolors(void)
 {
-	char path[PATH_MAX], name[32], value[32];
-	const char *home = getenv("HOME");
-	FILE *f;
-
-	snprintf(path, sizeof path, "%s/.local/state/devos/theme/dwm-colors", home ? home : "");
-	if (!(f = fopen(path, "r")))
-		return;
-	while (fscanf(f, "%31s %31s", name, value) == 2) {
-		if (!strcmp(name, "normbg"))
-			parsehex(value, bg);
-		else if (!strcmp(name, "normfg"))
-			parsehex(value, fg);
-		else if (!strcmp(name, "selbg"))
-			parsehex(value, accent);
-	}
-	fclose(f);
+	dv_themeload(&theme);
 	needdraw = 1;
 }
 
 static unsigned long
 bgpixel(void)
 {
-	return (unsigned long)(bg[0] * 255) << 16 | (unsigned long)(bg[1] * 255) << 8
-		| (unsigned long)(bg[2] * 255);
+	return (unsigned long)(theme.bg[0] * 255) << 16 | (unsigned long)(theme.bg[1] * 255) << 8
+		| (unsigned long)(theme.bg[2] * 255);
 }
 
 /* ---------------------------------------------------------------- modules */
@@ -411,8 +384,8 @@ dock(Window w)
 	t = &tray[ntray++];
 	t->icon = w;
 	t->mapped = a.map_state != IsUnmapped;
-	if (a.visual == visual)
-		wa.colormap = colormap;
+	if (a.visual == vis.visual)
+		wa.colormap = vis.cmap;
 	else if (a.depth == DefaultDepth(dpy, screen))
 		wa.colormap = DefaultColormap(dpy, screen);
 	else
@@ -444,7 +417,7 @@ setuptray(void)
 	char name[32];
 	XEvent ev = { 0 };
 	long orientation = 0;
-	long vid = XVisualIDFromVisual(visual);
+	long vid = XVisualIDFromVisual(vis.visual);
 
 	snprintf(name, sizeof name, "_NET_SYSTEM_TRAY_S%d", screen);
 	atom[TraySelection] = XInternAtom(dpy, name, False);
@@ -455,7 +428,7 @@ setuptray(void)
 	trayowner = XCreateSimpleWindow(dpy, root, -1, -1, 1, 1, 0, 0, 0);
 	XChangeProperty(dpy, trayowner, atom[TrayOrientation], XA_CARDINAL, 32, PropModeReplace,
 		(unsigned char *)&orientation, 1);
-	if (depth == 32)
+	if (vis.depth == 32)
 		XChangeProperty(dpy, trayowner, atom[TrayVisual], XA_VISUALID, 32, PropModeReplace,
 			(unsigned char *)&vid, 1);
 	XSetSelectionOwner(dpy, atom[TraySelection], trayowner, CurrentTime);
@@ -579,18 +552,18 @@ draw(void)
 	updateclock();
 	cairo_push_group(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-	cairo_set_source_rgba(cr, bg[0], bg[1], bg[2], bgalpha);
+	cairo_set_source_rgba(cr, theme.bg[0], theme.bg[1], theme.bg[2], bgalpha);
 	cairo_paint(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 
 	/* Left: the menu button and the workspaces. */
 	x = sidemargin;
-	text(cr, x, iconslot, menuglyph, glyphfont, fg, 1);
+	text(cr, x, iconslot, menuglyph, glyphfont, theme.fg, 1);
 	addregion(0, x + iconslot, RegMenu, 0);
 	x += iconslot;
 	for (i = 0; i < ntags; i++) {
 		long bit = 1L << i;
-		const double *rgb = state[BarUrgent] & bit ? accent : fg;
+		const double *rgb = state[BarUrgent] & bit ? theme.accent : theme.fg;
 		double alpha = state[BarOccupied] & bit || state[BarView] & bit ? 1 : emptyalpha;
 
 		if (!tagshown(i))
@@ -608,14 +581,14 @@ draw(void)
 	/* Middle: the clock in the centre, the toggles that are on before it. */
 	cw = measure(cr, clocktext, textfont);
 	x = (sw - cw) / 2;
-	text(cr, x, 0, clocktext, textfont, fg, 1);
+	text(cr, x, 0, clocktext, textfont, theme.fg, 1);
 	addregion(x - 4, x + cw + 4, RegClock, 0);
 	x -= 4;
 	for (j = LENGTH(centermodules); j-- > 0;) {
 		if (!(m = findmodule(centermodules[j])) || !*m->glyph)
 			continue;
 		x -= iconslot;
-		text(cr, x, iconslot, m->glyph, glyphfont, fg, 1);
+		text(cr, x, iconslot, m->glyph, glyphfont, theme.fg, 1);
 		addregion(x, x + iconslot, RegModule, m - modules);
 	}
 
@@ -626,16 +599,16 @@ draw(void)
 			continue;
 		w = iconslot + (*m->label ? measure(cr, m->label, textfont) + 4 : 0);
 		x -= w;
-		text(cr, x, iconslot, m->glyph, glyphfont, fg, 1);
+		text(cr, x, iconslot, m->glyph, glyphfont, theme.fg, 1);
 		if (*m->label)
-			text(cr, x + iconslot - 2, 0, m->label, textfont, fg, 1);
+			text(cr, x + iconslot - 2, 0, m->label, textfont, theme.fg, 1);
 		addregion(x, j == LENGTH(rightmodules) - 1 ? sw : x + w, RegModule, m - modules);
 	}
 	trayx1 = x;
 	n = trayshown();
 	if (n && traydrawer && !trayopen) {
 		x -= iconslot;
-		text(cr, x, iconslot, trayglyph, glyphfont, fg, emptyalpha);
+		text(cr, x, iconslot, trayglyph, glyphfont, theme.fg, emptyalpha);
 	} else if (n) {
 		x -= n * (trayicon + 8) + 4;
 	}
@@ -853,9 +826,6 @@ handle(XEvent *ev)
 static void
 setup(void)
 {
-	XSetWindowAttributes wa = { 0 };
-	XVisualInfo vi;
-	XClassHint ch = { "devos-bar", "devos-bar" };
 	long noshadow = 0;
 	unsigned int i;
 	struct sigaction sa = { 0 };
@@ -876,30 +846,14 @@ setup(void)
 	signal(SIGCHLD, SIG_IGN); /* actions and devos-bar-status reap themselves */
 	signal(SIGPIPE, SIG_IGN);
 
-	if (XMatchVisualInfo(dpy, screen, 32, TrueColor, &vi)) {
-		visual = vi.visual;
-		depth = 32;
-		colormap = XCreateColormap(dpy, root, visual, AllocNone);
-	} else {
-		visual = DefaultVisual(dpy, screen);
-		depth = DefaultDepth(dpy, screen);
-		colormap = DefaultColormap(dpy, screen);
-	}
-	wa.override_redirect = True;
-	wa.background_pixel = 0;
-	wa.border_pixel = 0;
-	wa.colormap = colormap;
-	wa.event_mask = ExposureMask | ButtonPressMask | PointerMotionMask | EnterWindowMask
-		| LeaveWindowMask;
-	barwin = XCreateWindow(dpy, root, 0, 0, sw, barheight, 0, depth, InputOutput, visual,
-		CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWColormap | CWEventMask, &wa);
-	XSetClassHint(dpy, barwin, &ch);
-	XStoreName(dpy, barwin, "devos-bar");
-	XChangeProperty(dpy, barwin, atom[NetWMWindowType], XA_ATOM, 32, PropModeReplace,
-		(unsigned char *)&atom[NetWMWindowTypeDock], 1);
+	dv_themedefaults(&theme);
+	dv_xvisual(dpy, screen, &vis);
+	barwin = dv_xpopup(dpy, screen, &vis, 0, 0, sw, barheight, "devos-bar", "DOCK");
+	XSelectInput(dpy, barwin, ExposureMask | ButtonPressMask | PointerMotionMask | EnterWindowMask
+		| LeaveWindowMask);
 	XChangeProperty(dpy, barwin, atom[ComptonShadow], XA_CARDINAL, 32, PropModeReplace,
 		(unsigned char *)&noshadow, 1);
-	surface = cairo_xlib_surface_create(dpy, barwin, visual, sw, barheight);
+	surface = cairo_xlib_surface_create(dpy, barwin, vis.visual, sw, barheight);
 
 	textfont = pango_font_description_from_string(font);
 	pango_font_description_set_absolute_size(textfont, textsize * PANGO_SCALE);

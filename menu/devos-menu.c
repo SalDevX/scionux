@@ -466,7 +466,7 @@ drawrow(cairo_t *cr, size_t m, double x, double y, double w)
 {
 	Item *it = &items[matches[m]];
 	int h = heightof(m), lw, lh, dh = 0, tw, th;
-	double *ink = (int)m == sel ? accent : theme.fg, lx, ty;
+	double *ink = (int)m == sel ? theme.accent : theme.fg, lx, ty;
 	PangoLayout *l, *d = NULL;
 	PangoRectangle r;
 
