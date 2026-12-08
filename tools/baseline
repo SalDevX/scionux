@@ -122,8 +122,8 @@ open() {
   timeopen "mission control" "$root/mission/devos-mission"
   timeopen "polkit dialog (demo)" "$root/polkit/devos-polkit" --demo
   timeopen "lock screen" "$root/lock/devos-lock"
-  timeopen "panel: network (Python)" devos-panel network 600
-  timeopen "panel: power (Python)" devos-panel power 600
+  timeopen "panel: network" "$root/network/devos-network" --demo 600
+  timeopen "panel: power" "$root/power/devos-power" --demo 600
 }
 
 case ${1:-} in

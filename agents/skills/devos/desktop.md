@@ -18,8 +18,7 @@ ones in step with what's beside them.
 | `polkit/` | the administrator password dialog |
 | `picker/` | the theme and background pickers |
 | `mission/` | Mission Control (F3) |
-| `network/`, `agents/` | the Wi-Fi and agents panels |
-| `panel/` | the other panels (audio, Bluetooth, power, calendar), Python and GTK 3 |
+| `network/`, `audio/`, `bluetooth/`, `power/`, `calendar/`, `agents/` | the bar's panels, one program each (`--demo` shows invented devices) |
 
 ## The bar
 

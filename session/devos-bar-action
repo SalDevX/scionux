@@ -1,7 +1,7 @@
 #!/bin/bash
 # What a click on the top bar (bar/devos-bar) does. Buttons are X's: 1 left,
 # 2 middle, 3 right, 4 and 5 the wheel. The left button opens Omarchy's
-# panels (panel/devos-panel) under the button clicked; the bar says where
+# panels (session/devos-panel) under the button clicked; the bar says where
 # in DEVOS_BAR_X.
 #   devos-bar-action <module> <button>
 

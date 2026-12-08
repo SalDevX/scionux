@@ -1,7 +1,41 @@
 #!/bin/bash
-# The top bar's panels (panel/devos-panel): audio, network, Bluetooth, power
-# and the calendar.
-#   devos-panel audio|network|bluetooth|power|calendar [x]
+# devos-panel: the top bar's panels, Omarchy's, dropping under the button that
+# opened them.
+#   devos-panel audio|network|bluetooth|power|calendar|agents [x]
+#
+# x is where along the bar to open, which devos-bar passes in DEVOS_BAR_X;
+# without either, the panel opens under the pointer. One panel is open at a
+# time: opening another closes it, and opening the same one again just
+# closes it.
 
-root="$(dirname "$(readlink -f "$0")")/.."
-exec python3 "$root/panel/devos-panel" "$@"
+root=$(dirname "$(dirname "$(readlink -f "$0")")")
+declare -A panels=(
+  [audio]=audio/devos-audio
+  [network]=network/devos-network
+  [bluetooth]=bluetooth/devos-bluetooth
+  [power]=power/devos-power
+  [calendar]=calendar/devos-calendar
+  [agents]=agents/devos-agents
+)
+kind=${1:-}
+if [[ -z $kind || -z ${panels[$kind]:-} ]]; then
+  echo "usage: devos-panel audio|network|bluetooth|power|calendar|agents [x]" >&2
+  exit 1
+fi
+pidfile=${XDG_RUNTIME_DIR:-/tmp}/devos-panel.pid
+
+# the one open, if it's still the panel the file names
+if read -r pid open 2>/dev/null <"$pidfile" && [[ -n ${panels[$open]:-} ]] \
+  && [[ $(tr '\0' '\n' 2>/dev/null <"/proc/$pid/cmdline" | head -n 1) == "$root/${panels[$open]}" ]]; then
+  kill "$pid"
+  [[ $open == "$kind" ]] && exit 0
+fi
+
+bin=$root/${panels[$kind]}
+if [[ ! -x $bin ]]; then
+  echo "devos-panel: the $kind panel isn't built (make in ${panels[$kind]%/*})" >&2
+  exit 1
+fi
+echo "$$ $kind" >"$pidfile"
+x=${2:-${DEVOS_BAR_X:-}}
+exec "$bin" ${x:+"$x"}
