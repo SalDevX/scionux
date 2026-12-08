@@ -1,0 +1,1713 @@
+/* devos-network: Omarchy's network panel (shell/plugins/panels/network),
+ * dropping from the bar under the button that opened it.
+ *
+ *   devos-network [--demo] [x]
+ *
+ * x is where along the bar to open (devos-bar passes DEVOS_BAR_X); without
+ * either, under the pointer. --demo shows invented networks (demo.c) and
+ * touches nothing real. Escape or a click outside closes it.
+ *
+ * The panel draws Net (net.h) and asks its backend for changes; it keeps no
+ * network state of its own beyond what's on screen: the keyboard cursor, the
+ * passphrase being typed, the list's order and scroll. */
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/keysym.h>
+#include <X11/cursorfont.h>
+#include <cairo-xlib.h>
+#include <glib.h>
+#include <glib-unix.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "devos.h"
+#include "net.h"
+#include "config.h"
+
+#define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
+
+/* Omarchy's glyphs (Model.js, Panel.qml) */
+static const char *wifiglyphs[] = { "\U000f092f", "\U000f091f", "\U000f0922", "\U000f0925", "\U000f0928" };
+#define GL_WIFIRESTRICTED "\U000f0929"
+#define GL_ETHERNET       "\U000f0200"
+#define GL_ETHERRESTRICT  "\U000f0202"
+#define GL_OFFLINE        "\U000f092e"
+#define GL_QR             "\U000f0432"
+#define GL_SPEED          "\U000f04c5"
+#define GL_PORTAL         "\U000f03cc"
+#define GL_FORGET         "\U000f0159"
+#define GL_LOCK           "\U000f033e"
+#define GL_EYEOFF         "\U000f0209"
+#define GL_EYE            "\U000f0208"
+#define GL_CHECK          "\U000f012c"
+#define GL_CANCEL         "✕"
+
+Net net;
+static const Backend *backend;
+
+static Display *dpy;
+static int screen;
+static Window root, win;
+static DvVisual vis;
+static DvTheme theme;
+static cairo_surface_t *surface;
+static int winx, winy, winh, anchor;
+static double ox, oy, cw;             /* the content's corner and width */
+static double px = -1, py = -1;       /* the pointer, in the window */
+static guint redrawid;
+
+/* what can be pointed at, as drawn last */
+enum { H_QR, H_SPEED, H_SWITCH, H_PORTAL, H_COPYIP, H_COPYGW, H_BANDAUTO, H_BAND, H_DNS,
+       H_ROW, H_FORGET, H_REVEAL, H_SUBMIT, H_CANCEL, H_PASS, H_IDENT, H_LIST };
+typedef struct {
+	DvRect r;
+	int kind, index;
+	const char *tip;
+} Hit;
+static Hit hits[MAXNETS * 2 + 64];
+static int nhits;
+static DvRect listbox;                /* the list's clip */
+static double listfull;               /* its whole height, scrolled or not */
+
+/* the keyboard cursor, as Omarchy's: which section, and where in it; the
+ * pointer moves it too */
+enum { S_HEADER, S_PORTAL, S_BAND, S_DNS, S_WIFI };
+static int cursoron, section = S_DNS, headerindex, bandindex, bandauto = 1, dnsindex, selected = -1;
+static int forgetfocus;
+
+/* the passphrase prompt, open under one row */
+static char promptssid[sizeof net.nets[0].ssid];
+static int promptopen, revealed, identfocus;
+static char pass[256], ident[256];
+static int failshown;                 /* the prompt's "Wrong password", for 2s */
+
+/* the list's order while open: first seen first, so rows don't move under
+ * the pointer; a network moves only between known and other */
+static char order[MAXNETS][sizeof net.nets[0].ssid];
+static int norder;
+static int rows[MAXNETS], nrows;      /* indexes into net.nets, in order */
+static double scroll;
+
+static int phrase;
+static double switchon = -1;          /* the Wi-Fi switch's knob, sliding */
+static struct timespec switchfrom;
+
+static int tiphit = -1;               /* the hit whose tooltip shows */
+static guint tipid;
+
+static void keepinview(void);
+
+/* ------------------------------------------------------------------ model */
+
+static int
+needscreds(const Wifi *w)
+{
+	return w->security != SEC_OPEN && w->security != SEC_OWE;
+}
+
+static int
+restricted(void)
+{
+	return net.kind != KIND_NONE && (net.reach == REACH_PORTAL || net.reach == REACH_LIMITED);
+}
+
+static int
+portal(void)
+{
+	return net.kind != KIND_NONE && net.reach == REACH_PORTAL;
+}
+
+static int
+connecting(void)
+{
+	return net.action == ACT_CONNECT;
+}
+
+static const char *
+wifiglyph(int strength)
+{
+	return wifiglyphs[strength >= 60 ? 4 : strength >= 50 ? 3 : strength >= 40 ? 2 : strength >= 15 ? 1 : 0];
+}
+
+static const char *
+heroglyph(void)
+{
+	if (net.kind == KIND_WIFI)
+		return restricted() ? GL_WIFIRESTRICTED : wifiglyph(net.signal);
+	if (net.kind == KIND_ETHERNET)
+		return restricted() ? GL_ETHERRESTRICT : GL_ETHERNET;
+	return GL_OFFLINE;
+}
+
+static Wifi *
+connectedwifi(void)
+{
+	int i;
+
+	for (i = 0; i < net.nnets; i++)
+		if (net.nets[i].connected)
+			return &net.nets[i];
+	return NULL;
+}
+
+static int
+canshare(void)
+{
+	Wifi *w = connectedwifi();
+
+	return net.kind == KIND_WIFI && w && w->known && w->security != SEC_EAP;
+}
+
+static int
+canspeed(void)
+{
+	return *net.iface != '\0';
+}
+
+static int
+cantoggle(void)
+{
+	return net.nm && net.station;
+}
+
+static int
+headercount(void)
+{
+	return canshare() + canspeed() + cantoggle();
+}
+
+static const char *
+bandeffective(void)
+{
+	return *net.pendingband ? net.pendingband : net.bandsel;
+}
+
+static int
+bandpinned(void)
+{
+	return strcmp(bandeffective(), "auto") != 0;
+}
+
+static int
+canband(void)
+{
+	return (net.kind == KIND_WIFI || *net.pendingband || connecting()) && (net.nbands > 1 || bandpinned());
+}
+
+static const char *
+dnseffective(void)
+{
+	return *net.pendingdns ? net.pendingdns : net.dns;
+}
+
+/* Rows in the order kept for this opening: connected, then known, then the
+ * rest, each group in the order first seen (strongest first among those
+ * seen together). */
+static int
+bysignal(const void *a, const void *b)
+{
+	return net.nets[*(const int *)b].signal - net.nets[*(const int *)a].signal;
+}
+
+static void
+sortrows(void)
+{
+	int fresh[MAXNETS], nfresh = 0, i, j, g, group;
+	char cursorssid[sizeof net.nets[0].ssid] = "";
+	int hadcursor = selected >= 0 && selected < nrows;
+
+	/* the cursor stays on its network, wherever that moves (cursorSsid) */
+	if (hadcursor)
+		snprintf(cursorssid, sizeof cursorssid, "%s", net.nets[rows[selected]].ssid);
+
+	for (i = 0; i < net.nnets; i++) {
+		for (j = 0; j < norder && strcmp(order[j], net.nets[i].ssid); j++)
+			;
+		if (j == norder)
+			fresh[nfresh++] = i;
+	}
+	qsort(fresh, nfresh, sizeof *fresh, bysignal);
+	for (i = 0; i < nfresh && norder < MAXNETS; i++)
+		snprintf(order[norder++], sizeof order[0], "%s", net.nets[fresh[i]].ssid);
+	nrows = 0;
+	for (g = 0; g < 3; g++)
+		for (j = 0; j < norder; j++)
+			for (i = 0; i < net.nnets; i++) {
+				if (strcmp(order[j], net.nets[i].ssid))
+					continue;
+				group = net.nets[i].connected ? 0 : net.nets[i].known ? 1 : 2;
+				if (group == g)
+					rows[nrows++] = i;
+				break;
+			}
+	if (hadcursor)
+		for (i = 0; i < nrows; i++)
+			if (!strcmp(net.nets[rows[i]].ssid, cursorssid)) {
+				selected = i;
+				break;
+			}
+	if (selected >= nrows)
+		selected = nrows - 1;
+	if (forgetfocus && (selected < 0 || !net.nets[rows[selected]].known || net.nets[rows[selected]].connected))
+		forgetfocus = 0;
+}
+
+static const char *
+sectiontitle(int r)
+{
+	Wifi *w = &net.nets[rows[r]], *prev = r > 0 ? &net.nets[rows[r - 1]] : NULL;
+
+	if ((w->known || w->connected) && r == 0)
+		return "KNOWN NETWORKS";
+	if (!w->known && !w->connected && (r == 0 || prev->known || prev->connected))
+		return "OTHER NETWORKS";
+	return NULL;
+}
+
+/* ------------------------------------------------------------- formatting */
+
+static void
+formatbytes(double n, char *out, size_t size)
+{
+	if (n < 1024)
+		snprintf(out, size, "%.0f B", n);
+	else if (n < 1024 * 1024)
+		snprintf(out, size, "%.1f KB", n / 1024);
+	else if (n < 1024.0 * 1024 * 1024)
+		snprintf(out, size, "%.1f MB", n / (1024 * 1024));
+	else
+		snprintf(out, size, "%.2f GB", n / (1024.0 * 1024 * 1024));
+}
+
+/* Model.js: ping and loss read "--" until a probe comes back and while the
+ * internet can't be reached; the latency is the mean of the last five. */
+static int
+pingreadable(void)
+{
+	if (net.reach == REACH_PORTAL || net.reach == REACH_LIMITED || net.reach == REACH_NONE)
+		return 0;
+	return net.npings > 0;
+}
+
+static double
+pingmean(void)
+{
+	double sum = 0;
+	int i, n = 0;
+
+	for (i = net.npings > 5 ? net.npings - 5 : 0; i < net.npings; i++)
+		if (net.ping[i] >= 0)
+			sum += net.ping[i], n++;
+	return n ? sum / n : -1;
+}
+
+static int
+pingloss(void)
+{
+	int i, lost = 0;
+
+	for (i = 0; i < net.npings; i++)
+		lost += net.ping[i] < 0;
+	return net.npings ? (int)round(100.0 * lost / net.npings) : 0;
+}
+
+static void
+upper(char *s)
+{
+	for (; *s; s++)
+		if (*s >= 'a' && *s <= 'z')
+			*s -= 32;
+}
+
+/* A cairo context to measure or draw with. Metric hinting off: Qt keeps a
+ * font's fractional advances (JetBrains Mono at 11px is 6.6px a character,
+ * not hinting's 7), and Omarchy's layout is measured that way; with hinting
+ * the details grid would come out 20px wider than the card. */
+static cairo_t *
+context(cairo_surface_t *s)
+{
+	cairo_t *cr = cairo_create(s);
+	cairo_font_options_t *fo = cairo_font_options_create();
+
+	cairo_font_options_set_hint_metrics(fo, CAIRO_HINT_METRICS_OFF);
+	cairo_font_options_set_hint_style(fo, CAIRO_HINT_STYLE_SLIGHT);
+	cairo_font_options_set_antialias(fo, CAIRO_ANTIALIAS_GRAY);
+	cairo_set_font_options(cr, fo);
+	cairo_font_options_destroy(fo);
+	return cr;
+}
+
+/* ----------------------------------------------------------------- layout */
+
+static void
+addhit(DvRect r, int kind, int index, const char *tip)
+{
+	if (nhits < (int)LENGTH(hits))
+		hits[nhits++] = (Hit){ r, kind, index, tip };
+}
+
+static int
+pointed(int kind, int index)
+{
+	int i;
+
+	for (i = nhits - 1; i >= 0; i--)
+		if (dv_in(hits[i].r, px, py) && (hits[i].kind != H_LIST))
+			return hits[i].kind == kind && hits[i].index == index;
+	return 0;
+}
+
+static int
+headerhot(int which)
+{
+	int qr = canshare() ? 0 : -1, speed = canspeed() ? canshare() : -1;
+	int toggle = cantoggle() ? canshare() + canspeed() : -1;
+	int idx = which == H_QR ? qr : which == H_SPEED ? speed : toggle;
+
+	return cursoron && section == S_HEADER && headerindex == idx;
+}
+
+/* The hero: the connection's glyph, its name and state, and the actions. */
+static double
+hero(cairo_t *cr, double y, int draw)
+{
+	const char *glyph = heroglyph();
+	double iconw = dv_textwidth(cr, font, glyph, DV_DISPLAY, PANGO_WEIGHT_NORMAL);
+	double iconh = dv_textheight(cr, font, DV_DISPLAY);
+	double titleh = dv_textheight(cr, font, DV_TITLE), metah = dv_textheight(cr, font, DV_CAPTION);
+	double ab = dv_iconbuttonsize((int)(DV_SUBTITLE * 1.5)), sw, sh, aw = 0, h, x, labelx, labelw;
+	char title[256], meta[64] = "";
+	PangoLayout *l;
+	PangoAttrList *attrs;
+	int n = 0, state;
+
+	dv_switchsize(22, 6, &sw, &sh);
+	if (canshare())
+		aw += ab, n++;
+	if (canspeed())
+		aw += ab, n++;
+	if (cantoggle())
+		aw += sw, n++;
+	if (n > 1)
+		aw += (n - 1) * 8;
+
+	/* the title, with the ethernet link's speed after it */
+	if (connecting())
+		snprintf(title, sizeof title, "%s", *net.actionssid ? net.actionssid : "Hidden");
+	else if (net.kind == KIND_WIFI)
+		snprintf(title, sizeof title, "%s", *net.name ? net.name : "Wi-Fi");
+	else if (net.kind == KIND_ETHERNET && net.speed >= 1000)
+		snprintf(title, sizeof title, "Ethernet (%g%s)", net.speed / 1000.0, "gbit");
+	else if (net.kind == KIND_ETHERNET && net.speed > 0)
+		snprintf(title, sizeof title, "Ethernet (%dmbit)", net.speed);
+	else if (net.kind == KIND_ETHERNET)
+		snprintf(title, sizeof title, "Ethernet");
+	else
+		snprintf(title, sizeof title, "%s", *net.iface ? net.iface : "Disconnected");
+	if (connecting())
+		snprintf(meta, sizeof meta, "CONNECTING…");
+	else if (portal())
+		*meta = '\0'; /* the sign-in button right below says it */
+	else if (restricted())
+		snprintf(meta, sizeof meta, "LIMITED INTERNET ACCESS");
+	else if (net.kind != KIND_NONE)
+		snprintf(meta, sizeof meta, "%s", phrases[phrase % LENGTH(phrases)]);
+	else
+		snprintf(meta, sizeof meta, "NOT CONNECTED");
+	upper(meta);
+
+	h = fmax(iconh, fmax(titleh + (*meta ? 2 + metah : 0), aw > 0 ? sh : 0));
+	if (!draw)
+		return h;
+
+	dv_rgba(cr, restricted() ? theme.urgent : theme.fg, net.nm ? 1 : 0.5);
+	dv_label(cr, font, glyph, DV_DISPLAY, PANGO_WEIGHT_NORMAL, ox, y + (h - iconh) / 2, 0, DV_LEFT);
+
+	x = ox + cw - aw;
+	if (canshare()) {
+		DvRect r = { x, y + (h - ab) / 2, ab, ab };
+		dv_iconbutton(cr, &theme, font, r, GL_QR, (int)(DV_SUBTITLE * 1.5),
+		              headerhot(H_QR) ? DV_HOT : 0);
+		addhit(r, H_QR, 0, "Show QR code");
+		x += ab + 8;
+	}
+	if (canspeed()) {
+		DvRect r = { x, y + (h - ab) / 2, ab, ab };
+		dv_iconbutton(cr, &theme, font, r, GL_SPEED, (int)(DV_SUBTITLE * 1.5),
+		              headerhot(H_SPEED) ? DV_HOT : 0);
+		addhit(r, H_SPEED, 0, "Run a speed test");
+		x += ab + 8;
+	}
+	if (cantoggle()) {
+		double on = switchon >= 0 ? switchon : net.wifion;
+		DvRect r = { x, y + (h - sh) / 2, sw, sh };
+
+		dv_switch(cr, &theme, r.x, r.y, 22, 6, on, headerhot(H_SWITCH) ? DV_HOT : 0);
+		addhit(r, H_SWITCH, 0, net.wifion ? "Turn Wi-Fi off" : "Turn Wi-Fi on");
+	}
+
+	labelx = ox + iconw + 14 + fmax(0, round(DV_DISPLAY * 7.0 / 6) - iconw);
+	labelw = ox + cw - (aw > 0 ? aw + 12 : 0) - labelx;
+	y += (h - (titleh + (*meta ? 2 + metah : 0))) / 2;
+	dv_rgba(cr, theme.fg, 1);
+	dv_label(cr, font, title, DV_TITLE, PANGO_WEIGHT_BOLD, labelx, y, labelw, DV_LEFT);
+	if (*meta) {
+		l = dv_text(cr, font, meta, DV_CAPTION, PANGO_WEIGHT_BOLD);
+		attrs = pango_attr_list_new();
+		pango_attr_list_insert(attrs, pango_attr_letter_spacing_new((int)(1.2 * PANGO_SCALE)));
+		pango_layout_set_attributes(l, attrs);
+		pango_attr_list_unref(attrs);
+		pango_layout_set_width(l, (int)(labelw * PANGO_SCALE));
+		pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
+		if (restricted())
+			dv_rgba(cr, theme.urgent, 1);
+		else
+			dv_darker(cr, theme.fg, 1.4, 1);
+		cairo_move_to(cr, labelx, y + titleh + 2);
+		pango_cairo_show_layout(cr, l);
+		g_object_unref(l);
+	}
+	(void)state;
+	return h;
+}
+
+/* "Sign into network", in the urgent colour, when a portal holds the link. */
+static double
+portalbutton(cairo_t *cr, double y, int draw)
+{
+	double h = dv_textheight(cr, font, DV_BODY) + 20 + 2, th, tw, gw, x;
+	DvRect r = { ox, y, cw, h };
+	int hot = cursoron && section == S_PORTAL;
+
+	if (!draw)
+		return h;
+	dv_box(cr, r, DV_RADIUS, theme.urgent, hot ? DV_FILLHOT : DV_FILLCHOSEN, hot ? DV_LINEHOT : DV_LINEIDLE);
+	gw = dv_textwidth(cr, font, GL_PORTAL, DV_TITLE, PANGO_WEIGHT_NORMAL);
+	tw = dv_textwidth(cr, font, "Sign into network", DV_BODY, PANGO_WEIGHT_NORMAL);
+	x = ox + (cw - gw - 8 - tw) / 2;
+	dv_rgba(cr, theme.urgent, 1);
+	th = dv_textheight(cr, font, DV_TITLE);
+	dv_label(cr, font, GL_PORTAL, DV_TITLE, PANGO_WEIGHT_NORMAL, x, y + (h - th) / 2, 0, DV_LEFT);
+	th = dv_textheight(cr, font, DV_BODY);
+	dv_label(cr, font, "Sign into network", DV_BODY, PANGO_WEIGHT_NORMAL, x + gw + 8, y + (h - th) / 2, 0, DV_LEFT);
+	addhit(r, H_PORTAL, 0, NULL);
+	return h;
+}
+
+/* The details grid: four columns, labels dimmed, values right-aligned. */
+static double
+details(cairo_t *cr, double y, int draw)
+{
+	static const char *labels[] = { "Ping", "Packet Loss", "Receiving", "Sending",
+	                                 "Downloaded", "Uploaded", "IP Address", "Gateway" };
+	char values[8][64];
+	double rowh = dv_textheight(cr, font, DV_BODYSMALL), l1 = 0, l2 = 0, v1 = 0, v2 = 0, extra, gap, vw, x;
+	int i, lossy = pingreadable() && pingloss() > 0;
+
+	if (!draw)
+		return 4 * rowh + 3 * DV_LABELGAP;
+
+	if (!pingreadable()) {
+		snprintf(values[0], sizeof values[0], "--");
+		snprintf(values[1], sizeof values[1], "--");
+	} else {
+		double m = pingmean();
+
+		if (m < 0)
+			snprintf(values[0], sizeof values[0], "Timeout");
+		else
+			snprintf(values[0], sizeof values[0], m > 0 && m < 10 ? "%.1f ms" : "%.0f ms", m);
+		snprintf(values[1], sizeof values[1], "%d%%", pingloss());
+	}
+	if (net.havestats) {
+		formatbytes(net.rxrate, values[2], sizeof values[2] - 2);
+		strcat(values[2], "/s");
+		formatbytes(net.txrate, values[3], sizeof values[3] - 2);
+		strcat(values[3], "/s");
+		formatbytes(net.rx, values[4], sizeof values[4]);
+		formatbytes(net.tx, values[5], sizeof values[5]);
+	} else {
+		for (i = 2; i < 6; i++)
+			snprintf(values[i], sizeof values[i], "--");
+	}
+	snprintf(values[6], sizeof values[6], "%s", *net.ip ? net.ip : "--");
+	snprintf(values[7], sizeof values[7], "%s", *net.gateway ? net.gateway : "--");
+
+	/* GridLayout: each column its widest cell, then the two value columns
+	 * (fillWidth) share what's left, or give up what's missing, evenly */
+	for (i = 0; i < 8; i += 2) {
+		l1 = fmax(l1, dv_textwidth(cr, font, labels[i], DV_BODYSMALL, PANGO_WEIGHT_NORMAL));
+		l2 = fmax(l2, dv_textwidth(cr, font, labels[i + 1], DV_BODYSMALL, PANGO_WEIGHT_NORMAL));
+		/* a pixel over: pango's widths are rounded, and a hair short cuts */
+		v1 = fmax(v1, dv_textwidth(cr, font, values[i], DV_BODYSMALL, PANGO_WEIGHT_NORMAL) + 1);
+		v2 = fmax(v2, dv_textwidth(cr, font, values[i + 1], DV_BODYSMALL, PANGO_WEIGHT_NORMAL) + 1);
+	}
+	/* past that, the gap before the second pair gives up to 12px before
+	 * anything is cut: an address shouldn't lose its last digits for two */
+	gap = 20;
+	extra = (cw - l1 - v1 - l2 - v2 - 3 * 20) / 2;
+	if (extra < 0) {
+		gap = fmax(8, 20 + 2 * extra);
+		extra = (cw - l1 - v1 - l2 - v2 - 2 * 20 - gap) / 2;
+	}
+	v1 += extra;
+	v2 += extra;
+	for (i = 0; i < 8; i++) {
+		double ry = y + (i / 2) * (rowh + DV_LABELGAP);
+
+		vw = i % 2 ? v2 : v1;
+		x = ox + (i % 2 ? l1 + v1 + 20 + gap : 0);
+		dv_rgba(cr, theme.fg, 0.6);
+		dv_label(cr, font, labels[i], DV_BODYSMALL, PANGO_WEIGHT_NORMAL, x, ry, 0, DV_LEFT);
+		x += (i % 2 ? l2 : l1) + 20 + vw;
+		dv_rgba(cr, i < 2 && lossy ? theme.urgent : theme.fg, 1);
+		dv_label(cr, font, values[i], DV_BODYSMALL, PANGO_WEIGHT_NORMAL, x, ry, vw, DV_RIGHT);
+		if (i >= 6 && strcmp(values[i], "--"))
+			addhit((DvRect){ x - vw, ry, vw, rowh }, i == 6 ? H_COPYIP : H_COPYGW, 0,
+			       i == 6 ? "Copy IP" : "Copy gateway");
+	}
+	return 4 * rowh + 3 * DV_LABELGAP;
+}
+
+static void
+bandlabel(const char *band, char *out, size_t size)
+{
+	if (!strcmp(band, "auto"))
+		snprintf(out, size, "Auto");
+	else
+		snprintf(out, size, "%sghz", band);
+}
+
+/* The band: its header line with Automatic and a small switch, and the
+ * bands as pills while one is pinned. */
+static double
+bandsection(cairo_t *cr, double y, int draw)
+{
+	double headh = dv_header(cr, &theme, font, NULL, 0, 0), sw, sh, pillh, h, x, cell, autow;
+	char title[64], label[16];
+	int i, state;
+
+	dv_switchsize(round(DV_CAPTION * 1.2), 3, &sw, &sh);
+	pillh = dv_buttonheight(cr, font, DV_BODYSMALL, DV_PADY + 2);
+	h = fmax(headh, sh);
+	if (!draw)
+		return h + (bandpinned() ? 10 + pillh : 0);
+
+	if (bandpinned() || !*net.band) {
+		snprintf(title, sizeof title, "WI-FI BAND");
+	} else {
+		bandlabel(net.band, label, sizeof label);
+		upper(label);
+		snprintf(title, sizeof title, "WI-FI BAND: %s", label);
+	}
+	dv_header(cr, &theme, font, title, ox, y + (h - headh) / 2);
+	autow = dv_textwidth(cr, font, "AUTOMATIC", DV_CAPTION, PANGO_WEIGHT_BOLD);
+	x = ox + cw - sw;
+	{
+		DvRect r = { x, y + (h - sh) / 2 + ceil(DV_CAPTION * 0.15) / 2, sw, sh };
+
+		state = cursoron && section == S_BAND && bandauto ? DV_HOT : 0;
+		dv_switch(cr, &theme, r.x, r.y, round(DV_CAPTION * 1.2), 3, bandpinned() ? 0 : 1,
+		          state | (*net.pendingband ? DV_DISABLED : 0));
+		bandlabel(net.band, label, sizeof label);
+		addhit(r, H_BANDAUTO, 0, bandpinned() ? "Let Wi-Fi pick the band" : NULL);
+	}
+	dv_header(cr, &theme, font, "AUTOMATIC", x - 6 - autow, y + (h - headh) / 2);
+	if (!bandpinned())
+		return h;
+
+	y += h + 10;
+	cell = (cw - 6 * (net.nbands - 1)) / (net.nbands > 0 ? net.nbands : 1);
+	for (i = 0; i < net.nbands; i++) {
+		DvRect r = { ox + i * (cell + 6), y, cell, pillh };
+
+		state = DV_BORDERED;
+		if (!strcmp(net.band, net.bands[i]))
+			state |= DV_ACTIVE;
+		if (!strcmp(bandeffective(), net.bands[i]))
+			state |= DV_CHOSEN;
+		if (cursoron && section == S_BAND && !bandauto && bandindex == i)
+			state |= DV_HOT;
+		bandlabel(net.bands[i], label, sizeof label);
+		dv_button(cr, &theme, font, r, label, DV_BODYSMALL, state);
+		addhit(r, H_BAND, i, NULL);
+	}
+	return h + 10 + pillh;
+}
+
+static double
+dnssection(cairo_t *cr, double y, int draw)
+{
+	double headh = dv_header(cr, &theme, font, NULL, 0, 0), pillh, cell;
+	int i, n = LENGTH(dnsproviders), state;
+
+	pillh = dv_buttonheight(cr, font, DV_BODYSMALL, DV_PADY + 2);
+	if (!draw)
+		return headh + 10 + pillh;
+	dv_header(cr, &theme, font, "DNS PROVIDER", ox, y);
+	y += headh + 10;
+	cell = (cw - 6 * (n - 1)) / n;
+	for (i = 0; i < n; i++) {
+		DvRect r = { ox + i * (cell + 6), y, cell, pillh };
+
+		state = DV_BORDERED;
+		if (!strcmp(dnseffective(), dnsproviders[i]))
+			state |= DV_ACTIVE;
+		if (cursoron && section == S_DNS && dnsindex == i)
+			state |= DV_HOT;
+		dv_button(cr, &theme, font, r, dnsproviders[i], DV_BODYSMALL, state);
+		addhit(r, H_DNS, i, !strcmp(dnsproviders[i], "DHCP") ? "Use DNS from DHCP"
+		       : !strcmp(dnsproviders[i], "Custom") ? "Set custom DNS servers" : NULL);
+	}
+	return headh + 10 + pillh;
+}
+
+/* one network's row: what it says under its name, and in what colour */
+static const char *
+rowstatus(Wifi *w, int *urgent, int *dim)
+{
+	int busy = net.action != ACT_NONE && !strcmp(net.actionssid, w->ssid);
+	int failed = *net.failure && !strcmp(net.failssid, w->ssid);
+
+	*urgent = *dim = 0;
+	if (promptopen && !strcmp(promptssid, w->ssid))
+		return *dim = !busy && !failed && !w->connected, NULL;
+	if (busy)
+		return net.action == ACT_CONNECT ? "Connecting…" : net.action == ACT_DISCONNECT
+		       ? "Disconnecting…" : "Forgetting…";
+	if (failed)
+		return *urgent = 1, net.failure;
+	if (w->connected && net.kind == KIND_WIFI && portal())
+		return *urgent = 1, "Sign-in required";
+	if (w->connected)
+		return "Connected";
+	*dim = 1;
+	return NULL;
+}
+
+static double
+rowheight(cairo_t *cr, Wifi *w)
+{
+	int urgent, dim;
+	double info = dv_textheight(cr, font, DV_BODY), h;
+
+	if (rowstatus(w, &urgent, &dim))
+		info += 1 + dv_textheight(cr, font, DV_CAPTION);
+	h = fmax(dv_textheight(cr, font, DV_TITLE), info) + DV_ROWPADX;
+	if (promptopen && !strcmp(promptssid, w->ssid))
+		h += 4 + (w->security == SEC_EAP ? dv_fieldheight(cr, font, DV_PADY) + 4 : 0)
+		     + dv_fieldheight(cr, font, DV_PADY) + DV_GAP + 6;
+	return h;
+}
+
+/* The prompt under a row: the identity for an enterprise network, the
+ * passphrase, and show, connect and cancel; or how the attempt is going. */
+static void
+prompt(cairo_t *cr, Wifi *w, double x, double y, double width)
+{
+	double fh = dv_fieldheight(cr, font, DV_PADY), b = dv_iconbuttonsize(DV_TITLE), aw = 3 * b + 4, ay;
+	int busy = net.action == ACT_CONNECT && !strcmp(net.actionssid, w->ssid);
+	DvRect r;
+
+	if (busy || failshown) {
+		double th = dv_textheight(cr, font, DV_BODYSMALL);
+		r = (DvRect){ x, y + (fh + DV_GAP - DV_CONTROLH) / 2 - (DV_GAP / 2.0), width, DV_CONTROLH };
+		if (w->security == SEC_EAP)
+			r.y += (fh + 4) / 2;
+		dv_box(cr, r, DV_RADIUS, theme.fg, DV_FILLIDLE, DV_LINEIDLE);
+		dv_rgba(cr, failshown ? theme.urgent : theme.fg, 1);
+		dv_label(cr, font, failshown ? "Wrong password" : "Connecting…", DV_BODYSMALL, PANGO_WEIGHT_NORMAL,
+		         x + width / 2, r.y + (r.h - th) / 2, 0, DV_CENTER);
+		return;
+	}
+	if (w->security == SEC_EAP) {
+		r = (DvRect){ x, y, width - aw - 6, fh };
+		dv_field(cr, &theme, font, r, DV_GAP, ident, "Identity (user@domain)", 0,
+		         (identfocus ? DV_FOCUS : 0) | (dv_in(r, px, py) ? DV_HOT : 0));
+		addhit(r, H_IDENT, 0, NULL);
+		y += fh + 4;
+	}
+	r = (DvRect){ x, y, width - aw - 6, fh };
+	dv_field(cr, &theme, font, r, DV_GAP, pass, "Passphrase", !revealed,
+	         (!identfocus ? DV_FOCUS : 0) | (dv_in(r, px, py) ? DV_HOT : 0));
+	addhit(r, H_PASS, 0, NULL);
+	ay = y + (fh - b) / 2;
+	r = (DvRect){ x + width - aw, ay, b, b };
+	dv_iconbutton(cr, &theme, font, r, revealed ? GL_EYEOFF : GL_EYE, DV_TITLE, pointed(H_REVEAL, 0) ? DV_HOT : 0);
+	addhit(r, H_REVEAL, 0, revealed ? "Hide password" : "Show password");
+	r.x += b + 2;
+	dv_iconbutton(cr, &theme, font, r, GL_CHECK, DV_TITLE,
+	              (!*pass || (w->security == SEC_EAP && !*ident)) ? DV_DISABLED
+	              : pointed(H_SUBMIT, 0) ? DV_HOT : 0);
+	addhit(r, H_SUBMIT, 0, "Connect");
+	r.x += b + 2;
+	dv_iconbutton(cr, &theme, font, r, GL_CANCEL, DV_BODYSMALL, pointed(H_CANCEL, 0) ? DV_HOT : 0);
+	addhit(r, H_CANCEL, 0, "Cancel");
+}
+
+static void
+drawrow(cairo_t *cr, int r, double y, double h)
+{
+	Wifi *w = &net.nets[rows[r]];
+	int urgent, dim, state = 0, isselected = section == S_WIFI && selected == r;
+	int canforget = w->known && !w->connected;
+	int forgetfocused = isselected && forgetfocus && canforget;
+	int forgetvisible, rightvisible = needscreds(w) || canforget;
+	const char *status = rowstatus(w, &urgent, &dim), *glyph;
+	double bodyh = h, gh = dv_textheight(cr, font, DV_TITLE), nameh = dv_textheight(cr, font, DV_BODY);
+	double infoh = nameh + (status ? 1 + dv_textheight(cr, font, DV_CAPTION) : 0), gw, x, infow;
+	DvRect body, right;
+
+	if (promptopen && !strcmp(promptssid, w->ssid))
+		bodyh = fmax(gh, infoh) + DV_ROWPADX;
+	body = (DvRect){ ox, y, cw, bodyh };
+	right = (DvRect){ ox + cw - 10 - 22, y + (bodyh - 22) / 2, 22, 22 };
+	forgetvisible = canforget && (!needscreds(w) || forgetfocused || dv_in(right, px, py));
+
+	if (cursoron && isselected && !forgetfocus)
+		state |= DV_HOT;
+	if (w->connected)
+		state |= DV_CHOSEN;
+	dv_surface(cr, (DvRect){ ox, y, cw, h }, theme.fg, state);
+
+	/* the signal, in the status's colour */
+	glyph = w->connected && net.kind == KIND_WIFI && restricted() ? GL_WIFIRESTRICTED : wifiglyph(w->signal);
+	if (urgent)
+		dv_rgba(cr, theme.urgent, 1);
+	else if (dim)
+		dv_darker(cr, theme.fg, 1.5, 1);
+	else
+		dv_rgba(cr, theme.fg, 1);
+	gw = dv_textwidth(cr, font, glyph, DV_TITLE, PANGO_WEIGHT_NORMAL);
+	dv_label(cr, font, glyph, DV_TITLE, PANGO_WEIGHT_NORMAL, ox + 10, y + (bodyh - gh) / 2, 0, DV_LEFT);
+
+	if (rightvisible && (needscreds(w) || forgetvisible)) {
+		if (forgetfocused)
+			dv_box(cr, right, DV_RADIUS, theme.urgent, DV_FILLHOT, DV_LINEHOT);
+		if (forgetvisible)
+			dv_rgba(cr, theme.urgent, 1);
+		else
+			dv_darker(cr, theme.fg, 1.4, 1);
+		dv_label(cr, font, forgetvisible ? GL_FORGET : GL_LOCK, DV_SUBTITLE, PANGO_WEIGHT_NORMAL,
+		         right.x + 11, right.y + (22 - dv_textheight(cr, font, DV_SUBTITLE)) / 2, 0, DV_CENTER);
+	}
+	if (canforget)
+		addhit(right, H_FORGET, r, "Forget network");
+
+	x = ox + 10 + gw + 10;
+	infow = ox + cw - 10 - (rightvisible ? 22 + 8 : 0) - x;
+	dv_rgba(cr, theme.fg, 1);
+	dv_label(cr, font, *w->ssid ? w->ssid : "Hidden", DV_BODY, PANGO_WEIGHT_NORMAL, x, y + (bodyh - infoh) / 2,
+	         infow, DV_LEFT);
+	if (status) {
+		if (urgent)
+			dv_rgba(cr, theme.urgent, 1);
+		else
+			dv_rgba(cr, theme.fg, 1);
+		dv_label(cr, font, status, DV_CAPTION, PANGO_WEIGHT_NORMAL, x, y + (bodyh - infoh) / 2 + nameh + 1,
+		         infow, DV_LEFT);
+	}
+	addhit(body, H_ROW, r, NULL);
+	if (promptopen && !strcmp(promptssid, w->ssid))
+		prompt(cr, w, ox + 10, y + bodyh + 4, cw - 20);
+}
+
+/* The networks: a scrolling list with Known and Other headers. */
+static double
+list(cairo_t *cr, double y, int draw)
+{
+	double headh = dv_header(cr, &theme, font, NULL, 0, 0), ry = 0, h;
+	const char *title;
+	int r;
+
+	listfull = 0;
+	for (r = 0; r < nrows; r++) {
+		if ((title = sectiontitle(r)))
+			listfull += (r > 0 ? 8 : 0) + headh + 4;
+		listfull += rowheight(cr, &net.nets[rows[r]]) + (r + 1 < nrows ? 4 : 0);
+	}
+	h = fmin(listfull, listmax);
+	scroll = fmax(0, fmin(scroll, listfull - h));
+	if (!draw)
+		return h;
+
+	listbox = (DvRect){ ox, y, cw, h };
+	addhit(listbox, H_LIST, 0, NULL);
+	cairo_save(cr);
+	cairo_rectangle(cr, ox - 1, y, cw + 2, h);
+	cairo_clip(cr);
+	for (r = 0; r < nrows; r++) {
+		double rh = rowheight(cr, &net.nets[rows[r]]);
+
+		if ((title = sectiontitle(r))) {
+			ry += r > 0 ? 8 : 0;
+			if (y + ry - scroll + headh > y && y + ry - scroll < y + h)
+				dv_header(cr, &theme, font, title, ox, y + ry - scroll);
+			ry += headh + 4;
+		}
+		if (y + ry - scroll + rh > y && y + ry - scroll < y + h) {
+			int before = nhits;
+
+			drawrow(cr, r, y + ry - scroll, rh);
+			/* what's scrolled out of the clip can't be pointed at */
+			for (int i = before; i < nhits; i++) {
+				double top = fmax(hits[i].r.y, y), bottom = fmin(hits[i].r.y + hits[i].r.h, y + h);
+
+				hits[i].r.h = fmax(0, bottom - top);
+				hits[i].r.y = top;
+			}
+		}
+		ry += rh + 4;
+	}
+	cairo_restore(cr);
+
+	/* ScrollBar.AsNeeded: a thin bar while there's more and the pointer is
+	 * over the list */
+	if (listfull > h && dv_in(listbox, px, py)) {
+		double bh = fmax(20, h * h / listfull), by = y + (h - bh) * scroll / (listfull - h);
+
+		dv_roundrect(cr, ox + cw - 3, by, 3, bh, 1.5);
+		dv_rgba(cr, theme.fg, 0.3);
+		cairo_fill(cr);
+	}
+	return h;
+}
+
+static int
+wifisection(void)
+{
+	return net.station;
+}
+
+/* The whole card, top to bottom: returns its content's height. Hits are kept
+ * when drawing. */
+static double
+layout(cairo_t *cr, int draw)
+{
+	double y = oy, h;
+	int first = 1;
+
+#define NEXT(x) do { if (!first) y += 12; first = 0; h = (x); y += h; } while (0)
+	if (draw)
+		nhits = 0;
+	NEXT(hero(cr, y, draw));
+	if (portal())
+		NEXT(portalbutton(cr, y, draw));
+	if (*net.iface || net.kind != KIND_NONE || connecting())
+		NEXT(details(cr, y, draw));
+	if (canband()) {
+		NEXT((draw ? dv_separator(cr, &theme, ox, y, cw) : (void)0, 1));
+		NEXT(bandsection(cr, y, draw));
+	}
+	NEXT((draw ? dv_separator(cr, &theme, ox, y, cw) : (void)0, 1));
+	NEXT(dnssection(cr, y, draw));
+	/* Omarchy draws the separator even with nothing under it (Wi-Fi off) */
+	if (wifisection() && (nrows || net.scanning)) {
+		NEXT((draw ? dv_separator(cr, &theme, ox, y, cw) : (void)0, 1));
+		if (net.scanning)
+			NEXT((draw ? dv_header(cr, &theme, font, "SCANNING WI-FI…", ox, y) : 0,
+			      dv_header(cr, &theme, font, NULL, 0, 0)));
+		if (nrows)
+			NEXT(list(cr, y, draw));
+	}
+#undef NEXT
+	return y - oy;
+}
+
+/* ------------------------------------------------------------------ drawing */
+
+static void
+tooltip(cairo_t *cr)
+{
+	Hit *h;
+	double y;
+
+	if (tiphit < 0 || tiphit >= nhits || !hits[tiphit].tip || !dv_in(hits[tiphit].r, px, py))
+		return;
+	h = &hits[tiphit];
+	y = h->r.y + h->r.h + 4;
+	if (y + 28 > winh - 4)
+		y = h->r.y - 4 - (dv_textheight(cr, font, DV_BODYSMALL) + 2 * DV_PADY + 2);
+	dv_tooltip(cr, &theme, font, h->tip, h->r.x + h->r.w / 2, y, 4, width - 4);
+}
+
+static void
+resize(void)
+{
+	cairo_surface_t *tmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+	cairo_t *cr = context(tmp);
+	int h = (int)ceil(layout(cr, 0)) + 2 * (DV_POPUPPAD + DV_POPUPBORDER);
+	int maxh = DisplayHeight(dpy, screen) - winy - edge;
+
+	cairo_destroy(cr);
+	cairo_surface_destroy(tmp);
+	if (h > maxh)
+		h = maxh;
+	if (h != winh) {
+		winh = h;
+		XResizeWindow(dpy, win, width, winh);
+		cairo_xlib_surface_set_size(surface, width, winh);
+	}
+}
+
+static void
+draw(void)
+{
+	cairo_t *cr;
+
+	resize();
+	cr = context(surface);
+	cairo_push_group(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_rgba(cr, 0, 0, 0, 0);
+	cairo_paint(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+
+	/* the card: the theme's background, a 2px border in the accent */
+	dv_roundrect(cr, 0, 0, width, winh, DV_RADIUS);
+	dv_rgba(cr, theme.bg, 1);
+	cairo_fill(cr);
+	dv_roundrect(cr, 1, 1, width - 2, winh - 2, DV_RADIUS - 1);
+	dv_rgba(cr, theme.accent, 1);
+	cairo_set_line_width(cr, DV_POPUPBORDER);
+	cairo_stroke(cr);
+
+	cairo_save(cr);
+	dv_roundrect(cr, DV_POPUPBORDER, DV_POPUPBORDER, width - 2 * DV_POPUPBORDER, winh - 2 * DV_POPUPBORDER,
+	             DV_RADIUS - DV_POPUPBORDER);
+	cairo_clip(cr);
+	layout(cr, 1);
+	tooltip(cr);
+	cairo_restore(cr);
+
+	cairo_pop_group_to_source(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	cairo_surface_flush(surface);
+	XFlush(dpy);
+}
+
+static gboolean
+redrawnow(gpointer data)
+{
+	redrawid = 0;
+	draw();
+	return G_SOURCE_REMOVE;
+}
+
+/* Draws once the loop is idle, so several changes make one frame. */
+static void
+redraw(void)
+{
+	if (!redrawid)
+		redrawid = g_idle_add(redrawnow, NULL);
+}
+
+/* ---------------------------------------------------------------- actions */
+
+static gboolean
+slideswitch(gpointer data)
+{
+	double t = dv_since(&switchfrom) / 120.0, from = net.wifion ? 0 : 1;
+
+	if (t >= 1) {
+		switchon = -1;
+		redraw();
+		return G_SOURCE_REMOVE;
+	}
+	switchon = from + ((net.wifion ? 1 : 0) - from) * dv_outcubic(t);
+	redraw();
+	return G_SOURCE_CONTINUE;
+}
+
+static void
+togglewifi(void)
+{
+	if (!net.nm)
+		return;
+	backend->setwifi(!net.wifion);
+}
+
+static void
+cancelprompt(void)
+{
+	promptopen = revealed = identfocus = failshown = 0;
+	*promptssid = '\0';
+	memset(pass, 0, sizeof pass);
+	memset(ident, 0, sizeof ident);
+}
+
+/* Opens the passphrase prompt under a network's row, scrolled into view as
+ * Omarchy's revealPrompt does. */
+static void
+openprompt(const char *ssid)
+{
+	cancelprompt();
+	promptopen = 1;
+	snprintf(promptssid, sizeof promptssid, "%s", ssid);
+	identfocus = 0;
+	for (int i = 0; i < net.nnets; i++)
+		if (!strcmp(net.nets[i].ssid, ssid) && net.nets[i].security == SEC_EAP)
+			identfocus = 1;
+	for (int r = 0; r < nrows; r++)
+		if (!strcmp(net.nets[rows[r]].ssid, ssid))
+			section = S_WIFI, selected = r, forgetfocus = 0;
+	keepinview();
+}
+
+static void
+submit(void)
+{
+	Wifi *w = NULL;
+
+	for (int i = 0; i < net.nnets; i++)
+		if (!strcmp(net.nets[i].ssid, promptssid))
+			w = &net.nets[i];
+	if (!w || net.action != ACT_NONE || !*pass)
+		return;
+	if (w->security == SEC_EAP && !*ident)
+		return;
+	backend->connect(promptssid, w->security == SEC_EAP ? ident : NULL, pass);
+	memset(pass, 0, sizeof pass);
+}
+
+static void
+activaterow(int r)
+{
+	Wifi *w;
+
+	if (r < 0 || r >= nrows || net.action != ACT_NONE)
+		return;
+	w = &net.nets[rows[r]];
+	if (promptopen && !strcmp(promptssid, w->ssid))
+		return;
+	if (w->connected)
+		backend->disconnect(w->ssid);
+	else if (needscreds(w) && !w->known)
+		openprompt(w->ssid);
+	else
+		backend->connect(w->ssid, NULL, NULL);
+}
+
+static void
+forgetrow(int r)
+{
+	if (r >= 0 && r < nrows && net.action == ACT_NONE && net.nets[rows[r]].known && !net.nets[rows[r]].connected)
+		backend->forget(net.nets[rows[r]].ssid);
+}
+
+static void
+setband(const char *band)
+{
+	if (*net.pendingband || !strcmp(band, bandeffective()))
+		return;
+	backend->setband(band);
+}
+
+static void
+toggleauto(void)
+{
+	if (strcmp(net.bandsel, "auto"))
+		setband("auto");
+	else if (*net.band)
+		setband(net.band);
+}
+
+static void
+setdns(const char *provider)
+{
+	if (strcmp(provider, dnseffective()))
+		backend->setdns(provider);
+}
+
+static void
+run(const char *cmd)
+{
+	GError *err = NULL;
+
+	if (!g_spawn_command_line_async(cmd, &err)) {
+		fprintf(stderr, "devos-network: %s\n", err->message);
+		g_error_free(err);
+	}
+}
+
+static void
+copy(const char *text)
+{
+	char *quoted = g_shell_quote(text), *cmd = g_strdup_printf("sh -c 'printf %%s %s | xclip -selection clipboard'",
+	                                                            quoted);
+
+	/* left to xclip, which keeps the selection after we close */
+	run(cmd);
+	g_free(cmd);
+	g_free(quoted);
+}
+
+static void
+quit(void)
+{
+	XUngrabKeyboard(dpy, CurrentTime);
+	XUngrabPointer(dpy, CurrentTime);
+	XFlush(dpy);
+	exit(0);
+}
+
+/* What Enter does where the keyboard cursor is. */
+static void
+activate(void)
+{
+	if (!cursoron)
+		return;
+	switch (section) {
+	case S_HEADER: {
+		int qr = canshare() ? 0 : -1, speed = canspeed() ? canshare() : -1;
+
+		if (headerindex == qr)
+			run("devos-network-qr");
+		else if (headerindex == speed)
+			run("devos-network-speedtest");
+		else
+			togglewifi();
+		break;
+	}
+	case S_PORTAL:
+		run("devos-network-portal");
+		break;
+	case S_BAND:
+		if (bandauto)
+			toggleauto();
+		else if (bandindex < net.nbands)
+			setband(net.bands[bandindex]);
+		break;
+	case S_DNS:
+		setdns(dnsproviders[dnsindex]);
+		break;
+	case S_WIFI:
+		if (forgetfocus)
+			forgetrow(selected);
+		else
+			activaterow(selected);
+		break;
+	}
+}
+
+/* --------------------------------------------------------------- keyboard */
+
+static void
+keepinview(void)
+{
+	cairo_surface_t *tmp;
+	cairo_t *cr;
+	double headh, ry = 0, rh;
+	int r;
+
+	if (section != S_WIFI || selected < 0)
+		return;
+	tmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+	cr = context(tmp);
+	headh = dv_header(cr, &theme, font, NULL, 0, 0);
+	for (r = 0; r < nrows; r++) {
+		if (sectiontitle(r))
+			ry += (r > 0 ? 8 : 0) + headh + 4;
+		rh = rowheight(cr, &net.nets[rows[r]]);
+		if (r == selected) {
+			if (ry - (sectiontitle(r) ? headh + 4 : 0) < scroll)
+				scroll = ry - (sectiontitle(r) ? headh + 4 : 0);
+			if (ry + rh > scroll + listmax)
+				scroll = ry + rh - listmax;
+			break;
+		}
+		ry += rh + 4;
+	}
+	cairo_destroy(cr);
+	cairo_surface_destroy(tmp);
+}
+
+/* PanelKeyCatcher's moveRequested, as the network panel handles it: up and
+ * down walk the sections (skipping hidden ones), sideways walks within. */
+static void
+move(int dx, int dy)
+{
+	int hc = headercount();
+
+	if (!cursoron) {
+		cursoron = 1;
+		if (dy >= 0 && !dx)
+			return;
+	}
+	if (dy) {
+		switch (section) {
+		case S_HEADER:
+			if (dy > 0) {
+				if (portal())
+					section = S_PORTAL;
+				else if (canband())
+					section = S_BAND, bandauto = 1;
+				else
+					section = S_DNS;
+			}
+			break;
+		case S_PORTAL:
+			if (dy < 0 && hc > 0)
+				section = S_HEADER, headerindex = 0;
+			else if (dy > 0)
+				section = canband() ? S_BAND : S_DNS, bandauto = 1;
+			break;
+		case S_BAND:
+			if (dy < 0) {
+				if (!bandauto)
+					bandauto = 1;
+				else if (portal())
+					section = S_PORTAL;
+				else if (hc > 0)
+					section = S_HEADER, headerindex = 0;
+			} else if (bandauto && bandpinned()) {
+				bandauto = 0;
+			} else {
+				section = S_DNS;
+			}
+			break;
+		case S_DNS:
+			if (dy < 0) {
+				if (canband())
+					section = S_BAND, bandauto = !bandpinned();
+				else if (portal())
+					section = S_PORTAL;
+				else if (hc > 0)
+					section = S_HEADER, headerindex = 0;
+			} else if (nrows > 0) {
+				section = S_WIFI;
+				if (selected < 0)
+					selected = 0;
+			}
+			break;
+		case S_WIFI:
+			if (dy < 0 && selected <= 0) {
+				section = S_DNS;
+				forgetfocus = 0;
+			} else {
+				selected = selected + dy < 0 ? 0 : selected + dy >= nrows ? nrows - 1 : selected + dy;
+				forgetfocus = 0;
+			}
+			break;
+		}
+	}
+	if (dx) {
+		if (section == S_HEADER)
+			headerindex = headerindex + dx < 0 ? 0 : headerindex + dx >= hc ? hc - 1 : headerindex + dx;
+		else if (section == S_BAND && !bandauto)
+			bandindex = bandindex + dx < 0 ? 0 : bandindex + dx >= net.nbands ? net.nbands - 1 : bandindex + dx;
+		else if (section == S_DNS)
+			dnsindex = dnsindex + dx < 0 ? 0 : dnsindex + dx >= (int)LENGTH(dnsproviders)
+			           ? (int)LENGTH(dnsproviders) - 1 : dnsindex + dx;
+		else if (section == S_WIFI && selected >= 0 && selected < nrows)
+			forgetfocus = dx > 0 && net.nets[rows[selected]].known && !net.nets[rows[selected]].connected;
+	}
+	keepinview();
+}
+
+/* Keys while the passphrase prompt is open: the fields take them. */
+static void
+promptkey(KeySym sym, const char *text, int len, unsigned int mods)
+{
+	char *field = identfocus ? ident : pass;
+	size_t n = strlen(field);
+	Wifi *w = NULL;
+
+	for (int i = 0; i < net.nnets; i++)
+		if (!strcmp(net.nets[i].ssid, promptssid))
+			w = &net.nets[i];
+	if (sym == XK_Escape) {
+		cancelprompt();
+	} else if (sym == XK_Return || sym == XK_KP_Enter) {
+		if (identfocus)
+			identfocus = 0;
+		else
+			submit();
+	} else if (sym == XK_Tab || sym == XK_ISO_Left_Tab) {
+		if (w && w->security == SEC_EAP)
+			identfocus = !identfocus;
+	} else if (sym == XK_BackSpace) {
+		while (n > 0 && (field[n - 1] & 0xc0) == 0x80)
+			n--;
+		if (n > 0)
+			field[n - 1] = '\0';
+	} else if ((mods & ControlMask) && (sym == XK_u || sym == XK_U)) {
+		memset(field, 0, identfocus ? sizeof ident : sizeof pass);
+	} else if (len > 0 && !(mods & ControlMask) && (unsigned char)text[0] >= 0x20 && text[0] != 0x7f) {
+		if (n + len < (identfocus ? sizeof ident : sizeof pass))
+			memcpy(field + n, text, len), field[n + len] = '\0';
+	}
+}
+
+static void
+keypress(XKeyEvent *e)
+{
+	char text[32];
+	KeySym sym;
+	int len = XLookupString(e, text, sizeof text - 1, &sym, NULL);
+	int busy = net.action == ACT_CONNECT && !strcmp(net.actionssid, promptssid);
+
+	text[len > 0 ? len : 0] = '\0';
+	if (promptopen && !busy && !failshown) {
+		promptkey(sym, text, len, e->state);
+		redraw();
+		return;
+	}
+	if (promptopen && sym == XK_Escape) {
+		cancelprompt();
+		redraw();
+		return;
+	}
+	switch (sym) {
+	case XK_Escape:
+		quit();
+		break;
+	case XK_Down: case XK_j:
+		move(0, 1);
+		break;
+	case XK_Up: case XK_k:
+		move(0, -1);
+		break;
+	case XK_Right: case XK_l:
+		move(1, 0);
+		break;
+	case XK_Left: case XK_h:
+		move(-1, 0);
+		break;
+	case XK_Return: case XK_KP_Enter: case XK_space:
+		activate();
+		break;
+	case XK_r: case XK_R:
+		backend->open();
+		break;
+	case XK_w: case XK_W:
+		togglewifi();
+		break;
+	}
+	redraw();
+}
+
+/* ---------------------------------------------------------------- pointer */
+
+static gboolean
+showtip(gpointer data)
+{
+	tipid = 0;
+	redraw();
+	return G_SOURCE_REMOVE;
+}
+
+static int
+hitat(double x, double y)
+{
+	int i;
+
+	for (i = nhits - 1; i >= 0; i--)
+		if (hits[i].kind != H_LIST && dv_in(hits[i].r, x, y))
+			return i;
+	return -1;
+}
+
+/* The pointer moves the keyboard cursor onto what it's over, as Omarchy's
+ * onHovered handlers do; leaving doesn't clear it. */
+static void
+motion(double x, double y)
+{
+	int i = hitat(x, y), hc;
+	Hit *h;
+
+	px = x, py = y;
+	if (i != tiphit) {
+		tiphit = i;
+		if (tipid)
+			g_source_remove(tipid);
+		tipid = i >= 0 && hits[i].tip ? g_timeout_add(tooltipms, showtip, NULL) : 0;
+		/* a tooltip shown goes when the pointer moves off */
+	}
+	if (i < 0) {
+		redraw();
+		return;
+	}
+	h = &hits[i];
+	hc = 0;
+	switch (h->kind) {
+	case H_QR: case H_SPEED: case H_SWITCH:
+		cursoron = 1, section = S_HEADER;
+		headerindex = h->kind == H_QR ? 0 : h->kind == H_SPEED ? canshare() : canshare() + canspeed();
+		break;
+	case H_PORTAL:
+		cursoron = 1, section = S_PORTAL;
+		break;
+	case H_BANDAUTO:
+		cursoron = 1, section = S_BAND, bandauto = 1;
+		break;
+	case H_BAND:
+		cursoron = 1, section = S_BAND, bandauto = 0, bandindex = h->index;
+		break;
+	case H_DNS:
+		cursoron = 1, section = S_DNS, dnsindex = h->index;
+		break;
+	case H_ROW:
+		cursoron = 1, section = S_WIFI, selected = h->index, forgetfocus = 0;
+		break;
+	case H_FORGET:
+		cursoron = 1, section = S_WIFI, selected = h->index, forgetfocus = 1;
+		break;
+	}
+	(void)hc;
+	redraw();
+}
+
+static void
+press(XButtonEvent *e)
+{
+	int i;
+	Hit *h;
+
+	if (e->x < 0 || e->y < 0 || e->x >= width || e->y >= winh) {
+		quit();
+		return;
+	}
+	if (e->button == Button4 || e->button == Button5) {
+		if (dv_in(listbox, e->x, e->y)) {
+			scroll += e->button == Button4 ? -40 : 40;
+			redraw();
+		}
+		return;
+	}
+	if (e->button != Button1 || (i = hitat(e->x, e->y)) < 0)
+		return;
+	h = &hits[i];
+	switch (h->kind) {
+	case H_QR:
+		run("devos-network-qr");
+		break;
+	case H_SPEED:
+		run("devos-network-speedtest");
+		break;
+	case H_SWITCH:
+		togglewifi();
+		break;
+	case H_PORTAL:
+		run("devos-network-portal");
+		break;
+	case H_COPYIP:
+		copy(net.ip);
+		break;
+	case H_COPYGW:
+		copy(net.gateway);
+		break;
+	case H_BANDAUTO:
+		if (!*net.pendingband)
+			toggleauto();
+		break;
+	case H_BAND:
+		setband(net.bands[h->index]);
+		break;
+	case H_DNS:
+		setdns(dnsproviders[h->index]);
+		break;
+	case H_ROW:
+		activaterow(h->index);
+		break;
+	case H_FORGET:
+		forgetrow(h->index);
+		break;
+	case H_REVEAL:
+		revealed = !revealed;
+		break;
+	case H_SUBMIT:
+		submit();
+		break;
+	case H_CANCEL:
+		cancelprompt();
+		break;
+	case H_PASS:
+		identfocus = 0;
+		break;
+	case H_IDENT:
+		identfocus = 1;
+		break;
+	}
+	redraw();
+}
+
+static void
+xevent(XEvent *ev, void *data)
+{
+	switch (ev->type) {
+	case Expose:
+		if (!ev->xexpose.count)
+			redraw();
+		break;
+	case KeyPress:
+		keypress(&ev->xkey);
+		break;
+	case ButtonPress:
+		press(&ev->xbutton);
+		break;
+	case MotionNotify:
+		motion(ev->xmotion.x, ev->xmotion.y);
+		break;
+	case LeaveNotify:
+		px = py = -1;
+		redraw();
+		break;
+	}
+}
+
+/* ----------------------------------------------------------- the backend */
+
+static gboolean
+failtimeout(gpointer data)
+{
+	failshown = 0;
+	*net.failure = *net.failssid = '\0';
+	redraw();
+	return G_SOURCE_REMOVE;
+}
+
+static int lastwifion = -1;
+
+void
+netchanged(void)
+{
+	int before = selected;
+
+	sortrows();
+	if (section == S_WIFI && cursoron && selected >= 0 && selected != before)
+		keepinview();
+	if (lastwifion >= 0 && lastwifion != net.wifion) {
+		/* the switch slides to where the radio now is */
+		dv_later(&switchfrom, 0);
+		switchon = net.wifion ? 0 : 1;
+		g_timeout_add(16, slideswitch, NULL);
+	}
+	lastwifion = net.wifion;
+	/* a failed connect from here asks again for what it needs */
+	if (net.reprompt && *net.failssid) {
+		net.reprompt = 0;
+		if (!promptopen || strcmp(promptssid, net.failssid))
+			openprompt(net.failssid);
+		failshown = 1;
+		g_timeout_add(2000, failtimeout, NULL);
+	}
+	/* a network that joined closes its prompt */
+	if (promptopen)
+		for (int i = 0; i < net.nnets; i++)
+			if (net.nets[i].connected && !strcmp(net.nets[i].ssid, promptssid))
+				cancelprompt();
+	if (section == S_BAND && !canband())
+		section = S_DNS, bandauto = 1;
+	if (!bandpinned())
+		bandauto = 1;
+	if (section == S_WIFI && nrows == 0)
+		section = S_DNS;
+	redraw();
+}
+
+static gboolean
+nextphrase(gpointer data)
+{
+	phrase++;
+	redraw();
+	return G_SOURCE_CONTINUE;
+}
+
+static gboolean
+stop(gpointer data)
+{
+	quit();
+	return G_SOURCE_REMOVE;
+}
+
+/* ------------------------------------------------------------------- main */
+
+static void
+place(void)
+{
+	int x, mx, my, mw, mh;
+
+	dv_xmonitor(dpy, screen, &mx, &my, &mw, &mh);
+	x = anchor - width / 2;
+	if (x > mx + mw - width - edge)
+		x = mx + mw - width - edge;
+	if (x < mx + edge)
+		x = mx + edge;
+	winx = x;
+	winy = my + barheight + bargap;
+}
+
+int
+main(int argc, char *argv[])
+{
+	const char *barx = getenv("DEVOS_BAR_X");
+	int i, xarg = -1, rx, ry, wx, wy, grabbed;
+	unsigned int mask;
+	Window dummy;
+	cairo_t *cr;
+	cairo_surface_t *tmp;
+
+	backend = &nm;
+	for (i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "--demo"))
+			backend = &demo;
+		else if (argv[i][0] >= '0' && argv[i][0] <= '9')
+			xarg = atoi(argv[i]);
+		else {
+			fputs("usage: devos-network [--demo] [x]\n", stderr);
+			return 2;
+		}
+	}
+	if (!(dpy = XOpenDisplay(NULL))) {
+		fputs("devos-network: can't open the display\n", stderr);
+		return 1;
+	}
+	screen = DefaultScreen(dpy);
+	root = RootWindow(dpy, screen);
+	dv_themedefaults(&theme);
+	dv_themeload(&theme);
+	if (!backend->start()) {
+		fputs("devos-network: NetworkManager isn't answering\n", stderr);
+		return 1;
+	}
+
+	XQueryPointer(dpy, root, &dummy, &dummy, &rx, &ry, &wx, &wy, &mask);
+	anchor = xarg >= 0 ? xarg : barx ? atoi(barx) : rx;
+	place();
+	ox = oy = DV_POPUPBORDER + DV_POPUPPAD;
+	cw = width - 2 * ox;
+
+	dv_xvisual(dpy, screen, &vis);
+	sortrows();
+	tmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+	cr = context(tmp);
+	winh = (int)ceil(layout(cr, 0)) + 2 * (DV_POPUPPAD + DV_POPUPBORDER);
+	cairo_destroy(cr);
+	cairo_surface_destroy(tmp);
+	win = dv_xpopup(dpy, screen, &vis, winx, winy, width, winh, "devos-network", "DROPDOWN_MENU");
+	XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask | PointerMotionMask | LeaveWindowMask);
+	XDefineCursor(dpy, win, XCreateFontCursor(dpy, XC_left_ptr));
+	surface = cairo_xlib_surface_create(dpy, win, vis.visual, width, winh);
+	XMapRaised(dpy, win);
+	XFlush(dpy);
+	grabbed = dv_xgrab(dpy, win, ButtonPressMask | PointerMotionMask | LeaveWindowMask, None);
+	if (!(grabbed & DV_GRABKEYBOARD)) {
+		fputs("devos-network: can't take the keyboard\n", stderr);
+		return 1;
+	}
+
+	dv_xwatch(dpy, xevent, NULL);
+	g_timeout_add(phrasems, nextphrase, NULL);
+	g_unix_signal_add(SIGTERM, stop, NULL);
+	g_unix_signal_add(SIGINT, stop, NULL);
+	backend->open();
+	draw();
+	g_main_loop_run(g_main_loop_new(NULL, FALSE));
+	return 0;
+}

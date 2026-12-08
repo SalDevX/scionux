@@ -71,8 +71,86 @@ void dv_roundrect(cairo_t *cr, double x, double y, double w, double h, double r)
 void dv_boxblur(unsigned char *data, int w, int h, int stride, int r);
 
 /* A layout of text in font at px pixels and weight (PANGO_WEIGHT_*).
- * g_object_unref() it when done. */
+ * g_object_unref() it when done. If cr's font options turn metric hinting
+ * off, its glyphs keep fractional places, as Qt sets text. */
 PangoLayout *dv_text(cairo_t *cr, const char *font, const char *text, int px, int weight);
+
+/* --------------------------------------------------------------- controls */
+
+/* Omarchy's Style.qml at its defaults (shell.toml's [controls] and spacing),
+ * with this session's corner radius: picom's, as the menu and notify use. */
+enum { DV_CAPTION = 10, DV_BODYSMALL = 11, DV_BODY = 12, DV_SUBTITLE = 13,
+       DV_TITLE = 14, DV_HEADING = 16, DV_DISPLAY = 24 };            /* font.* */
+enum { DV_RADIUS = 10, DV_SM = 4, DV_PADX = 10, DV_PADY = 6, DV_GAP = 8,
+       DV_ROWPADX = 12, DV_LABELGAP = 4, DV_CONTROLH = 28,
+       DV_POPUPPAD = 14, DV_POPUPBORDER = 2 };                         /* spacing.* */
+#define DV_FILLIDLE   0.04 /* normal-fill-alpha */
+#define DV_FILLHOT    0.08 /* hover-cursor: the pointer or the keyboard cursor */
+#define DV_FILLCHOSEN 0.18 /* selected */
+#define DV_LINEIDLE   0.40 /* normal-border-alpha; selected has no border */
+#define DV_LINEHOT    0.25
+
+/* A control's state, or'ed: DV_HOT is under the pointer or the keyboard
+ * cursor, DV_CHOSEN the current or selected one (a button also bolds its
+ * text), DV_ACTIVE a button's fill without the bold, DV_BORDERED a border
+ * when idle, DV_FOCUS a text field taking keys. */
+enum { DV_HOT = 1, DV_CHOSEN = 2, DV_ACTIVE = 4, DV_BORDERED = 8, DV_DISABLED = 16, DV_FOCUS = 32 };
+enum { DV_LEFT, DV_CENTER, DV_RIGHT };
+
+typedef struct { double x, y, w, h; } DvRect;
+int dv_in(DvRect r, double x, double y);
+
+/* Qt.darker: colour c with its value divided by factor. */
+void dv_darker(cairo_t *cr, const double c[3], double factor, double alpha);
+
+/* A rounded box in colour c: fill and a 1px border inside it at the given
+ * alphas (0 for none). */
+void dv_box(cairo_t *cr, DvRect r, double radius, const double c[3], double fill, double line);
+
+/* CursorSurface: a list row or similar in its state (DV_HOT, DV_CHOSEN,
+ * DV_BORDERED); nothing when idle and borderless. */
+void dv_surface(cairo_t *cr, DvRect r, const double c[3], int state);
+
+/* Text: its width, a line's height at px, and one line drawn at x, y (its
+ * top), aligned on x, cut with an ellipsis past maxw if maxw > 0. dv_label
+ * uses the source already set and returns the width drawn. */
+double dv_textwidth(cairo_t *cr, const char *font, const char *text, int px, int weight);
+double dv_textheight(cairo_t *cr, const char *font, int px);
+double dv_label(cairo_t *cr, const char *font, const char *text, int px, int weight,
+                double x, double y, double maxw, int align);
+
+/* PanelSectionHeader: small bold caps in the dimmed foreground. Returns its
+ * height; with text NULL it only measures. */
+double dv_header(cairo_t *cr, const DvTheme *t, const char *font, const char *text, double x, double y);
+
+/* PanelSeparator: a 1px line. */
+void dv_separator(cairo_t *cr, const DvTheme *t, double x, double y, double w);
+
+/* Button: text centred in r. dv_buttonheight is its height for text at px
+ * with padh above and below. */
+double dv_buttonheight(cairo_t *cr, const char *font, int px, double padh);
+void dv_button(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, const char *text, int px, int state);
+
+/* PanelActionButton: a glyph at px in a square dv_iconbuttonsize(px) wide,
+ * filled under the pointer. */
+double dv_iconbuttonsize(int px);
+void dv_iconbutton(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, const char *glyph, int px, int state);
+
+/* ToggleSwitch: the track trackh high (22 by default) with pad around it for
+ * the cursor ring; on runs 0 (off) to 1 (on), so it can slide between. */
+void dv_switchsize(double trackh, double pad, double *w, double *h);
+void dv_switch(cairo_t *cr, const DvTheme *t, double x, double y, double trackh, double pad, double on, int state);
+
+/* TextField: text, or the placeholder when empty, with padw at the sides; a
+ * caret when DV_FOCUS. masked draws the text as dots. */
+double dv_fieldheight(cairo_t *cr, const char *font, double padh);
+void dv_field(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, double padw,
+              const char *text, const char *placeholder, int masked, int state);
+
+/* PanelToolTip: text in a box whose top is at y, centred on x, kept between
+ * minx and maxx. */
+void dv_tooltip(cairo_t *cr, const DvTheme *t, const char *font, const char *text, double x, double y,
+                double minx, double maxx);
 
 /* ------------------------------------------------------------------ icons */
 
@@ -136,6 +214,10 @@ void dv_xmonitor(Display *dpy, int screen, int *x, int *y, int *w, int *h);
  * down). pointermask 0 leaves the pointer alone. Returns which it got. */
 enum { DV_GRABKEYBOARD = 1, DV_GRABPOINTER = 2 };
 int dv_xgrab(Display *dpy, Window win, unsigned int pointermask, Cursor cursor);
+
+/* Runs fn on each X event from GLib's main loop, so a program can wait on
+ * D-Bus, children and X at once. Returns the GLib source id. */
+unsigned int dv_xwatch(Display *dpy, void (*fn)(XEvent *ev, void *data), void *data);
 
 #endif /* _X11_XLIB_H_ */
 

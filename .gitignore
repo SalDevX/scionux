@@ -18,6 +18,7 @@
 /osd/devos-osd
 /lock/devos-lock
 /mission/devos-mission
+/network/devos-network
 *.o
 __pycache__/
 

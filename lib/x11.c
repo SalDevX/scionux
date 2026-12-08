@@ -115,3 +115,64 @@ dv_xgrab(Display *dpy, Window win, unsigned int pointermask, Cursor cursor)
 	}
 	return (keyboard ? DV_GRABKEYBOARD : 0) | (pointer && pointermask ? DV_GRABPOINTER : 0);
 }
+
+/* A GLib source for the X connection, as GDK's: before each wait it flushes
+ * and checks Xlib's own queue, since a reply can bring events into it while
+ * the descriptor stays quiet. */
+typedef struct {
+	GSource source;
+	GPollFD fd;
+	Display *dpy;
+	void (*fn)(XEvent *, void *);
+	void *data;
+} Watch;
+
+static gboolean
+xprepare(GSource *s, gint *timeout)
+{
+	Watch *w = (Watch *)s;
+
+	XFlush(w->dpy);
+	*timeout = -1;
+	return XPending(w->dpy) > 0;
+}
+
+static gboolean
+xcheck(GSource *s)
+{
+	Watch *w = (Watch *)s;
+
+	return (w->fd.revents & G_IO_IN) || XPending(w->dpy) > 0;
+}
+
+static gboolean
+xdispatch(GSource *s, GSourceFunc cb, gpointer p)
+{
+	Watch *w = (Watch *)s;
+	XEvent ev;
+
+	while (XPending(w->dpy)) {
+		XNextEvent(w->dpy, &ev);
+		w->fn(&ev, w->data);
+	}
+	return G_SOURCE_CONTINUE;
+}
+
+static GSourceFuncs xfuncs = { xprepare, xcheck, xdispatch, NULL, NULL, NULL };
+
+unsigned int
+dv_xwatch(Display *dpy, void (*fn)(XEvent *, void *), void *data)
+{
+	Watch *w = (Watch *)g_source_new(&xfuncs, sizeof(Watch));
+	unsigned int id;
+
+	w->dpy = dpy;
+	w->fn = fn;
+	w->data = data;
+	w->fd.fd = ConnectionNumber(dpy);
+	w->fd.events = G_IO_IN;
+	g_source_add_poll(&w->source, &w->fd);
+	id = g_source_attach(&w->source, NULL);
+	g_source_unref(&w->source);
+	return id;
+}

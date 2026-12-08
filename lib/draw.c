@@ -76,7 +76,16 @@ dv_text(cairo_t *cr, const char *font, const char *text, int px, int weight)
 {
 	PangoLayout *l = pango_cairo_create_layout(cr);
 	PangoFontDescription *fd = pango_font_description_from_string(font);
+	cairo_font_options_t *fo = cairo_font_options_create();
 
+	/* With metric hinting off (as Qt measures), glyphs keep their fractional
+	 * places too, which pango otherwise rounds to whole pixels. */
+	cairo_get_font_options(cr, fo);
+	if (cairo_font_options_get_hint_metrics(fo) == CAIRO_HINT_METRICS_OFF) {
+		pango_context_set_round_glyph_positions(pango_layout_get_context(l), FALSE);
+		pango_layout_context_changed(l);
+	}
+	cairo_font_options_destroy(fo);
 	pango_font_description_set_absolute_size(fd, px * PANGO_SCALE);
 	if (weight != PANGO_WEIGHT_NORMAL)
 		pango_font_description_set_weight(fd, weight);

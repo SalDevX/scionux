@@ -1,0 +1,285 @@
+/* libdevos: Omarchy's panel controls (shell/Ui), drawn with cairo. No X here:
+ * each widget draws into a rectangle the program gives it, in the state the
+ * program says, and the program does its own hit testing with dv_in. The
+ * states and their alphas are Style.qml's defaults (shell.toml's [controls]). */
+#include <math.h>
+#include <string.h>
+
+#include "devos.h"
+
+int
+dv_in(DvRect r, double x, double y)
+{
+	return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
+void
+dv_darker(cairo_t *cr, const double c[3], double factor, double alpha)
+{
+	cairo_set_source_rgba(cr, c[0] / factor, c[1] / factor, c[2] / factor, alpha);
+}
+
+void
+dv_box(cairo_t *cr, DvRect r, double radius, const double c[3], double fill, double line)
+{
+	if (fill > 0) {
+		dv_roundrect(cr, r.x, r.y, r.w, r.h, radius);
+		dv_rgba(cr, c, fill);
+		cairo_fill(cr);
+	}
+	if (line > 0) {
+		/* a 1px border inside the box, as Qt draws Rectangle's */
+		dv_roundrect(cr, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, radius > 0.5 ? radius - 0.5 : 0);
+		dv_rgba(cr, c, line);
+		cairo_set_line_width(cr, 1);
+		cairo_stroke(cr);
+	}
+}
+
+void
+dv_surface(cairo_t *cr, DvRect r, const double c[3], int state)
+{
+	if (state & DV_HOT)
+		dv_box(cr, r, DV_RADIUS, c, DV_FILLHOT, DV_LINEHOT);
+	else if (state & DV_CHOSEN)
+		dv_box(cr, r, DV_RADIUS, c, DV_FILLCHOSEN, (state & DV_BORDERED) ? DV_LINEIDLE : 0);
+	else if (state & DV_BORDERED)
+		dv_box(cr, r, DV_RADIUS, c, 0, DV_LINEIDLE);
+}
+
+/* A layout's logical size: what Qt's Text gives as its implicit size. */
+static void
+extent(PangoLayout *l, double *w, double *h)
+{
+	PangoRectangle r;
+
+	pango_layout_get_pixel_extents(l, NULL, &r);
+	if (w)
+		*w = r.width;
+	if (h)
+		*h = r.height;
+}
+
+double
+dv_textwidth(cairo_t *cr, const char *font, const char *text, int px, int weight)
+{
+	PangoLayout *l = dv_text(cr, font, text, px, weight);
+	double w;
+
+	extent(l, &w, NULL);
+	g_object_unref(l);
+	return w;
+}
+
+double
+dv_textheight(cairo_t *cr, const char *font, int px)
+{
+	PangoLayout *l = dv_text(cr, font, "Ag", px, PANGO_WEIGHT_NORMAL);
+	double h;
+
+	extent(l, NULL, &h);
+	g_object_unref(l);
+	return h;
+}
+
+double
+dv_label(cairo_t *cr, const char *font, const char *text, int px, int weight,
+         double x, double y, double maxw, int align)
+{
+	PangoLayout *l = dv_text(cr, font, text, px, weight);
+	double w, h;
+
+	if (maxw > 0) {
+		pango_layout_set_width(l, (int)(maxw * PANGO_SCALE));
+		pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
+	}
+	extent(l, &w, &h);
+	if (align == DV_CENTER)
+		x -= w / 2;
+	else if (align == DV_RIGHT)
+		x -= w;
+	cairo_move_to(cr, x, y);
+	pango_cairo_show_layout(cr, l);
+	g_object_unref(l);
+	return w;
+}
+
+double
+dv_header(cairo_t *cr, const DvTheme *t, const char *font, const char *text, double x, double y)
+{
+	double pad = ceil(DV_CAPTION * 0.15);
+
+	if (text) {
+		dv_darker(cr, t->fg, 1.4, 1);
+		dv_label(cr, font, text, DV_CAPTION, PANGO_WEIGHT_BOLD, x, y + pad, 0, DV_LEFT);
+	}
+	return pad + dv_textheight(cr, font, DV_CAPTION);
+}
+
+void
+dv_separator(cairo_t *cr, const DvTheme *t, double x, double y, double w)
+{
+	dv_rgba(cr, t->fg, 0.12);
+	cairo_rectangle(cr, x, y, w, 1);
+	cairo_fill(cr);
+}
+
+double
+dv_buttonheight(cairo_t *cr, const char *font, int px, double padh)
+{
+	/* the border is reserved whether drawn or not, so states don't shift */
+	return dv_textheight(cr, font, px) + 2 * padh + 2;
+}
+
+void
+dv_button(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, const char *text, int px, int state)
+{
+	double fill = 0, line = 0, th = dv_textheight(cr, font, px);
+
+	if (state & DV_HOT)
+		fill = DV_FILLHOT, line = DV_LINEHOT;
+	else if (state & (DV_CHOSEN | DV_ACTIVE))
+		fill = DV_FILLCHOSEN, line = (state & DV_BORDERED) ? DV_LINEIDLE : 0;
+	else if (state & DV_BORDERED)
+		line = DV_LINEIDLE;
+	int weight = (state & DV_CHOSEN) ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL, fit = px;
+	double room = r.w - 2 * DV_PADX - 2;
+
+	dv_box(cr, r, DV_RADIUS, t->fg, fill, line);
+	/* fontSizeMode: HorizontalFit, down to three quarters, then the ellipsis */
+	while (fit > (int)round(px * 0.75) && dv_textwidth(cr, font, text, fit, weight) > room)
+		fit--;
+	dv_rgba(cr, t->fg, 1);
+	dv_label(cr, font, text, fit, weight, r.x + r.w / 2, r.y + (r.h - dv_textheight(cr, font, fit)) / 2 + 0 * th,
+	         room, DV_CENTER);
+}
+
+double
+dv_iconbuttonsize(int px)
+{
+	return (int)round(fmax(22, px + 2 * DV_SM)) | 1;
+}
+
+void
+dv_iconbutton(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, const char *glyph, int px, int state)
+{
+	double th = dv_textheight(cr, font, px);
+
+	if ((state & DV_HOT) && !(state & DV_DISABLED))
+		dv_box(cr, r, DV_RADIUS, t->fg, DV_FILLHOT, 0);
+	if (state & DV_DISABLED)
+		dv_darker(cr, t->fg, 2.0, 1);
+	else
+		dv_rgba(cr, t->fg, 1);
+	dv_label(cr, font, glyph, px, PANGO_WEIGHT_NORMAL, round(r.x + r.w / 2), round(r.y + (r.h - th) / 2),
+	         0, DV_CENTER);
+}
+
+/* ToggleSwitch.qml: a 22px track 1.9 times as wide, its knob inset to 72% of
+ * the height; the cursor ring sits pad pixels outside it. */
+void
+dv_switchsize(double trackh, double pad, double *w, double *h)
+{
+	*w = round(trackh * 1.9) + 2 * pad;
+	*h = trackh + 2 * pad;
+}
+
+void
+dv_switch(cairo_t *cr, const DvTheme *t, double x, double y, double trackh, double pad, double on, int state)
+{
+	double tw = round(trackh * 1.9), inset = fmax(2, round((trackh - round(trackh * 0.72)) / 2));
+	double knob = fmax(4, trackh - 2 * inset), kx, k[3];
+	DvRect track = { x + pad, y + pad, tw, trackh };
+	int i;
+
+	if (state & DV_HOT)
+		dv_box(cr, (DvRect){ x, y, tw + 2 * pad, trackh + 2 * pad }, DV_RADIUS, t->fg, 0, DV_LINEHOT);
+	/* off: the idle fill with its border; on: the chosen fill, no border */
+	dv_box(cr, track, trackh / 2, t->fg, DV_FILLIDLE + (DV_FILLCHOSEN - DV_FILLIDLE) * on, DV_LINEIDLE * (1 - on));
+	for (i = 0; i < 3; i++)
+		k[i] = t->fg[i] / 1.25 + (t->fg[i] - t->fg[i] / 1.25) * on;
+	kx = track.x + inset + (tw - knob - 2 * inset) * on;
+	cairo_new_sub_path(cr);
+	cairo_arc(cr, kx + knob / 2, track.y + inset + knob / 2, knob / 2, 0, 2 * M_PI);
+	dv_rgba(cr, k, (state & DV_DISABLED) ? 0.5 : 1);
+	cairo_fill(cr);
+}
+
+double
+dv_fieldheight(cairo_t *cr, const char *font, double padh)
+{
+	return dv_textheight(cr, font, DV_BODY) + 2 * padh + 2;
+}
+
+void
+dv_field(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, double padw,
+         const char *text, const char *placeholder, int masked, int state)
+{
+	double th = dv_textheight(cr, font, DV_BODY), x = r.x + 1 + padw, y = r.y + (r.h - th) / 2, w;
+	char dots[3 * 128 + 1];
+	PangoLayout *l;
+	PangoAttrList *attrs;
+	size_t n, i;
+
+	if (state & (DV_FOCUS | DV_HOT))
+		dv_box(cr, r, DV_RADIUS, t->fg, DV_FILLHOT, DV_LINEHOT);
+	else
+		dv_box(cr, r, DV_RADIUS, t->fg, DV_FILLIDLE, DV_LINEIDLE);
+	cairo_save(cr);
+	cairo_rectangle(cr, x, r.y, r.w - 2 - 2 * padw, r.h);
+	cairo_clip(cr);
+	if (!*text) {
+		dv_darker(cr, t->fg, 1.5, 1);
+		if (placeholder)
+			dv_label(cr, font, placeholder, DV_BODY, PANGO_WEIGHT_NORMAL, x, y, r.w - 2 - 2 * padw, DV_LEFT);
+		w = 0;
+	} else {
+		if (masked) {
+			n = g_utf8_strlen(text, -1);
+			for (i = 0; i < n && i < 128; i++)
+				memcpy(dots + 3 * i, "•", 3);
+			dots[3 * i] = '\0';
+		}
+		l = dv_text(cr, font, masked ? dots : text, DV_BODY, PANGO_WEIGHT_NORMAL);
+		if (masked) {
+			/* TextField.qml spaces the dots by a quarter of the size */
+			attrs = pango_attr_list_new();
+			pango_attr_list_insert(attrs, pango_attr_letter_spacing_new((int)round(DV_BODY * 0.25) * PANGO_SCALE));
+			pango_layout_set_attributes(l, attrs);
+			pango_attr_list_unref(attrs);
+		}
+		extent(l, &w, NULL);
+		/* the end of a long text stays in view, as a line edit scrolls */
+		if (w > r.w - 2 - 2 * padw - 2)
+			x -= w - (r.w - 2 - 2 * padw - 2);
+		dv_rgba(cr, t->fg, 1);
+		cairo_move_to(cr, x, y);
+		pango_cairo_show_layout(cr, l);
+		g_object_unref(l);
+	}
+	if (state & DV_FOCUS) {
+		dv_rgba(cr, t->fg, 1);
+		cairo_rectangle(cr, x + w + 1, y + 1, 1, th - 2);
+		cairo_fill(cr);
+	}
+	cairo_restore(cr);
+}
+
+void
+dv_tooltip(cairo_t *cr, const DvTheme *t, const char *font, const char *text, double x, double y,
+           double minx, double maxx)
+{
+	double w = dv_textwidth(cr, font, text, DV_BODYSMALL, PANGO_WEIGHT_NORMAL) + 2 * DV_PADX + 2;
+	double h = dv_textheight(cr, font, DV_BODYSMALL) + 2 * DV_PADY + 2;
+	DvRect r;
+
+	x -= w / 2;
+	x = fmin(fmax(x, minx), maxx - w);
+	r = (DvRect){ round(x), round(y), ceil(w), ceil(h) };
+	dv_roundrect(cr, r.x, r.y, r.w, r.h, DV_RADIUS);
+	dv_rgba(cr, t->bg, 0.97);
+	cairo_fill(cr);
+	dv_box(cr, r, DV_RADIUS, t->fg, 0, 1);
+	dv_rgba(cr, t->fg, 1);
+	dv_label(cr, font, text, DV_BODYSMALL, PANGO_WEIGHT_NORMAL, r.x + 1 + DV_PADX, r.y + 1 + DV_PADY, 0, DV_LEFT);
+}
