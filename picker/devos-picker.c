@@ -40,6 +40,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "devos.h"
 #include "config.h"
 
 typedef struct {
@@ -51,15 +52,12 @@ typedef struct {
 static Display *dpy;
 static int screen;
 static Window root, win;
-static Visual *visual;
-static int depth;
+static DvVisual vis;
 static XIC xic;
 static cairo_surface_t *surface;
 static int sw, sh;
 
-static double bg[3] = { 0x1a / 255.0, 0x1b / 255.0, 0x26 / 255.0 };
-static double fg[3] = { 0xe0 / 255.0, 0xe0 / 255.0, 0xe0 / 255.0 };
-static double accent[3] = { 0x33 / 255.0, 0xcc / 255.0, 0xff / 255.0 };
+static DvTheme theme;
 
 static Item *items;
 static int nitems;
@@ -81,40 +79,7 @@ static int anchorpos;
 
 /* ------------------------------------------------------------------ helpers */
 
-static void
-parsehex(const char *s, double rgb[3])
-{
-	unsigned int r, g, b;
 
-	if (s[0] == '#' && sscanf(s + 1, "%2x%2x%2x", &r, &g, &b) == 3) {
-		rgb[0] = r / 255.0;
-		rgb[1] = g / 255.0;
-		rgb[2] = b / 255.0;
-	}
-}
-
-static void
-loadcolors(void)
-{
-	char path[4096], line[256], key[64], val[16];
-	const char *home = getenv("HOME");
-	FILE *f;
-
-	snprintf(path, sizeof path, "%s/.local/state/omarchy/current/theme/colors.toml", home ? home : "");
-	if (!(f = fopen(path, "r")))
-		return;
-	while (fgets(line, sizeof line, f)) {
-		if (sscanf(line, " %63[A-Za-z0-9_-] = \"%15[#0-9A-Fa-f]\"", key, val) != 2)
-			continue;
-		if (!strcmp(key, "background"))
-			parsehex(val, bg);
-		else if (!strcmp(key, "foreground"))
-			parsehex(val, fg);
-		else if (!strcmp(key, "accent"))
-			parsehex(val, accent);
-	}
-	fclose(f);
-}
 
 /* ImagePickerModel.labelForPath: the file's name, dashes and underscores as
  * spaces, each word capitalised. */
@@ -419,7 +384,7 @@ drawitem(cairo_t *cr, int r)
 	cairo_save(cr);
 	lean(cr, x, y, w, h);
 	cairo_clip(cr);
-	cairo_set_source_rgb(cr, bg[0], bg[1], bg[2]);
+	cairo_set_source_rgb(cr, theme.bg[0], theme.bg[1], theme.bg[2]);
 	cairo_paint(cr);
 	if (it->thumb) {
 		iw = cairo_image_surface_get_width(it->thumb);
@@ -435,16 +400,16 @@ drawitem(cairo_t *cr, int r)
 	if (r) {
 		cairo_save(cr);
 		lean(cr, x, y, w, h);
-		cairo_set_source_rgba(cr, bg[0], bg[1], bg[2], dimalpha);
+		cairo_set_source_rgba(cr, theme.bg[0], theme.bg[1], theme.bg[2], dimalpha);
 		cairo_fill(cr);
 		cairo_restore(cr);
 	}
 	lean(cr, x, y, w, h);
 	if (r) {
-		cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], unselectedalpha);
+		cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], unselectedalpha);
 		cairo_set_line_width(cr, 1);
 	} else {
-		cairo_set_source_rgb(cr, accent[0], accent[1], accent[2]);
+		cairo_set_source_rgb(cr, theme.accent[0], theme.accent[1], theme.accent[2]);
 		cairo_set_line_width(cr, 3);
 	}
 	cairo_stroke(cr);
@@ -454,26 +419,19 @@ drawitem(cairo_t *cr, int r)
 static double
 drawlabel(cairo_t *cr, const char *s, int px, PangoWeight weight, double y, double alpha)
 {
-	PangoLayout *l = pango_cairo_create_layout(cr);
-	PangoFontDescription *fd = pango_font_description_new();
+	PangoLayout *l = dv_text(cr, font, s, px, weight);
 	int tw, th;
 
-	pango_font_description_set_family(fd, font);
-	pango_font_description_set_absolute_size(fd, px * PANGO_SCALE);
-	pango_font_description_set_weight(fd, weight);
-	pango_layout_set_font_description(l, fd);
-	pango_font_description_free(fd);
-	pango_layout_set_text(l, s, -1);
 	pango_layout_set_width(l, expandedw * PANGO_SCALE);
 	pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
 	pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
 	pango_layout_get_pixel_size(l, &tw, &th);
 	cairo_move_to(cr, carx, y);
 	pango_cairo_layout_path(cr, l);
-	cairo_set_source_rgba(cr, bg[0], bg[1], bg[2], outlinealpha);
+	cairo_set_source_rgba(cr, theme.bg[0], theme.bg[1], theme.bg[2], outlinealpha);
 	cairo_set_line_width(cr, 2);
 	cairo_stroke_preserve(cr);
-	cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], alpha);
+	cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], alpha);
 	cairo_fill(cr);
 	g_object_unref(l);
 	return th;
@@ -721,29 +679,14 @@ press(XButtonEvent *e)
 static int
 grab(void)
 {
-	int i, keyboard = 0, pointer = 0;
-
-	for (i = 0; i < 100 && !(keyboard && pointer); i++) {
-		if (!keyboard)
-			keyboard = XGrabKeyboard(dpy, win, True, GrabModeAsync, GrabModeAsync, CurrentTime) == GrabSuccess;
-		if (!pointer)
-			pointer = XGrabPointer(dpy, win, False, ButtonPressMask | PointerMotionMask,
-			                       GrabModeAsync, GrabModeAsync, None, None, CurrentTime) == GrabSuccess;
-		if (!(keyboard && pointer))
-			usleep(10000);
-	}
-	return keyboard;
+	return dv_xgrab(dpy, win, ButtonPressMask | PointerMotionMask, None) & DV_GRABKEYBOARD;
 }
 
 int
 main(int argc, char *argv[])
 {
-	XSetWindowAttributes wa = { 0 };
-	XVisualInfo vi;
 	XEvent ev;
 	XIM xim;
-	Colormap cmap;
-	Atom type, dialog;
 	const char *selected = NULL;
 	struct pollfd pfd[2];
 	char buf[64];
@@ -788,37 +731,20 @@ main(int argc, char *argv[])
 	root = RootWindow(dpy, screen);
 	sw = DisplayWidth(dpy, screen);
 	sh = DisplayHeight(dpy, screen);
-	loadcolors();
+	dv_themedefaults(&theme);
+	dv_themeload(&theme);
 	place();
 
-	if (XMatchVisualInfo(dpy, screen, 32, TrueColor, &vi)) {
-		visual = vi.visual;
-		depth = vi.depth;
-		cmap = XCreateColormap(dpy, root, visual, AllocNone);
-	} else {
-		visual = DefaultVisual(dpy, screen);
-		depth = DefaultDepth(dpy, screen);
-		cmap = DefaultColormap(dpy, screen);
-	}
-	wa.override_redirect = True;
-	wa.background_pixel = 0;
-	wa.border_pixel = 0;
-	wa.colormap = cmap;
-	wa.event_mask = ExposureMask | KeyPressMask | ButtonPressMask | PointerMotionMask;
-	win = XCreateWindow(dpy, root, 0, 0, sw, sh, 0, depth, InputOutput, visual,
-	                    CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWColormap | CWEventMask, &wa);
-	XStoreName(dpy, win, "devos-picker");
-	XSetClassHint(dpy, win, &(XClassHint){ "devos-picker", "devos-picker" });
-	type = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
-	dialog = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DIALOG", False);
-	XChangeProperty(dpy, win, type, XA_ATOM, 32, PropModeReplace, (unsigned char *)&dialog, 1);
+	dv_xvisual(dpy, screen, &vis);
+	win = dv_xpopup(dpy, screen, &vis, 0, 0, sw, sh, "devos-picker", "DIALOG");
+	XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask | PointerMotionMask);
 	XDefineCursor(dpy, win, XCreateFontCursor(dpy, XC_hand2));
 	if ((xim = XOpenIM(dpy, NULL, NULL, NULL)))
 		xic = XCreateIC(xim, XNInputStyle, XIMPreeditNothing | XIMStatusNothing,
 		                XNClientWindow, win, XNFocusWindow, win, NULL);
 	if (xic)
 		XSetICFocus(xic);
-	surface = cairo_xlib_surface_create(dpy, win, visual, sw, sh);
+	surface = cairo_xlib_surface_create(dpy, win, vis.visual, sw, sh);
 	XMapRaised(dpy, win);
 	if (!grab()) {
 		fputs("devos-picker: couldn't take the keyboard\n", stderr);
