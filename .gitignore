@@ -21,6 +21,7 @@
 /network/devos-network
 /agents/devos-agents
 /power/devos-power
+/audio/devos-audio
 /agents/collectors/__pycache__/
 *.o
 __pycache__/

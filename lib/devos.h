@@ -137,6 +137,14 @@ double dv_glyphbuttonheight(cairo_t *cr, const char *font, int glyphpx, int px, 
 void dv_glyphbutton(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, const char *glyph, int glyphpx,
                     const char *text, int px, int state);
 
+/* PanelSlider: a 4px track at the selected fill, filled in the foreground
+ * to progress (0 to 1), and a 14px knob ringed in the background, 15%
+ * larger when hot; the track is inset half a knob each side. Its height is
+ * DV_SLIDERH; dv_sliderat is the progress at x. */
+#define DV_SLIDERH 22
+void dv_slider(cairo_t *cr, const DvTheme *t, DvRect r, double progress, int hot);
+double dv_sliderat(DvRect r, double x);
+
 /* PanelActionButton: a glyph at px in a square dv_iconbuttonsize(px) wide,
  * filled under the pointer; DV_OUTLINED lights it with an accent outline and
  * glyph instead, as the agents panel's are. */

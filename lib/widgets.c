@@ -188,6 +188,38 @@ dv_glyphbutton(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, const 
 	dv_label(cr, font, text, fit, weight, x + gw + 8, r.y + (r.h - dv_textheight(cr, font, fit)) / 2, room, DV_LEFT);
 }
 
+void
+dv_slider(cairo_t *cr, const DvTheme *t, DvRect r, double progress, int hot)
+{
+	double knob = 14, tx = r.x + knob / 2, tw = r.w - knob, cy = r.y + r.h / 2, k;
+
+	progress = fmax(0, fmin(1, progress));
+	dv_roundrect(cr, tx, cy - 2, tw, 4, 2);
+	dv_rgba(cr, t->fg, DV_FILLCHOSEN);
+	cairo_fill(cr);
+	if (progress > 0) {
+		dv_roundrect(cr, tx, cy - 2, tw * progress, 4, fmin(2, tw * progress / 2));
+		dv_rgba(cr, t->fg, 1);
+		cairo_fill(cr);
+	}
+	k = hot ? knob * 1.15 : knob;
+	cairo_new_path(cr);
+	cairo_arc(cr, tx + tw * progress, cy, k / 2, 0, 2 * M_PI);
+	dv_rgba(cr, t->bg, 1);
+	cairo_fill(cr);
+	cairo_arc(cr, tx + tw * progress, cy, k / 2 - 2, 0, 2 * M_PI);
+	dv_rgba(cr, t->fg, 1);
+	cairo_fill(cr);
+}
+
+double
+dv_sliderat(DvRect r, double x)
+{
+	double tw = r.w - 14;
+
+	return tw > 0 ? fmax(0, fmin(1, (x - r.x - 7) / tw)) : 0;
+}
+
 double
 dv_iconbuttonsize(int px)
 {
