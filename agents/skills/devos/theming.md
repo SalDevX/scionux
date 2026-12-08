@@ -36,7 +36,7 @@ theme has a `backgrounds/` folder, its first image becomes the wallpaper.
 ## Backgrounds
 
 ```bash
-devos-background list          # /usr/share/backgrounds/devos and ~/Pictures/Wallpapers
+devos-background list          # the current theme's backgrounds/, /usr/share/backgrounds/devos, ~/Pictures/Wallpapers
 devos-background set <file>    # set it, and remember it for the next login
 devos-background menu          # the picker (Super + Ctrl + Space)
 ```
