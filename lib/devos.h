@@ -131,6 +131,11 @@ void dv_separator(cairo_t *cr, const DvTheme *t, double x, double y, double w);
  * with padh above and below. */
 double dv_buttonheight(cairo_t *cr, const char *font, int px, double padh);
 void dv_button(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, const char *text, int px, int state);
+/* Button with iconText: a glyph at glyphpx, controlGap (8) before the text,
+ * the two centred together; its height for those sizes with padh. */
+double dv_glyphbuttonheight(cairo_t *cr, const char *font, int glyphpx, int px, double padh);
+void dv_glyphbutton(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, const char *glyph, int glyphpx,
+                    const char *text, int px, int state);
 
 /* PanelActionButton: a glyph at px in a square dv_iconbuttonsize(px) wide,
  * filled under the pointer; DV_OUTLINED lights it with an accent outline and

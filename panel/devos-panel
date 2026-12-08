@@ -20,7 +20,8 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 PANELS = {"audio": "audio", "network": "network", "bluetooth": "bluetooth",
           "power": "power", "calendar": "calendar_panel", "agents": None}
 NATIVE = {"network": os.path.join(HERE, "..", "network", "devos-network"),
-          "agents": os.path.join(HERE, "..", "agents", "devos-agents")}
+          "agents": os.path.join(HERE, "..", "agents", "devos-agents"),
+          "power": os.path.join(HERE, "..", "power", "devos-power")}
 PIDFILE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "devos-panel.pid")
 
 
@@ -31,7 +32,8 @@ def running():
         pid = int(pid)
         with open(f"/proc/{pid}/cmdline", "rb") as f:
             cmdline = f.read()
-            if not any(name in cmdline for name in (b"devos-panel", b"devos-network", b"devos-agents")):
+            if not any(name in cmdline for name in (b"devos-panel", b"devos-network", b"devos-agents",
+                                                        b"devos-power")):
                 return None
         return pid, kind
     except (OSError, ValueError):

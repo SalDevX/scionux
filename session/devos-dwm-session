@@ -100,8 +100,19 @@ done
 # so an agent asked to make a theme or an app finds how it's done here.
 devos-agent skills >/dev/null 2>&1 &
 
+# The power panel's screen-on time: the screen counts as on while the
+# session is unlocked (devos-dwm-lock writes around the lock). Two days kept.
+screenlog="$state/screen"
+mkdir -p "$state"
+if [[ -f $screenlog ]]; then
+  awk -v since=$(( $(date +%s) - 172800 )) '$1 >= since' "$screenlog" >"$screenlog.new" \
+    && mv "$screenlog.new" "$screenlog"
+fi
+printf '%s on\n' "$(date +%s)" >>"$screenlog"
+
 "$root/dwm/dwm"
 status=$?
+printf '%s off\n' "$(date +%s)" >>"$screenlog"
 
 kill "${pids[@]}" 2>/dev/null
 pkill -u "$USER" -x xss-lock   # devos-dwm-toggle may have restarted it

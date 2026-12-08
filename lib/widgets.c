@@ -155,6 +155,40 @@ dv_button(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, const char 
 }
 
 double
+dv_glyphbuttonheight(cairo_t *cr, const char *font, int glyphpx, int px, double padh)
+{
+	return fmax(dv_textheight(cr, font, glyphpx), dv_textheight(cr, font, px)) + 2 * padh + 2;
+}
+
+void
+dv_glyphbutton(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, const char *glyph, int glyphpx,
+               const char *text, int px, int state)
+{
+	double fill = 0, line = 0, gw, room, tw, x;
+	int weight = (state & DV_CHOSEN) ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL, fit = px;
+
+	if (state & DV_HOT)
+		fill = DV_FILLHOT, line = DV_LINEHOT;
+	else if (state & (DV_CHOSEN | DV_ACTIVE))
+		fill = DV_FILLCHOSEN, line = (state & DV_BORDERED) ? DV_LINEIDLE : 0;
+	else if (state & DV_BORDERED)
+		line = DV_LINEIDLE;
+	dv_box(cr, r, DV_RADIUS, t->fg, fill, line);
+
+	gw = dv_textwidth(cr, font, glyph, glyphpx, PANGO_WEIGHT_NORMAL);
+	room = r.w - 2 * DV_PADX - 2 - gw - 8;
+	/* the label spends a size or two before it is cut, as dv_button's */
+	while (fit > (int)round(px * 0.75) && dv_textwidth(cr, font, text, fit, weight) > room)
+		fit--;
+	tw = fmin(room, dv_textwidth(cr, font, text, fit, weight));
+	x = r.x + (r.w - gw - 8 - tw) / 2;
+	dv_rgba(cr, t->fg, 1);
+	dv_label(cr, font, glyph, glyphpx, PANGO_WEIGHT_NORMAL, x, r.y + (r.h - dv_textheight(cr, font, glyphpx)) / 2,
+	         0, DV_LEFT);
+	dv_label(cr, font, text, fit, weight, x + gw + 8, r.y + (r.h - dv_textheight(cr, font, fit)) / 2, room, DV_LEFT);
+}
+
+double
 dv_iconbuttonsize(int px)
 {
 	return (int)round(fmax(22, px + 2 * DV_SM)) | 1;

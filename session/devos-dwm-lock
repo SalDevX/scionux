@@ -17,7 +17,7 @@ ondisplay() {
 release() {
   local pid
   "$root/dock/devos-dock" apps close 2>/dev/null
-  for pid in $(pgrep -u "$USER" -x 'devos-menu|devos-picker|devos-mission|devos-network|devos-agents|dmenu|slop|xcolor'); do
+  for pid in $(pgrep -u "$USER" -x 'devos-menu|devos-picker|devos-mission|devos-network|devos-agents|devos-power|dmenu|slop|xcolor'); do
     ondisplay "$pid" && kill "$pid"
   done
   # A panel is python3 running panel/devos-panel.
@@ -36,14 +36,22 @@ release() {
 }
 release
 
+# The power panel's screen-on time counts the session unlocked as screen on.
+screenlog="${XDG_STATE_HOME:-$HOME/.local/state}/devos/screen"
+screen() {
+  printf '%s %s\n' "$(date +%s)" "$1" >>"$screenlog" 2>/dev/null
+}
+screen off
+
 if [[ -x $root/lock/devos-lock ]]; then
   "$root/lock/devos-lock" "$(devos-background current)" &
   lock=$!
   # Only the lock may hold xss-lock's sleep delay; it lets go once locked.
   [[ ${XSS_SLEEP_LOCK_FD:-} =~ ^[0-9]+$ ]] && eval "exec $XSS_SLEEP_LOCK_FD>&-"
-  wait "$lock" && exit
+  wait "$lock" && { screen on; exit; }
 fi
 
 # Not built, or it couldn't take the keyboard: i3lock, in the theme's colour.
 colour="$(awk '$1 == "normbg" { sub("#", "", $2); print $2 }' "$HOME/.local/state/devos/theme/dwm-colors" 2>/dev/null)"
-exec i3lock --nofork --show-failed-attempts --ignore-empty-password --color "${colour:-1a1b26}"
+i3lock --nofork --show-failed-attempts --ignore-empty-password --color "${colour:-1a1b26}"
+screen on

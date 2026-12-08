@@ -20,6 +20,7 @@
 /mission/devos-mission
 /network/devos-network
 /agents/devos-agents
+/power/devos-power
 /agents/collectors/__pycache__/
 *.o
 __pycache__/
