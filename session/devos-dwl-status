@@ -1,0 +1,50 @@
+#!/bin/bash
+# The bar's status text: Wi-Fi, volume, battery and the time. Updates on the
+# minute, and at once on `devos-dwl-status refresh`, which the volume keys and
+# a bar restart send.
+#   devos-dwl-status [refresh]
+
+pidfile="$XDG_RUNTIME_DIR/devos-dwl-status.pid"
+
+if [[ $1 == "refresh" ]]; then
+  exec devos-signal devos-dwl-status
+fi
+
+echo $$ >"$pidfile"
+trap : USR1
+
+wifi() {
+  local ssid
+  ssid="$(nmcli -t -f active,ssid dev wifi 2>/dev/null | sed -n 's/^yes://p' | head -1)"
+  echo "${ssid:-offline}"
+}
+
+volume() {
+  local out level
+  out="$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null)" || return
+  level="$(awk '{printf "%d", $2 * 100 + 0.5}' <<<"$out")"
+  if [[ $out == *MUTED* ]]; then
+    echo "vol muted"
+  else
+    echo "vol $level%"
+  fi
+}
+
+battery() {
+  local bat=/sys/class/power_supply/BAT0 sign=""
+  [[ -r $bat/capacity ]] || return
+  [[ $(<"$bat/status") == "Charging" ]] && sign="+"
+  echo "bat $(<"$bat/capacity")%$sign"
+}
+
+while true; do
+  text="$(wifi)  ·  $(volume)  ·  $(battery)  ·  $(date '+%a %-d %b  %H:%M')"
+  # The bar may still be starting, or restarting for a new theme.
+  for try in 1 2 3 4 5; do
+    dwlb -status all " $text " 2>/dev/null && break
+    sleep 1
+  done
+  sleep $((60 - 10#$(date +%S))) &
+  wait $!
+  kill $! 2>/dev/null
+done

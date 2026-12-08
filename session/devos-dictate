@@ -1,0 +1,56 @@
+#!/bin/bash
+# Dictation, as Omarchy's Alt + Space: the first press starts recording, the
+# second transcribes on this machine with whisper.cpp and types the text into
+# the focused window.
+#   devos-dictate [toggle|start|stop]
+
+root="$(dirname "$(readlink -f "$0")")/.."
+whisper="$root/whisper.cpp/build/bin/whisper-cli"
+audio="$XDG_RUNTIME_DIR/devos-dictate.wav"
+pidfile="$XDG_RUNTIME_DIR/devos-dictate.pid"
+
+recording() {
+  [[ -f $pidfile ]] && kill -0 "$(<"$pidfile")" 2>/dev/null
+}
+
+start() {
+  local model
+  model="$(devos-models path "$(devos-models default speech)")"
+  if [[ ! -x $whisper ]]; then
+    notify-send -u critical "Dictation" "whisper.cpp is not built yet"
+    return 1
+  fi
+  if [[ ! -f $model ]]; then
+    notify-send -u critical "Dictation" "No speech model yet: devos-models get $(devos-models default speech)"
+    return 1
+  fi
+  recording && return
+  pw-record --rate 16000 --channels 1 --format s16 "$audio" &
+  echo $! >"$pidfile"
+  notify-send -t 0 -h string:x-canonical-private-synchronous:devos-dictate "Listening…" "Alt + Space to finish"
+}
+
+stop() {
+  local model text
+  recording || return 0
+  kill -INT "$(<"$pidfile")"
+  rm -f "$pidfile"
+  sleep 0.2
+  notify-send -t 2000 -h string:x-canonical-private-synchronous:devos-dictate "Transcribing…"
+  model="$(devos-models path "$(devos-models default speech)")"
+  text="$("$whisper" -m "$model" -f "$audio" -t 4 -nt -np -l en 2>/dev/null | tr '\n' ' ' | sed 's/^ *//; s/ *$//; s/  */ /g')"
+  rm -f "$audio"
+  # Whisper marks silence and noise in brackets rather than leaving it empty.
+  text="$(sed 's/\[[A-Z_ ]*\]//g; s/^ *//; s/ *$//' <<<"$text")"
+  if [[ -n $text ]]; then
+    devos-ui type "$text"
+  else
+    notify-send -t 2000 -h string:x-canonical-private-synchronous:devos-dictate "Heard nothing"
+  fi
+}
+
+case ${1:-toggle} in
+  start) start ;;
+  stop) stop ;;
+  toggle) if recording; then stop; else start; fi ;;
+esac

@@ -1,0 +1,26 @@
+#!/bin/bash
+# The dwm session's trackpad gestures: libinput-gestures with
+# session/gestures.conf (Omarchy's gestures, and the dashboard on four
+# fingers up).
+#   devos-dwm-gestures
+#
+# libinput-gestures runs one copy per user. A copy left over from another
+# session (Xfce's, or this one after a crash) holds that lock with the old
+# session's X credentials, so it is replaced by one for this session, the way
+# ~/.local/bin/libinput-gestures-session does it in Xfce. Only this user's
+# libinput-gestures processes are matched, by their exact command.
+
+root="$(dirname "$(readlink -f "$0")")/.."
+pattern='^([^ ]*/)?python3? /usr/bin/libinput-gestures( |$)'
+
+for pid in $(pgrep -u "$UID" -f "$pattern"); do
+  pkill -TERM -P "$pid" -f '^([^ ]*/)?libinput-debug-events( |$)'
+  kill -TERM "$pid" 2>/dev/null
+done
+for (( i = 0; i < 30; i++ )); do
+  pgrep -u "$UID" -f "$pattern" >/dev/null || break
+  sleep 0.1
+done
+pkill -KILL -u "$UID" -f "$pattern"
+
+exec /usr/bin/libinput-gestures -c "$root/session/gestures.conf"

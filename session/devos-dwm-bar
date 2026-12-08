@@ -1,0 +1,7 @@
+#!/bin/bash
+# The dwm session's top bar (bar/devos-bar), Omarchy's: the menu button and
+# workspaces, the clock, and the tray, audio, network and battery.
+#   devos-dwm-bar
+
+root="$(dirname "$(readlink -f "$0")")/.."
+exec "$root/bar/devos-bar"

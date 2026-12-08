@@ -1,0 +1,81 @@
+#!/bin/bash
+# The default coding agent, as in Omarchy: one hotkey opens it in a terminal,
+# another drops it down as a console, and a prompt can start it on a task.
+#   devos-agent [run|launch|pick|prompt <text>|default [name]]
+#
+# run      runs the agent here, in the current terminal (what the others start)
+# launch   opens it in a new terminal window (Super + Shift + Ctrl + A)
+# pick     chooses the default from the agents installed
+# prompt   opens it in a new terminal, starting on <text>
+# default  prints the default, or sets it
+
+config="$HOME/.config/devos/agent"
+
+# Agents this knows how to start, in the order the picker lists them.
+known=(claude opencode codex pi crush gemini copilot amp)
+
+installed() {
+  local agent
+  for agent in "${known[@]}"; do
+    command -v "$agent" >/dev/null && echo "$agent"
+  done
+}
+
+current() {
+  local agent
+  agent="$(cat "$config" 2>/dev/null)"
+  if [[ -n $agent ]] && command -v "$agent" >/dev/null; then
+    echo "$agent"
+  else
+    return 1
+  fi
+}
+
+set_default() {
+  mkdir -p "$(dirname "$config")"
+  echo "$1" >"$config"
+}
+
+pick() {
+  local choice
+  choice="$(installed | devos-ui menu "Default agent:")" || return 1
+  [[ -n $choice ]] || return 1
+  set_default "$choice"
+  echo "$choice"
+}
+
+# Agents won't trust a whole home directory, so a start from $HOME goes to
+# ~/dev instead.
+workdir() {
+  if [[ $PWD == "$HOME" || $PWD == "/" ]]; then
+    mkdir -p "$HOME/dev"
+    echo "$HOME/dev"
+  else
+    echo "$PWD"
+  fi
+}
+
+run() {
+  local agent
+  agent="$(current || pick)" || { echo "No agent chosen." >&2; return 1; }
+  cd "$(workdir)" || return
+  if [[ -n $1 ]]; then
+    exec "$agent" "$1"
+  else
+    exec "$agent"
+  fi
+}
+
+case ${1:-launch} in
+  run) run "$2" ;;
+  launch) setsid -f devos-ui term devos-agent devos-agent run >/dev/null 2>&1 ;;
+  prompt) setsid -f devos-ui term devos-agent devos-agent run "$2" >/dev/null 2>&1 ;;
+  pick) pick >/dev/null ;;
+  default)
+    if [[ -n $2 ]]; then
+      set_default "$2"
+    else
+      current || echo "none"
+    fi
+    ;;
+esac

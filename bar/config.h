@@ -1,0 +1,51 @@
+/* devos-bar's settings; see devos-bar.c. Sizes are pixels, times
+ * milliseconds. Rebuild with make -C bar after changing them. Glyphs are
+ * Nerd Font codepoints, the ones Omarchy's bar uses. */
+
+/* Omarchy's bar: 26 pixels, see-through, 8 pixels in from each side. The
+ * height must match barheight in dwm/config.h, which keeps the space free. */
+static const int barheight  = 26;
+static const int sidemargin = 8;
+static const double bgalpha = 0.0;   /* 0: the wallpaper shows through; up to 1 for the theme's background */
+
+static const char *font     = "JetBrainsMono Nerd Font";
+static const int textsize   = 12;    /* the clock and labels */
+static const int glyphsize  = 13;    /* the icons */
+static const int iconslot   = 27;    /* each icon on the right and in the middle */
+static const int tagslot    = 20;    /* each workspace */
+static const int tagspacing = 1;
+static const int mintags    = 5;     /* workspaces always shown (more if Mission Control added them: _DEVOS_WORKSPACES); others appear once they have windows */
+static const double emptyalpha = 0.5;  /* a workspace without windows */
+
+/* The menu button, at the far left. Omarchy's logo is in its own font; the
+ * Arch logo stands in. */
+static const char *menuglyph = "";
+
+/* The layout in view, shown on the active workspace, by dwm's symbol. */
+static const struct { const char *symbol, *glyph; } layoutglyphs[] = {
+	{ "[@]", "\U000f14fb" }, /* tiling */
+	{ "[]=", "\U000f14fb" },
+	{ "[M]", "\U000f0293" }, /* monocle */
+	{ "><>", "\U000f0536" }, /* floating */
+};
+
+/* The clock: strftime(3) formats; the right button swaps them. */
+static const char *clockformat    = "%A %H:%M";
+static const char *clockaltformat = "%-d %B W%V %Y";
+
+/* Modules filled in by devos-bar-status, by name, in order. Middle ones sit
+ * just before the clock and show only while on; right ones go after the
+ * tray. Clicks on them, and on the menu button and clock, run
+ * devos-bar-action <module> <button>. */
+static const char *centermodules[] = { "nightlight", "silence", "awake" };
+static const char *rightmodules[]  = { "bluetooth", "audio", "network", "battery" };
+
+/* The tray: icons stay tucked behind a chevron until the pointer comes to it,
+ * as in Omarchy; 0 shows them all the time. */
+static const int traydrawer  = 1;
+static const int trayicon    = 16;
+static const int traydelay   = 400; /* how long the drawer stays open once the pointer leaves it */
+static const char *trayglyph = ""; /* the chevron */
+
+static const char *statuscmd = "devos-bar-status";
+static const char *actioncmd = "devos-bar-action";

@@ -1,0 +1,41 @@
+#!/bin/bash
+# Clones the code the session builds from source, as the file `upstream`
+# lists it: each folder that's missing, at its pinned commit. Then it puts
+# our changes to dwm and dwl in place from wm/: their config.h as links (so
+# editing dwm/config.h edits wm/dwm/config.h) and dwl's patch.
+#   tools/fetch-upstream            every folder
+#   tools/fetch-upstream dwm dwl    just these
+# A folder that's already there is left alone.
+set -euo pipefail
+
+root="$(dirname "$(readlink -f "$0")")/.."
+cd "$root"
+
+want=("$@")
+wanted() {
+  (( ${#want[@]} == 0 )) && return 0
+  local w
+  for w in "${want[@]}"; do
+    [[ $w == "$1" ]] && return 0
+  done
+  return 1
+}
+
+while read -r dir url commit; do
+  [[ -z $dir || $dir == \#* ]] && continue
+  wanted "$dir" || continue
+  if [[ -e $dir/.git ]]; then
+    echo "$dir: already here"
+  else
+    echo "$dir: cloning $url at ${commit:0:12}"
+    git clone --quiet --filter=blob:none --no-checkout "$url" "$dir"
+    git -C "$dir" checkout --quiet -b devos "$commit"
+    if [[ -f wm/$dir/devos.patch ]]; then
+      git -C "$dir" apply "$root/wm/$dir/devos.patch"
+    fi
+  fi
+  if [[ -f wm/$dir/config.h && ! -L $dir/config.h ]]; then
+    [[ -e $dir/config.h ]] && mv "$dir/config.h" "$dir/config.h.orig"
+    ln -s "../wm/$dir/config.h" "$dir/config.h"
+  fi
+done < upstream

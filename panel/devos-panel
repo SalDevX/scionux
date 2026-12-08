@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""devos-panel: Omarchy's panels for the dwm session, dropping from the top
+bar (bar/devos-bar) under the button that opened them.
+  devos-panel audio|network|bluetooth|power|calendar [x]
+
+x is where along the bar to open, which devos-bar passes in DEVOS_BAR_X;
+without either, the panel opens under the pointer. One panel is open at a
+time: opening another closes it, and opening the same one again just
+closes it."""
+
+import os
+import signal
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+import common  # noqa: E402  (asks for GTK 3 before anything loads it)
+from gi.repository import Gdk, Gtk  # noqa: E402
+
+PANELS = {"audio": "audio", "network": "network", "bluetooth": "bluetooth",
+          "power": "power", "calendar": "calendar_panel"}
+PIDFILE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "devos-panel.pid")
+
+
+def running():
+    """The panel already open, as (pid, kind), if there is one."""
+    try:
+        pid, kind = open(PIDFILE).read().split()
+        pid = int(pid)
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            if b"devos-panel" not in f.read():
+                return None
+        return pid, kind
+    except (OSError, ValueError):
+        return None
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in PANELS:
+        print(__doc__.split("\n")[2].strip(), file=sys.stderr)
+        return 1
+    kind = sys.argv[1]
+
+    other = running()
+    if other:
+        os.kill(other[0], signal.SIGTERM)
+        if other[1] == kind:
+            return 0
+
+    if len(sys.argv) > 2:
+        x = int(sys.argv[2])
+    elif os.environ.get("DEVOS_BAR_X"):
+        x = int(os.environ["DEVOS_BAR_X"])
+    else:
+        x = Gdk.Display.get_default().get_default_seat().get_pointer().get_position()[1]
+
+    module = __import__(PANELS[kind])
+    window = common.Popup(x, module.Panel())
+    with open(PIDFILE, "w") as f:
+        f.write(f"{os.getpid()} {kind}\n")
+    window.show_all()
+    Gtk.main()
+    try:
+        if running() and running()[0] == os.getpid():
+            os.unlink(PIDFILE)
+    except OSError:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

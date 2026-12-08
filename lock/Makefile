@@ -1,0 +1,14 @@
+# devos-lock: Omarchy's lock screen for the dwm session
+
+PKGS    = x11 xinerama xrandr cairo cairo-xlib pangocairo gdk-pixbuf-2.0 pam
+CFLAGS  ?= -O2
+CFLAGS  += -std=c99 -Wall -Wextra -Wno-unused-parameter $(shell pkg-config --cflags $(PKGS))
+LDLIBS  = $(shell pkg-config --libs $(PKGS)) -lm
+
+devos-lock: devos-lock.c config.h
+	$(CC) $(CFLAGS) -o $@ devos-lock.c $(LDLIBS)
+
+clean:
+	rm -f devos-lock
+
+.PHONY: clean

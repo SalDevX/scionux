@@ -1,0 +1,68 @@
+#!/bin/bash
+# Run by dwl once its Wayland socket is up. dwl writes its status lines to
+# this script's stdin; they are passed on to the bar.
+
+# Let D-Bus and systemd user services (portals, notifications) find the session.
+# The systemd user manager is shared with the Xfce session, so
+# devos-dwl-session takes these back out when dwl exits.
+dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+
+theme="$HOME/.local/state/devos/theme"
+devos-theme restore
+devos-background restore
+setsid -f mako -c "$theme/mako.ini" >/dev/null 2>&1
+setsid -f devos-dwl-idle >/dev/null 2>&1
+setsid -f wl-paste --watch cliphist store >/dev/null 2>&1
+setsid -f /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 >/dev/null 2>&1
+setsid -f devos-dwl-status >/dev/null 2>&1
+
+# The bar runs as a coprocess fed with dwl's status. A theme change sends this
+# script USR1 (devos-theme), and the bar restarts in the new colours with
+# the last status replayed.
+echo $$ >"$XDG_RUNTIME_DIR/devos-dwl-startup.pid"
+declare -A last appid
+outputs=()
+fields=(title appid fullscreen floating selmon tags layout)
+focused="$XDG_RUNTIME_DIR/devos-dwl-focused"
+
+start_bar() {
+  local args output field
+  mapfile -t args <"$theme/dwlb.args"
+  if [[ -n ${BAR_PID:-} ]]; then
+    eval "exec ${BAR[1]}>&-"
+    kill "$BAR_PID" 2>/dev/null
+    wait "$BAR_PID" 2>/dev/null
+  fi
+  coproc BAR { exec dwlb "${args[@]}" >/dev/null 2>&1; }
+  for output in "${outputs[@]}"; do
+    for field in "${fields[@]}"; do
+      [[ -v last[$output.$field] ]] && printf '%s %s %s\n' "$output" "$field" "${last[$output.$field]}" >&"${BAR[1]}"
+    done
+  done
+  (sleep 1; devos-dwl-status refresh) &
+}
+
+restart=0
+trap 'restart=1' USR1
+start_bar
+
+while true; do
+  if (( restart )); then
+    restart=0
+    start_bar
+  fi
+  if ! IFS= read -r line; then
+    # A signal interrupts read with a status over 128; anything else is dwl
+    # going away.
+    (( $? > 128 )) && continue
+    break
+  fi
+  read -r output field value <<<"$line"
+  [[ " ${outputs[*]} " == *" $output "* ]] || outputs+=("$output")
+  last[$output.$field]=$value
+  case $field in
+    appid) appid[$output]=$value ;;
+    selmon) [[ $value == "1" ]] && printf '%s' "${appid[$output]}" >"$focused" ;;
+  esac
+  printf '%s\n' "$line" >&"${BAR[1]}" 2>/dev/null
+done

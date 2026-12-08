@@ -1,0 +1,98 @@
+#!/bin/bash
+# Starts the devos dwm session (X11) from the login screen. SDDM has already
+# started X, so this sets the session up, runs dwm, and tidies up after it.
+
+export XDG_CURRENT_DESKTOP=dwm
+export XDG_SESSION_DESKTOP=dwm
+export XDG_SESSION_TYPE=x11
+# Java apps draw blank windows under non-reparenting window managers without it.
+export _JAVA_AWT_WM_NONREPARENTING=1
+
+state="$HOME/.local/state/devos"
+mkdir -p "$state"
+root="$(dirname "$(readlink -f "$0")")/.."
+export PATH="$root/session:$PATH"
+exec >"$state/dwm.log" 2>&1
+
+# The built-in screen at the size Xfce uses on it, rather than the panel's
+# native 2880x1800, so text is the size you're used to. The output is eDP-1
+# with the modesetting driver and eDP1 with xf86-video-intel.
+laptop_mode=1680x1050
+for output in eDP-1 eDP1; do
+  xrandr --output "$output" --mode "$laptop_mode" 2>/dev/null && break
+done
+
+# Keyboard repeat and the trackpad, as in the dwl session. Xfce sets these
+# from its own settings, which don't apply here.
+xset r rate 250 40
+xinput list --name-only | grep -i touchpad | while IFS= read -r pad; do
+  xinput set-prop "$pad" "libinput Natural Scrolling Enabled" 1
+  xinput set-prop "$pad" "libinput Tapping Enabled" 1
+  xinput set-prop "$pad" "libinput Click Method Enabled" 0 1
+  xinput set-prop "$pad" "libinput Disable While Typing Enabled" 1
+done 2>/dev/null
+
+# Let D-Bus and systemd user services (portals, notifications) find the
+# session. The systemd user manager is shared with Xfce, so these come back
+# out when dwm exits, below.
+dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+
+devos-theme restore
+devos-background restore
+# How many workspaces there are, as Mission Control's "+" and ✕ last left it:
+# on the root for the bar, Mission Control and the swipes.
+if [[ $(cat "${XDG_STATE_HOME:-$HOME/.local/state}/devos/workspaces" 2>/dev/null) =~ ^([0-9]+)$ ]]; then
+  xprop -root -f _DEVOS_WORKSPACES 32c -set _DEVOS_WORKSPACES "${BASH_REMATCH[1]}"
+fi
+# The lock's blurred wallpaper, made now so the lock never waits for it.
+"$root/lock/devos-lock" --cache "$(devos-background current)" >/dev/null 2>&1 &
+# The theme and background pickers' thumbnails, made ahead at low priority
+# (a big progressive JPEG takes half a second), so they open at once.
+{ devos-background list; find "$root/themes" "$HOME/.config/devos/themes" -name preview.png 2>/dev/null; } \
+  | nice -n 19 "$root/picker/devos-picker" --cache >/dev/null 2>&1 &
+
+# Everything started here is stopped again at logout, so nothing outlives
+# the X server it was drawing on.
+pids=()
+start() {
+  "$@" </dev/null >/dev/null 2>&1 &
+  pids+=($!)
+}
+start picom                    # your own ~/.config/picom.conf, as in Xfce
+# Notifications: our own (notify/), dunst if it isn't built. A dunst left by
+# a session killed from a console still holds the notification bus name.
+pkill -u "$USER" -x dunst
+# Xfce's machud-kbd-watch (its autostart) outlives Xfce's logout and would
+# put a second keyboard-light card beside our OSD. Xfce starts it again at
+# its next login.
+pkill -u "$USER" -f '^bash [^ ]*/machud-kbd-watch$'
+if [[ -x $root/notify/devos-notify ]]; then
+  start "$root/notify/devos-notify" daemon
+else
+  start dunst -config "$state/theme/dunstrc"
+fi
+xset s 300 300                 # idle for 5 minutes: lock
+start xss-lock --transfer-sleep-lock -- devos-dwm-lock
+# A clipmenud left by a session that ended without the clean-up below (killed
+# from a console) keeps clipmenu's lock, and then no new one starts.
+pkill -u "$USER" -f '^bash /usr/bin/clipmenud$'
+start clipmenud
+# The polkit dialog: our own (polkit/), polkit-gnome's if it isn't built.
+if [[ -x $root/polkit/devos-polkit ]]; then
+  start "$root/polkit/devos-polkit"
+else
+  start /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1
+fi
+start devos-dwm-bar               # Omarchy's top bar
+start devos-dwm-dock              # Omarchy's dock
+start devos-osd daemon            # Omarchy's OSD, for the volume and brightness keys
+start devos-dwm-gestures          # trackpad gestures (session/gestures.conf)
+start devos-dashboard daemon      # Mission Control, hidden until F3 or four fingers up
+
+"$root/dwm/dwm"
+status=$?
+
+kill "${pids[@]}" 2>/dev/null
+pkill -u "$USER" -x xss-lock   # devos-dwm-toggle may have restarted it
+systemctl --user unset-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+exit $status

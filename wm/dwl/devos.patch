@@ -1,0 +1,32 @@
+diff --git a/config.mk b/config.mk
+index ab5a3fd..ba02459 100644
+--- a/config.mk
++++ b/config.mk
+@@ -24,11 +24,11 @@ WLR_LIBS = `$(PKG_CONFIG) --libs wlroots-0.20`
+ #	-I$(PWD)/wlroots/0.20/include/wlroots-0.20
+ #WLR_LIBS = -Wl,-rpath,$(PWD)/wlroots/0.20/lib64 -L$(PWD)/wlroots/0.20/lib64 -lwlroots-0.20
+ 
+-XWAYLAND =
+-XLIBS =
++
++
+ # Uncomment to build XWayland support
+-#XWAYLAND = -DXWAYLAND
+-#XLIBS = xcb xcb-icccm
++XWAYLAND = -DXWAYLAND
++XLIBS = xcb xcb-icccm
+ 
+ # dwl itself only uses C99 features, but wlroots' headers use anonymous unions (C11).
+ # To avoid warnings about them, we do not use -std=c99 and instead of using the
+diff --git a/dwl.c b/dwl.c
+index 4cfd0fd..98d8c20 100644
+--- a/dwl.c
++++ b/dwl.c
+@@ -2615,6 +2615,7 @@ setup(void)
+ 	 * clients from the Unix socket, managing Wayland globals, and so on. */
+ 	dpy = wl_display_create();
+ 	event_loop = wl_display_get_event_loop(dpy);
++	setuptheme(event_loop); /* devos: theme colours, see config.h */
+ 
+ 	/* The backend is a wlroots feature which abstracts the underlying input and
+ 	 * output hardware. The autocreate option will choose the most suitable

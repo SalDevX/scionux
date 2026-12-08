@@ -1,0 +1,376 @@
+#!/usr/bin/python3 -I
+"""Draws a devos session's hotkeys on a MacBook keyboard, one page per
+modifier plane, from the bindings in its config.h.
+
+    tools/hotkeys-pdf [dwm|dwl] [output.pdf]
+        dwm (the default) writes docs/hotkeys.pdf, dwl docs/hotkeys-dwl.pdf
+
+Every binding in config.h lands on some page; any that has no place is
+printed to stderr, so a new binding can't silently go missing.
+"""
+import math
+import os
+import re
+import sys
+
+import cairo
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+args = sys.argv[1:]
+SESSION = args.pop(0) if args and args[0] in ("dwm", "dwl") else "dwm"
+CONFIG = os.path.join(ROOT, SESSION, "config.h")
+OUT = args[0] if args else os.path.join(ROOT, "docs", "hotkeys.pdf" if SESSION == "dwm" else "hotkeys-dwl.pdf")
+
+SUPER, SHIFT, CTRL, ALT = "MODKEY", "SHIFT", "CTRL", "ALT"
+MOD_ALIASES = {"MODKEY": SUPER, "WLR_MODIFIER_LOGO": SUPER, "Mod4Mask": SUPER,
+               "SHIFT": SHIFT, "WLR_MODIFIER_SHIFT": SHIFT, "ShiftMask": SHIFT,
+               "CTRL": CTRL, "WLR_MODIFIER_CTRL": CTRL, "ControlMask": CTRL,
+               "ALT": ALT, "WLR_MODIFIER_ALT": ALT, "Mod1Mask": ALT}
+# dwl names keys XKB_KEY_space, dwm XK_space and XF86XK_AudioMute.
+KEYSYM = r"(?:XKB_KEY_|XK_|XF86XK_)(\w+)"
+
+
+def keysym(match_text, name):
+    return "XF86" + name if match_text.startswith("XF86XK_") else name
+
+# --- what each binding does, in a few words ---------------------------------
+
+COMMANDS = [  # (substring of the argument, label); first match wins
+    ("menucmd", "App launcher"), ("appscmd", "App grid"), ("powercmd", "System menu"), ("termcmd", "Terminal"),
+    ("privatecmd", "Browser, private"), ("browsercmd", "Browser"), ("filescmd", "Files"),
+    ("editorcmd", "Editor"), ("calccmd", "Calculator"),
+    ("devos-agent launch", "AI agent"), ("devos-ask", "Ask local AI"), ("devos-dictate", "Dictate"),
+    ("clipboard copy", "Copy"), ("clipboard paste", "Paste"), ("clipboard cut", "Cut"),
+    ("clipboard all", "Select all"), ("clipboard history", "Clipboard history"),
+    ("capture menu", "Capture menu"), ("capture screenshot", "Screenshot"),
+    ("capture record-silent", "Record, no audio"), ("capture record", "Record screen"),
+    ("capture color", "Colour picker"), ("capture text", "Copy text (OCR)"),
+    ("toggle menu", "Toggle menu"), ("toggle idle", "Idle lock on/off"), ("toggle silence", "Silence notices"),
+    ("background menu", "Wallpaper"), ("theme menu", "Theme"),
+    ("makoctl invoke", "Act on notice"), ("dismiss --all", "Dismiss all"),
+    ("makoctl dismiss", "Dismiss notice"), ("makoctl restore", "Notice history"),
+    ("dunstctl action", "Act on notice"), ("close-all", "Dismiss all"),
+    ("dunstctl close", "Dismiss notice"), ("history-pop", "Notice history"),
+    ("SINK@ 5%+", "Volume up"), ("SINK@ 5%-", "Volume down"),
+    ("SINK@ 1%+", "Volume up a bit"), ("SINK@ 1%-", "Volume down a bit"),
+    ("SINK@ toggle", "Mute"), ("SOURCE@ toggle", "Mic mute"),
+    ('SCREEN "5%+"', "Brighter"), ('SCREEN "5%-"', "Dimmer"), ('SCREEN "100%"', "Brightest"),
+    ('SCREEN "1%"', "Dimmest"), ('SCREEN "1%+"', "Brighter a bit"), ('SCREEN "1%-"', "Dimmer a bit"),
+    ('KBD_LIGHT "10%+"', "Key light up"), ('KBD_LIGHT "10%-"', "Key light down"),
+    ("play-pause", "Play / pause"), ("playerctl next", "Next track"), ("playerctl previous", "Previous track"),
+    ('"eject"', "Eject"),
+]
+FUNCTIONS = {
+    "killclient": "Close window", "togglefloating": "Float / tile", "togglefullscreen": "Full screen",
+    "zoom": "Swap with main", "cyclelayout+": "Next layout", "cyclelayout-": "Previous layout",
+    "togglegaps": "Gaps on/off", "focusstack+": "Next window", "focusstack-": "Previous window",
+    "setmfact+": "Main area wider", "setmfact-": "Main area narrower",
+    "incnmaster+": "More main windows", "incnmaster-": "Fewer main windows",
+    "shiftview+": "Next tag", "shiftview-": "Previous tag", "view0": "Last tag", "view~0": "All tags",
+    "tag~0": "Window on all tags", "focusmon": "Other monitor", "tagmon": "Window to monitor",
+    "quit": "Quit " + SESSION, "toggleconsole": "Agent console", "togglebar": "Bar on/off",
+}
+
+
+def describe(func, arg):
+    if func == "spawn":
+        for needle, label in COMMANDS:
+            if needle in arg:
+                return label
+        return "Run: " + arg
+    sign = "+" if re.search(r"=\s*\+", arg) else "-" if re.search(r"=\s*-", arg) else ""
+    if func == "view":
+        return FUNCTIONS["view~0" if "~0" in arg else "view0"]
+    if func == "tag":
+        return FUNCTIONS["tag~0"]
+    return FUNCTIONS.get(func + sign) or FUNCTIONS.get(func) or func
+
+
+# --- reading config.h ---------------------------------------------------------
+
+def parse():
+    text = open(CONFIG).read()
+    body = text[text.index("static const Key keys[]"):]
+    body = body[:body.index("\n};")]
+    bindings = []  # (frozenset(mods), keysym, label)
+    for line in body.splitlines():
+        line = line.split("/*")[0] if line.strip().startswith("/*") else line
+        m = re.match(r"\s*\{\s*([A-Za-z0-9_|]+)\s*,\s*(" + KEYSYM + r")\s*,\s*(\w+)\s*,\s*(.*)\}\s*,", line)
+        if m:
+            mods = frozenset(MOD_ALIASES[x] for x in m.group(1).split("|") if x != "0")
+            bindings.append((mods, keysym(m.group(2), m.group(3)), describe(m.group(4), m.group(5))))
+            continue
+        m = re.match(r"\s*TAGKEYS\(\s*" + KEYSYM + r"\s*,\s*(\d+)\)", line)
+        if m:
+            key, n = m.group(1), int(m.group(2)) + 1
+            for mods, label in (({SUPER}, f"Tag {n}"), ({SUPER, SHIFT}, f"Move to tag {n}"),
+                                ({SUPER, SHIFT, ALT}, f"Send to tag {n}"), ({SUPER, CTRL}, f"Show tag {n} too"),
+                                ({SUPER, CTRL, SHIFT}, f"Also on tag {n}")):
+                bindings.append((frozenset(mods), key, label))
+    if "CHVT(" in body:
+        for n in range(1, 13):
+            bindings.append((frozenset({CTRL, ALT}), f"F{n}", f"Console {n}"))
+    return bindings
+
+
+# --- the keyboard: MacBook Pro, US layout, in key units ----------------------
+
+U = 1.0
+ROWS = [
+    # (key id, legend, width); key id is the keysym the binding uses
+    [("Escape", "esc", 1.0)] + [(f"F{n}", f"F{n}", 1.0) for n in range(1, 13)] + [("XF86Eject", "⏏", 1.0)],
+    [("grave", "`", 1)] + [(str(n), str(n), 1) for n in list(range(1, 10)) + [0]] +
+    [("minus", "-", 1), ("equal", "=", 1), ("BackSpace", "delete", 1.5)],
+    [("Tab", "tab", 1.5)] + [(c, c.upper(), 1) for c in "qwertyuiop"] +
+    [("bracketleft", "[", 1), ("bracketright", "]", 1), ("backslash", "\\", 1)],
+    [("Caps_Lock", "caps lock", 1.75)] + [(c, c.upper(), 1) for c in "asdfghjkl"] +
+    [("semicolon", ";", 1), ("apostrophe", "'", 1), ("Return", "return", 1.75)],
+    [("Shift_L", "shift", 2.25)] + [(c, c.upper(), 1) for c in "zxcvbnm"] +
+    [("comma", ",", 1), ("period", ".", 1), ("slash", "/", 1), ("Shift_R", "shift", 2.25)],
+    [("fn", "fn", 1), ("Control_L", "control", 1), ("Alt_L", "option", 1), ("Super_L", "command", 1.25),
+     ("space", "", 5.0), ("Super_R", "command", 1.25), ("Alt_R", "option", 1), ("ARROWS", "", 3.0)],
+]
+# What the Mac's top row sends, printed small on each key.
+FKEY_MEDIA = {"F1": "XF86MonBrightnessDown", "F2": "XF86MonBrightnessUp", "F5": "XF86KbdBrightnessDown",
+              "F6": "XF86KbdBrightnessUp", "F7": "XF86AudioPrev", "F8": "XF86AudioPlay",
+              "F9": "XF86AudioNext", "F10": "XF86AudioMute", "F11": "XF86AudioLowerVolume",
+              "F12": "XF86AudioRaiseVolume"}
+FKEY_ICON = {"F1": "☼−", "F2": "☼+", "F3": "", "F4": "", "F5": "⌨−", "F6": "⌨+", "F7": "prev", "F8": "play",
+             "F9": "next", "F10": "mute", "F11": "vol−", "F12": "vol+"}
+MOD_KEYS = {SUPER: ("Super_L", "Super_R"), SHIFT: ("Shift_L", "Shift_R"), CTRL: ("Control_L",), ALT: ("Alt_L", "Alt_R")}
+# Keys the MacBook does not have; their bindings go in the list under the keyboard.
+OFFBOARD = {"Print": "Print", "XF86Calculator": "Calculator", "XF86AudioPause": "Pause",
+            "XF86AudioMicMute": "Mic mute"}
+
+SYMBOL = {SUPER: "⌘", SHIFT: "⇧", CTRL: "⌃", ALT: "⌥"}
+ORDER = [CTRL, ALT, SHIFT, SUPER]
+
+
+def combo(mods):
+    return " ".join(SYMBOL[m] for m in ORDER if m in mods)
+
+
+# --- pages ---------------------------------------------------------------------
+
+PAGES = [  # (title, what lives there, base mods, variant mods or None)
+    ("⌘  Command", "The system: windows, tags, layouts and menus. Hold ⌥ as well for the small print on a key.",
+     {SUPER}, {SUPER, ALT}),
+    ("⌘ ⇧  Command + Shift", "Apps, and moving the window. Hold ⌥ as well for the small print.",
+     {SUPER, SHIFT}, {SUPER, SHIFT, ALT}),
+    ("⌃ ⌘  Control + Command", "Panels and system menus. Add ⇧ for the small print.",
+     {SUPER, CTRL}, {SUPER, CTRL, SHIFT}),
+    ("⌃ ⌥ ⌘  Control + Option + Command", "Quick actions and AI. Add ⇧ for the small print.",
+     {SUPER, CTRL, ALT}, {SUPER, CTRL, ALT, SHIFT}),
+    ("No Command", "The top row, ⌥ alone (small print), and the rest that works without ⌘.",
+     set(), {ALT}),
+]
+
+INK = (0.10, 0.11, 0.15)
+MUTED = (0.42, 0.45, 0.52)
+ACCENT = (0.20, 0.80, 1.00)
+ACCENT_DARK = (0.03, 0.42, 0.58)
+KEY_FILL = (0.97, 0.97, 0.98)
+BOUND_FILL = (0.86, 0.96, 1.00)
+HELD_FILL = (0.20, 0.80, 1.00)
+FONT = "DejaVu Sans"
+
+
+def text(ctx, s, x, y, size, color=INK, bold=False, align="left"):
+    ctx.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL)
+    ctx.set_font_size(size)
+    w = ctx.text_extents(s).x_advance
+    if align == "center":
+        x -= w / 2
+    elif align == "right":
+        x -= w
+    ctx.set_source_rgb(*color)
+    ctx.move_to(x, y)
+    ctx.show_text(s)
+    return w
+
+
+def wrap(ctx, s, width, size, bold=False):
+    ctx.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL)
+    ctx.set_font_size(size)
+    lines, line = [], ""
+    for word in s.split():
+        trial = (line + " " + word).strip()
+        if ctx.text_extents(trial).x_advance <= width or not line:
+            line = trial
+        else:
+            lines.append(line)
+            line = word
+    if line:
+        lines.append(line)
+    return lines
+
+
+def rounded(ctx, x, y, w, h, r=4):
+    ctx.new_sub_path()
+    ctx.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+    ctx.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+    ctx.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+    ctx.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+    ctx.close_path()
+
+
+def draw_key(ctx, x, y, w, h, legend, held, main, variant, media=None):
+    pad = 2.2
+    rounded(ctx, x + pad, y + pad, w - 2 * pad, h - 2 * pad, 4)
+    fill = HELD_FILL if held else BOUND_FILL if (main or variant) else KEY_FILL
+    ctx.set_source_rgb(*fill)
+    ctx.fill_preserve()
+    ctx.set_source_rgb(*((0.55, 0.85, 0.98) if (main or variant) and not held else (0.78, 0.80, 0.84)))
+    ctx.set_line_width(0.8)
+    ctx.stroke()
+
+    inner = w - 2 * pad - 6
+    legend_color = (1, 1, 1) if held else MUTED
+    text(ctx, legend, x + pad + 3.5, y + pad + 9, 7.2 if len(legend) > 2 else 8.5, legend_color, bold=held)
+    if media:
+        text(ctx, media, x + w - pad - 3.5, y + pad + 9, 6.2, MUTED, align="right")
+    ty = y + pad + 19
+    if main:
+        for line in wrap(ctx, main, inner, 6.6, bold=True)[:3]:
+            text(ctx, line, x + pad + 3.5, ty, 6.6, INK, bold=True)
+            ty += 7.6
+    if variant:
+        ty = max(ty + 1, y + h - pad - 4 - 7.0 * min(2, len(wrap(ctx, variant, inner, 5.8))))
+        for line in wrap(ctx, variant, inner, 5.8)[:2]:
+            text(ctx, line, x + pad + 3.5, ty + 6, 5.8, ACCENT_DARK)
+            ty += 7.0
+
+
+def page(ctx, W, H, title, blurb, base, variant_mods, bindings, used):
+    margin = 30
+    text(ctx, title, margin, 44, 20, INK, bold=True)
+    text(ctx, blurb, margin, 62, 9.5, MUTED)
+    text(ctx, f"devos {SESSION} session · hotkeys", W - margin, 44, 8.5, MUTED, align="right")
+
+    def lookup(mods, key):
+        for i, (bm, bk, label) in enumerate(bindings):
+            if bm == frozenset(mods) and bk == key:
+                used.add(i)
+                return label
+        return None
+
+    held = set()
+    for m in base:
+        held.update(MOD_KEYS[m])
+
+    unit = (W - 2 * margin) / 15.0
+    kh = unit * 1.02
+    top = 80
+    for r, row in enumerate(ROWS):
+        y = top + r * kh
+        h = kh * (0.78 if r == 0 else 1.0)
+        if r > 0:
+            y -= kh * 0.22
+        x = margin
+        for key, legend, width in row:
+            w = width * unit
+            if key == "ARROWS":
+                aw = w / 3
+                half = h / 2
+                for kx, ky, kw, kh2, k, lg in ((x, y + half, aw, half, "Left", "◀"),
+                                               (x + aw, y, aw, half, "Up", "▲"),
+                                               (x + aw, y + half, aw, half, "Down", "▼"),
+                                               (x + 2 * aw, y + half, aw, half, "Right", "▶")):
+                    # Too small to label: highlight it, and leave the
+                    # binding unplaced so the list below names it.
+                    before = set(used)
+                    main = lookup(base, k)
+                    var = lookup(variant_mods, k) if variant_mods else None
+                    used.intersection_update(before)
+                    draw_small_key(ctx, kx, ky, kw, kh2, lg, main or var)
+                x += w
+                continue
+            # Without Command, the top row is what its media symbols send.
+            sym = FKEY_MEDIA.get(key, key) if not base else key
+            main = lookup(base, sym)
+            var = lookup(variant_mods, sym) if variant_mods else None
+            draw_key(ctx, x, y, w, h, legend, key in held, main, var, FKEY_ICON.get(key) if r == 0 else None)
+            x += w
+
+    # Bindings of this page's planes that have no key on the board, and for the
+    # last page every other combination without Command.
+    extras = []
+    planes = [frozenset(base)] + ([frozenset(variant_mods)] if variant_mods else [])
+    for i, (bm, bk, label) in enumerate(bindings):
+        if i in used:
+            continue
+        on_page = bm in planes or (not base and SUPER not in bm)
+        if not on_page:
+            continue
+        if not base and bk in FKEY_MEDIA.values():
+            fkey = next(k for k, v in FKEY_MEDIA.items() if v == bk)
+            name = f"{fkey} ({FKEY_ICON[fkey]})"
+        else:
+            name = OFFBOARD.get(bk) or {"Tab": "tab", "BackSpace": "delete", "space": "space", "Return": "return",
+                                        "comma": ",", "minus": "-", "equal": "=", "grave": "`",
+                                        "Left": "◀", "Right": "▶", "Up": "▲", "Down": "▼"}.get(bk, bk)
+        extras.append((combo(bm), name, label, bk in OFFBOARD))
+        used.add(i)
+
+    y = top + 6 * kh + 6
+    rounded(ctx, margin, y, W - 2 * margin, H - y - margin + 4, 6)
+    ctx.set_source_rgb(0.965, 0.97, 0.98)
+    ctx.fill()
+    text(ctx, "Legend", margin + 12, y + 16, 8.5, INK, bold=True)
+    lx = margin + 12
+    ly = y + 30
+    for fill, label in ((HELD_FILL, "held for this page"), (BOUND_FILL, "has a hotkey on this page"),
+                        (ACCENT_DARK, "small print: with the extra modifier")):
+        rounded(ctx, lx, ly - 8, 12, 10, 2)
+        ctx.set_source_rgb(*fill)
+        ctx.fill()
+        lx += 16 + text(ctx, label, lx + 16, ly, 7.5, MUTED) + 14
+
+    if extras:
+        text(ctx, "Also on this page", margin + 12, ly + 20, 8.5, INK, bold=True)
+        cols = 3
+        colw = (W - 2 * margin - 24) / cols
+        per_col = math.ceil(len(extras) / cols)
+        for n, (mods, name, label, offboard) in enumerate(sorted(extras)):
+            cx = margin + 12 + (n // per_col) * colw
+            cy = ly + 34 + (n % per_col) * 10.5
+            keyname = f"{mods} {name}".strip() + (" *" if offboard else "")
+            w = text(ctx, keyname, cx, cy, 7.3, INK, bold=True)
+            text(ctx, label, cx + max(w + 6, 92), cy, 7.3, MUTED)
+        if any(e[3] for e in extras):
+            text(ctx, "* The MacBook's keyboard has no such key; use it on an external keyboard.",
+                 margin + 12, H - margin - 2, 7, MUTED)
+
+
+def draw_small_key(ctx, x, y, w, h, legend, label):
+    pad = 1.6
+    rounded(ctx, x + pad, y + pad, w - 2 * pad, h - 2 * pad, 3)
+    ctx.set_source_rgb(*(BOUND_FILL if label else KEY_FILL))
+    ctx.fill_preserve()
+    ctx.set_source_rgb(0.78, 0.80, 0.84)
+    ctx.set_line_width(0.8)
+    ctx.stroke()
+    text(ctx, legend, x + w / 2, y + h / 2 + 2.5, 6.5, MUTED, align="center")
+
+
+def main():
+    bindings = parse()
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    W, H = 842, 595  # A4 landscape, in points
+    surface = cairo.PDFSurface(OUT, W, H)
+    surface.set_metadata(cairo.PDF_METADATA_TITLE, f"devos {SESSION} hotkeys")
+    ctx = cairo.Context(surface)
+    used = set()
+    for title, blurb, base, variant in PAGES:
+        page(ctx, W, H, title, blurb, base, variant, bindings, used)
+        ctx.show_page()
+
+    # Anything left is a binding with modifiers no page covers.
+    missing = [b for i, b in enumerate(bindings) if i not in used]
+    for mods, key, label in missing:
+        print(f"not on any page: {combo(mods)} {key} ({label})", file=sys.stderr)
+    surface.finish()
+    print(f"{OUT}: {len(PAGES)} pages, {len(bindings)} bindings, {len(missing)} not placed")
+
+
+main()

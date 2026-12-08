@@ -1,0 +1,8 @@
+#!/bin/bash
+# Omarchy's select menu (menu/devos-menu), in place of dmenu: options on
+# stdin, the pick on stdout. devos-ui menu, ask and run use it, and clipmenu
+# runs it as its launcher.
+#   devos-menu [-p prompt] [--width px] [--plain] [dmenu options] < options
+
+root="$(dirname "$(readlink -f "$0")")/.."
+exec "$root/menu/devos-menu" "$@"

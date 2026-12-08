@@ -1,0 +1,48 @@
+#!/bin/bash
+# What a click on the top bar (bar/devos-bar) does. Buttons are X's: 1 left,
+# 2 middle, 3 right, 4 and 5 the wheel. The left button opens Omarchy's
+# panels (panel/devos-panel) under the button clicked; the bar says where
+# in DEVOS_BAR_X.
+#   devos-bar-action <module> <button>
+
+module=$1
+button=$2
+
+case $module:$button in
+  menu:1) exec devos-dwm-menu ;;  # Omarchy's menu, as its logo opens it
+  menu:3) exec devos-ui term ;;
+
+  clock:1) exec devos-panel calendar ;;
+
+  audio:1) exec devos-panel audio ;;
+  audio:3) exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle ;;
+  audio:4) exec wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+ ;;
+  audio:5) exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- ;;
+
+  network:1) exec devos-panel network ;;
+  network:3) exec nm-connection-editor ;;
+
+  bluetooth:1) exec devos-panel bluetooth ;;
+  bluetooth:3)
+    if bluetoothctl show | grep -q "Powered: yes"; then
+      exec bluetoothctl power off
+    else
+      exec bluetoothctl power on
+    fi
+    ;;
+
+  battery:1) exec devos-panel power ;;
+  battery:3)
+    flag="$XDG_RUNTIME_DIR/devos-bar-battery-percent"
+    if [[ -f $flag ]]; then
+      rm -f "$flag"
+    else
+      touch "$flag"
+    fi
+    exec devos-bar-status refresh
+    ;;
+
+  nightlight:1) exec devos-dwm-toggle nightlight ;;
+  silence:1) exec devos-dwm-toggle silence ;;
+  awake:1) exec devos-dwm-toggle idle ;;
+esac

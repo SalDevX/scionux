@@ -1,0 +1,54 @@
+#!/bin/bash
+# Changes the output volume and shows it on the OSD, as Omarchy's
+# omarchy-audio-output-volume does: any change unmutes, and the volume stays
+# within 0 and 100%.
+#   devos-volume raise|lower|+N|-N|mute-toggle
+
+sink=@DEFAULT_AUDIO_SINK@
+action="${1:-}"
+
+# Sets percent and muted from wpctl's "Volume: 0.55 [MUTED]".
+read_volume() {
+  local out
+  out="$(wpctl get-volume "$sink" 2>/dev/null)" || return 1
+  [[ $out =~ ^Volume:\ ([0-9.]+) ]] || return 1
+  percent="$(awk -v v="${BASH_REMATCH[1]}" 'BEGIN { printf "%d", v * 100 + 0.5 }')"
+  muted=0
+  [[ $out == *MUTED* ]] && muted=1
+  return 0
+}
+
+case $action in
+  raise) action=+5 ;;
+  lower) action=-5 ;;
+esac
+
+if [[ $action == mute-toggle ]]; then
+  # A held mute key repeats; one press is one toggle.
+  stamp="${XDG_RUNTIME_DIR:-/tmp}/devos-volume-mute.last"
+  now=$(( 10#${EPOCHREALTIME//[!0-9]/} / 1000 ))
+  last=0
+  [[ -r $stamp ]] && read -r last <"$stamp"
+  (( now - last < 250 )) && exit 0
+  echo "$now" >"$stamp"
+  wpctl set-mute "$sink" toggle
+elif [[ $action =~ ^([+-])([0-9]+)$ ]]; then
+  if [[ ${BASH_REMATCH[1]} == + ]]; then
+    wpctl set-volume -l 1 "$sink" "${BASH_REMATCH[2]}%+"
+  else
+    wpctl set-volume "$sink" "${BASH_REMATCH[2]}%-"
+  fi
+  wpctl set-mute "$sink" 0
+else
+  echo "usage: devos-volume raise|lower|+N|-N|mute-toggle" >&2
+  exit 2
+fi
+
+read_volume || exit 1
+(( percent > 100 )) && percent=100
+if (( muted || percent == 0 )); then
+  icon=volume-muted
+else
+  icon=volume-high
+fi
+devos-osd -i "$icon" -p "$percent"

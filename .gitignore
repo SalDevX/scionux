@@ -1,0 +1,26 @@
+# Other people's code, fetched by tools/fetch-upstream (see `upstream`).
+# Our changes to dwm and dwl live in wm/.
+/dwm/
+/dwl/
+/dwlb/
+/folio/
+/llama.cpp/
+/whisper.cpp/
+
+# What make builds
+/bar/devos-bar
+/dock/devos-dock
+/menu/devos-menu
+/notify/devos-notify
+/picker/devos-picker
+/polkit/devos-polkit
+/osd/devos-osd
+/lock/devos-lock
+/mission/devos-mission
+*.o
+__pycache__/
+
+# Editors and office suites
+.~lock.*#
+*~
+*.swp

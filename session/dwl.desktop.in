@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=dwl
+Comment=devos tiling session (dwm for Wayland)
+Exec=@ROOT@/session/devos-dwl-session
+Type=Application
+DesktopNames=dwl

@@ -1,0 +1,5 @@
+#!/bin/bash
+# Locks the screen after 5 idle minutes and before the machine sleeps.
+exec swayidle -w \
+  timeout 300 devos-dwl-lock \
+  before-sleep devos-dwl-lock

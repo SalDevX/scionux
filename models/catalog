@@ -1,0 +1,7 @@
+# name	kind	file	url	size	about
+# The first text and first speech entry are the defaults. Sizes fit a 16 GB
+# machine running on its CPU.
+qwen3.5-4b	text	Qwen3.5-4B-Q4_K_M.gguf	https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf	2.55 GiB	Best answers at a usable speed
+qwen3-1.7b	text	Qwen3-1.7B-Q4_K_M.gguf	https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf	1.03 GiB	Fast, for quick questions
+whisper-base.en	speech	ggml-base.en.bin	https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin	0.14 GiB	English dictation, quick
+whisper-small.en	speech	ggml-small.en.bin	https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin	0.45 GiB	English dictation, more accurate

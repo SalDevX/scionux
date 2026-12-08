@@ -1,0 +1,60 @@
+#!/bin/bash
+# Sets the wallpaper, remembering it for the next login. Works in both
+# sessions: feh on X11, swaybg on Wayland.
+#   devos-background [menu|list|current|restore|set <file>]
+
+saved="$HOME/.local/state/devos/background"
+dirs=(/usr/share/backgrounds/devos "$(xdg-user-dir PICTURES)/Wallpapers")
+
+# Every wallpaper to choose from.
+list() {
+  find "${dirs[@]}" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) \
+    2>/dev/null | sort
+}
+
+current() {
+  local file
+  file="$(cat "$saved" 2>/dev/null)"
+  [[ -f $file ]] || file="$(find "${dirs[@]}" -maxdepth 1 -type f 2>/dev/null | sort | head -1)"
+  echo "$file"
+}
+
+show() {
+  [[ -f $1 ]] || return
+  if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+    pkill -x swaybg
+    setsid -f swaybg -m fill -i "$1" >/dev/null 2>&1
+  else
+    # --no-fehbg: don't write ~/.fehbg, which Xfce sessions may use too.
+    feh --no-fehbg --bg-fill "$1"
+  fi
+}
+
+remember() {
+  mkdir -p "$(dirname "$saved")"
+  echo "$1" >"$saved"
+  show "$1"
+  # The dwm lock's blurred copy, made now so locking never waits for it.
+  local lock
+  lock="$(dirname "$(readlink -f "$0")")/../lock/devos-lock"
+  [[ -z ${WAYLAND_DISPLAY:-} && -x $lock ]] && { "$lock" --cache "$1" >/dev/null 2>&1 & }
+}
+
+case ${1:-menu} in
+  current) current ;;
+  set) [[ -f $2 ]] && remember "$2" ;;
+  restore) show "$(current)" ;;
+  list) list ;;
+  menu)
+    files="$(list)"
+    # Omarchy's background picker, the carousel (picker/devos-picker); the
+    # menu without it (on Wayland, or not built).
+    picker="$(dirname "$(readlink -f "$0")")/../picker/devos-picker"
+    if [[ -z ${WAYLAND_DISPLAY:-} && -x $picker ]]; then
+      choice="$(printf '%s\n' "$files" | "$picker" --selected "$(current)")"
+    else
+      choice="$(printf '%s\n' "$files" | devos-ui menu "Background:")"
+    fi
+    [[ -n $choice ]] && remember "$choice"
+    ;;
+esac

@@ -1,0 +1,104 @@
+# Roadmap
+
+Written 2026-12-08, after eight months of DevOS and the move from dwl to dwm. It turns a long talk about the project's direction into steps, checked against what is in this folder. Update it as things land; the changelog in `CLAUDE.md` records what did.
+
+## What the project is
+
+Omarchy's look and behaviour on a light X11 session: dwm, and the desktop's own programs written in C with cairo and pango. It is meant for hardware that Hyprland treats badly (this MacBookPro11,2 first), and it leaves as much of the machine as possible to the apps people actually run.
+
+Where it stands (measured 2026-12-08, the live session):
+
+| | |
+| --- | --- |
+| Our C programs | 9 (bar, dock, menu, notify, picker, polkit, osd, lock, mission), 12,970 lines |
+| Still Python | the bar's 5 panels, 1,245 lines |
+| Memory of the desktop itself | dwm 11 MB, bar 20, dock 17, notify 27, polkit 10, osd 8, picom 54: about 150 MB |
+| Memory of the apps beside it | Folio 279 MB, a browser or an agent 200+ each |
+
+The desktop is already the small part. Keeping it that way, while it gains features, is the goal.
+
+## Principles
+
+- **Own the experience, not the subsystems.** Write the parts people see and touch (bar, dock, menus, panels, overviews, dialogs). Reuse mature parts underneath: NetworkManager, PipeWire, BlueZ, UPower, polkit, PAM, picom, the terminal, the browser.
+- **One look, from one place.** Sizes, colours, curves and timings come from Omarchy's `Style.qml` and live in one library, not copied into each program.
+- **React, don't poll.** Already a rule; it stays one.
+- **Measure, don't assume.** Every claim about speed, memory or battery comes with a number taken on this machine.
+- **Nothing gets the whole desktop because it was installed.** The AI agent least of all.
+- **Stability before features.** A crash or a lost keyboard grab outranks any new panel.
+
+## Phase 0: make it shareable (about a week)
+
+Nothing here is committed yet, and a stranger couldn't build it. Before anyone else can help:
+
+1. **Git at the top level.** `dwm/` and `dwl/` stay their own repositories (submodules, or a build step that clones them). `llama.cpp/` (361 MB), `whisper.cpp/` (70 MB), `folio/` (65 MB) and `dwlb/` are other people's code: fetched by the build, not committed.
+2. **Licence.** dwm is MIT/X; the palettes and theme previews taken from Omarchy are MIT (`themes/NOTICE`). MIT for our own code keeps it simple.
+3. **Privacy pass.** No home paths, user names, addresses or personal screenshots in anything committed. (A first scan of the C, Python and Markdown found none; the scripts, desktop files and PDFs still need one.)
+4. **One-command build and install.** Today the session runs from this folder, wired to it by path. A `make` at the top that builds every program, and a script (later a PKGBUILD) that installs the session and its SDDM entry.
+5. **A baseline to measure against:** memory of each program, idle CPU over 10 minutes, idle watts (`powertop`), time to open the menu, panels, Mission Control and the lock. Kept in `docs/benchmarks.md`, re-run at each phase.
+
+## Phase 1: the shared library (about two weeks)
+
+The same code is copied from program to program today: `loadcolors()` and `parsehex()` are in all 9, `roundrect()` in 7, the keyboard and pointer grab with its retry in 5, the icon-theme lookup in the dock and notify. A fix in one doesn't reach the others.
+
+A small C library, `lib/` (name to be decided), linked statically into each program:
+
+| Part | What it holds |
+| --- | --- |
+| theme | reading `colors.toml`, following the current theme link, the colour helpers |
+| style | Omarchy's sizes, radii, fonts, durations and ease-out curve, in one header |
+| draw | rounded rectangles, borders, shadows, text layout with pango, glyphs, blur |
+| widgets | button, toggle, slider, segmented buttons, text field (with the password mode the lock and polkit already have), list rows, scrolling, stat grid, bar chart |
+| window | the X11 part: the ARGB override-redirect window, the popup grab with retry, input shapes, the selection a program holds to be the only one, root properties |
+| icons | the icon-theme lookup, now with the dock's `icons/` overrides |
+| loop | GLib's main loop with the X connection on it, as `devos-notify` does |
+
+Two rules for it:
+
+- **Drawing never touches X.** Widgets draw into a cairo context and take input events of their own; only `window` knows about Xlib. That is the seam a Wayland backend would use later, and it costs nothing to keep now.
+- **Move programs over one at a time**, smallest first (osd, then lock, polkit, menu, picker, bar, notify, mission, dock), each checked against the screenshots and the baseline before the next.
+
+## Phase 2: the panels in C (about three weeks)
+
+`panel/devos-panel` becomes one C program on the library, keeping its command line, so the bar doesn't change. Omarchy's panels are the reference (`shell/plugins/panels/`, about 6,300 lines for the three below).
+
+1. **Wi-Fi**, the biggest gap: status and signal; ping, packet loss, live rates and totals; IP and gateway, click to copy; captive-portal detection and *Open Captive Portal* (NetworkManager's connectivity check); DNS provider buttons (systemd-resolved is running); QR code to share (`qrencode`); speed test (`speedtest`); known networks, forget, show password, hidden networks.
+2. **Battery**: percentage, state, time left or to full, size, health and cycles from `BAT0`, the history chart from UPower, screen-on time. Power profiles switch TLP's modes (this machine runs TLP, not power-profiles-daemon). No charge limit: the Mac's battery doesn't offer one to Linux.
+3. **Display**, new on the bar: brightness, resolution and refresh, rotation, mirror or extend with the layout diagram, through XRandR; text size through the X DPI setting. Not per-monitor scale, which X11 can't do sharply.
+4. **Audio, Bluetooth, Calendar** ported as they are, then the Python and GTK removed.
+
+Testing as `CLAUDE.md` says: screenshots and mock data, never clicks on the real network, audio or Bluetooth.
+
+## Phase 3: daily use, stability first (30 days, overlapping phase 2)
+
+Use the session every day and change no architecture. Every crash, lost grab, stuck window or slow open goes in a list and is fixed before new features. At the end, re-run the baseline and decide what phase 4 and beyond really need.
+
+## Phase 4: the agent, behind a boundary
+
+The real risk is not X11 alone. An agent running as you, unsandboxed, can read every file you can (`~/.ssh` included) and run any command, whatever the display server. So the boundary is first the sandbox, then the display:
+
+1. **Sandbox:** `devos-agent` runs its agent under bubblewrap (installed): its project folder writable, the rest of home hidden, no access to the session bus except what it is given.
+2. **Display:** X11 has its own answer, the SECURITY extension (enabled on this server): an *untrusted* X cookie (`xauth generate :0 . untrusted`) gives a client that can't read other windows' contents, can't fake input with XTEST, and can't grab the keyboard. The agent's windows get that cookie; a nested X server (Xephyr) is the stronger fallback.
+3. **Asking:** when the agent wants the screen, a window or input, a broker asks you in our own dialog (in the polkit dialog's style), lets you pick the region or window, and hands over only that. Remembered per agent, revocable from a panel.
+
+This gives most of what Wayland's isolation would, without leaving X11.
+
+## Later, and only on evidence
+
+- **Wayland.** dwl stays beside dwm. The library's drawing/window split makes a Wayland backend a contained job. Move only if X11 starts costing something real (apps dropping X11, a security need phase 4 can't meet) and dwl has become as trustworthy on this Mac as dwm. Benchmark both on the same hardware first.
+- **Apple Silicon.** Through Asahi Linux, where X11 and dwm run. Keep the code free of x86 assumptions; testing it needs a contributor with an M1 or M2.
+- **Own kernel.** Not planned. Arch's kernels run this machine well; a custom one would need numbers from phase 0's baseline showing what it would gain, and it is a lot to maintain.
+
+## Community
+
+Start when phase 0 is done, not when everything is finished.
+
+- **Where:** the GitHub repository with Discussions on, as the one home. A chat room once a few people are active. Posts with screenshots and numbers on r/unixporn, r/archlinux and the Arch forums.
+- **What people find:** a README written for someone new (what it is, screenshots, the numbers, how to install), this roadmap, `CONTRIBUTING.md` (the C style, the `config.h` rules, how to test in Xephyr), and issues labelled *good first issue*.
+- **Who to look for**, five to ten at first: testers on other Intel Macs and old laptops, one Apple Silicon owner, a designer for the visual identity, C contributors for panels and widgets, someone to read the sandbox design with a security eye.
+- **You stay the architect.** Contributions go through review against these principles.
+
+## Open decisions
+
+- **The name.** The folder is DevOS's "calamary" session. "Suckless" is the name of the suckless.org project and community; a name that leans on it may confuse people or step on theirs. Pick one before going public.
+- **The library's name** and whether it is ever installed as a shared library for others, or stays inside this repository.
+- **Whether the visual identity stays Omarchy's** or becomes its own. The talk leaned towards its own; today every program is drawn to Omarchy's measurements, and the library's style header is where a change would happen.

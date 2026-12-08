@@ -1,0 +1,161 @@
+#!/bin/bash
+# Themes for the devos sessions (dwm and dwl). A theme is a colors.toml in
+# Omarchy's format; each template in themed/ is rendered with its colours,
+# {{ name }} giving a colour as written and {{ name_strip }} without its '#'.
+#   devos-theme [menu|set <name>|list|current|restore]
+#
+# Themes come from the repo's themes/ and from ~/.config/devos/themes/, the
+# latter winning. The rendered theme lands in ~/.local/state/devos/theme/,
+# where every themed app reads it. On X11, dwm recolours when the root window's
+# _DEVOS_THEME property changes; on Wayland, dwl recolours when theme.name does.
+
+root="$(dirname "$(readlink -f "$0")")/.."
+state="$HOME/.local/state/devos"
+theme_dirs=("$HOME/.config/devos/themes" "$root/themes")
+
+theme_path() {
+  local dir
+  for dir in "${theme_dirs[@]}"; do
+    if [[ -f $dir/$1/colors.toml ]]; then
+      echo "$dir/$1"
+      return
+    fi
+  done
+  return 1
+}
+
+list() {
+  find "${theme_dirs[@]}" -mindepth 2 -maxdepth 2 -name colors.toml -printf '%h\n' 2>/dev/null \
+    | xargs -rn1 basename | sort -u
+}
+
+current() {
+  cat "$state/theme.name" 2>/dev/null || echo devos
+}
+
+render() {
+  local src=$1 out=$2 tpl content key value line
+  local -A colors
+
+  while IFS= read -r line; do
+    if [[ $line =~ ^([a-z_]+)[[:space:]]*=[[:space:]]*\"([^\"]*)\" ]]; then
+      colors[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
+    fi
+  done <"$src/colors.toml"
+
+  mkdir -p "$out"
+  for tpl in "$root"/themed/*.tpl; do
+    content="$(<"$tpl")"
+    for key in "${!colors[@]}"; do
+      value=${colors[$key]}
+      content=${content//"{{ ${key}_strip }}"/"${value#\#}"}
+      content=${content//"{{ $key }}"/"$value"}
+    done
+    if [[ $content == *"{{"* ]]; then
+      echo "devos-theme: $(basename "$tpl") uses a colour $src/colors.toml does not define" >&2
+    fi
+    printf '%s\n' "$content" >"$out/$(basename "$tpl" .tpl)"
+  done
+}
+
+# Points each app at the rendered theme, once, leaving any config the user
+# already has alone.
+link_configs() {
+  local theme="$state/theme"
+
+  # Wayland apps
+  mkdir -p "$HOME/.config/foot" "$HOME/.config/fuzzel" "$HOME/.config/swaylock"
+  [[ -e $HOME/.config/fuzzel/fuzzel.ini ]] || ln -s "$theme/fuzzel.ini" "$HOME/.config/fuzzel/fuzzel.ini"
+  [[ -e $HOME/.config/swaylock/config ]] || ln -s "$theme/swaylock" "$HOME/.config/swaylock/config"
+  if [[ ! -e $HOME/.config/foot/foot.ini ]]; then
+    printf '[main]\nfont=monospace:size=11\ninclude=%s\n' "$theme/foot.ini" >"$HOME/.config/foot/foot.ini"
+  fi
+
+  # Alacritty, in the dwm session: the user's own config (shared with Xfce, so
+  # never written to), then the theme's colours over it. Alacritty watches
+  # this file; touching it after a theme change recolours open terminals.
+  if [[ ! -e $state/alacritty.toml ]]; then
+    printf '# Written by devos-theme for the dwm session.\n[general]\nimport = [%s"%s"]\n' \
+      "$([[ -f $HOME/.config/alacritty/alacritty.toml ]] && printf '"~/.config/alacritty/alacritty.toml", ')" \
+      "$theme/alacritty.toml" >"$state/alacritty.toml"
+  fi
+}
+
+# Tells whatever is running that the theme changed.
+apply() {
+  # Wayland: mako rereads its config, and the bar restarts in the new colours.
+  makoctl reload 2>/dev/null
+  devos-signal devos-dwl-startup
+
+  # X11: dwm recolours itself and its bar, and the dock with it; dunst and
+  # Alacritty reread theirs.
+  if [[ -n ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} ]]; then
+    xprop -root -f _DEVOS_THEME 8s -set _DEVOS_THEME "$(current)"
+    pgrep -x dunst >/dev/null && dunstctl reload "$state/theme/dunstrc" 2>/dev/null
+    touch "$state/alacritty.toml"
+  fi
+}
+
+set_theme() {
+  local name=$1 src
+  if ! src="$(theme_path "$name")"; then
+    echo "devos-theme: no theme named $name" >&2
+    return 1
+  fi
+
+  rm -rf "$state/theme.next"
+  render "$src" "$state/theme.next" || return
+  rm -rf "$state/theme"
+  mv "$state/theme.next" "$state/theme"
+  link_configs
+
+  # Folio, the dwm session's file manager, reads the theme's colors.toml from
+  # where Omarchy keeps it, and recolours when this link changes.
+  mkdir -p "$HOME/.local/state/omarchy/current"
+  ln -sfn "$src" "$HOME/.local/state/omarchy/current/theme"
+
+  # Written last: dwl watches for it to recolour.
+  printf '%s\n' "$name" >"$state/theme.name.tmp"
+  mv "$state/theme.name.tmp" "$state/theme.name"
+}
+
+pick() {
+  local src
+  set_theme "$1" || return
+  apply
+  src="$(theme_path "$1")"
+  if [[ -d $src/backgrounds ]]; then
+    devos-background set "$(find "$src/backgrounds" -maxdepth 1 -type f | sort | head -1)"
+  fi
+  notify-send "Theme: $1"
+}
+
+case ${1:-menu} in
+  list) list ;;
+  current) current ;;
+  set) pick "$2" ;;
+  # At login, before anything themed starts: render again, so templates added
+  # since the theme was picked exist too.
+  restore) set_theme "$(current)" ;;
+  menu)
+    # Omarchy's theme picker: each theme's preview.png in the carousel
+    # (picker/devos-picker), named under it, narrowed by typing. Without the
+    # picker (on Wayland, or not built), the menu.
+    picker="$(dirname "$(readlink -f "$0")")/../picker/devos-picker"
+    if [[ -z ${WAYLAND_DISPLAY:-} && -x $picker ]]; then
+      rows="" selected=""
+      while IFS= read -r name; do
+        preview="$(theme_path "$name")/preview.png"
+        [[ -f $preview ]] || preview=""
+        label="${name//[-_]/ }"
+        label="$(sed 's/\b\(.\)/\u\1/g' <<<"$label")"
+        rows+="$preview"$'\t'"$label"$'\t'"$name"$'\n'
+        [[ $name == "$(current)" ]] && selected="$preview"$'\t'"$label"$'\t'"$name"
+      done < <(list)
+      choice="$(printf '%s' "$rows" | "$picker" --labels --filter --selected "$selected" | cut -f3)"
+    else
+      choice="$(list | devos-ui menu "Theme ($(current)):")"
+    fi
+    [[ -n $choice ]] && pick "$choice"
+    ;;
+esac

@@ -1,0 +1,987 @@
+/* devos-bar: Omarchy's top bar for the dwm session.
+ *
+ * Left: the menu button, then the workspaces (dwm's tags): 1 to 5 always,
+ * more once they have windows. The one in view shows the layout's glyph;
+ * empty ones are dimmed, urgent ones take the accent colour. Clicking one
+ * goes there, clicking the one in view changes the layout, and scrolling
+ * steps through them. Middle: the toggles that are on (nightlight, silenced
+ * notifications, staying awake), then the clock; its right button shows the
+ * date. Right: the tray, behind a chevron until the pointer comes to it,
+ * then Bluetooth, audio, network and battery.
+ *
+ * dwm's config.h hides dwm's own bar, keeps its space free, and publishes the
+ * tags and layout on root window properties; this asks dwm to change them
+ * with client messages. The modules come from devos-bar-status, one
+ * "<module>\t<glyph>\t<label>" a line, as things change; clicking them runs
+ * devos-bar-action <module> <button>. Nothing is polled: it sleeps until X,
+ * devos-bar-status or the next minute has something to say. */
+
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/select.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <cairo-xlib.h>
+#include <cairo.h>
+#include <pango/pangocairo.h>
+
+#include "config.h"
+
+#define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
+#define MAXTAGS    32
+#define MAXTRAY    32
+#define MAXREGIONS 64
+
+enum { NetCurrentDesktop, NetNumberOfDesktops, NetActiveWindow, NetWMWindowType,
+	NetWMWindowTypeDock, DevosBarState, DevosLayout, DevosCycleLayout, DevosTheme,
+	ComptonShadow, Utf8String, TraySelection, TrayOpcode, TrayOrientation, TrayVisual,
+	Manager, XembedInfo, Xembed, DevosWorkspaces, AtomLast };
+static const char *atomnames[AtomLast] = {
+	"_NET_CURRENT_DESKTOP", "_NET_NUMBER_OF_DESKTOPS", "_NET_ACTIVE_WINDOW",
+	"_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DOCK", "_DEVOS_BAR_STATE", "_DEVOS_LAYOUT",
+	"_DEVOS_CYCLE_LAYOUT", "_DEVOS_THEME", "_COMPTON_SHADOW", "UTF8_STRING",
+	"_NET_SYSTEM_TRAY_S0", "_NET_SYSTEM_TRAY_OPCODE", "_NET_SYSTEM_TRAY_ORIENTATION",
+	"_NET_SYSTEM_TRAY_VISUAL", "MANAGER", "_XEMBED_INFO", "_XEMBED", "_DEVOS_WORKSPACES",
+};
+
+/* _DEVOS_BAR_STATE, as dwm's config.h writes it */
+enum { BarOn, BarOccupied, BarUrgent, BarView, BarFullscreen, BarLast };
+enum { RegMenu, RegTag, RegModule, RegClock, RegTray };
+
+typedef struct { const char *name; char glyph[64]; char label[128]; } Module;
+typedef struct { int x0, x1, kind, arg; } Hit;
+typedef struct { Window icon, wrap; int mapped; } TrayIcon;
+
+static Display *dpy;
+static int screen, sw, depth;
+static Window root, barwin, trayowner;
+static Visual *visual;
+static Colormap colormap;
+static Atom atom[AtomLast];
+static cairo_surface_t *surface;
+static PangoFontDescription *textfont, *glyphfont;
+
+static double bg[3] = { 0.10, 0.11, 0.15 }, fg[3] = { 0.88, 0.88, 0.88 }, accent[3] = { 0.2, 0.8, 1 };
+static long state[BarLast] = { 1, 0, 0, 1, 0 };
+static int ntags = 9, mapped = -1, nshown = 5;
+static char layout[16];
+static int altclock;
+static char clocktext[128];
+
+static Module modules[LENGTH(centermodules) + LENGTH(rightmodules)];
+static int nmodules;
+static Hit regions[MAXREGIONS];
+static int nregions;
+
+static TrayIcon tray[MAXTRAY];
+static int ntray, trayopen;
+static double trayclose;   /* when the drawer closes, once the pointer has left it */
+static int trayx0, trayx1; /* the drawer's span: the chevron, or the icons */
+
+static pid_t statuspid;
+static int statusfd = -1;
+static char statusbuf[4096];
+static size_t statuslen;
+static double statusrestart;
+static int needdraw;
+
+static double
+now(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+}
+
+static int
+xerror(Display *d, XErrorEvent *e)
+{
+	(void)d;
+	(void)e;
+	return 0; /* tray icons go away under us */
+}
+
+/* devos-bar-status and its monitors go with the bar. */
+static void
+quit(int sig)
+{
+	if (statuspid > 0)
+		kill(-statuspid, SIGTERM);
+	_exit(sig ? 0 : 1);
+}
+
+static int
+xioerror(Display *d)
+{
+	(void)d;
+	quit(0); /* the X server has gone */
+	return 0;
+}
+
+/* ------------------------------------------------------------ X properties */
+
+static unsigned char *
+getprop(Window w, Atom a, Atom type, unsigned long *n)
+{
+	Atom real;
+	int format;
+	unsigned long extra;
+	unsigned char *data = NULL;
+
+	*n = 0;
+	if (XGetWindowProperty(dpy, w, a, 0L, 1024L, False, type, &real, &format,
+		n, &extra, &data) != Success || !data) {
+		*n = 0;
+		return NULL;
+	}
+	if (real != type) {
+		XFree(data);
+		*n = 0;
+		return NULL;
+	}
+	return data;
+}
+
+static void
+readstate(void)
+{
+	unsigned long n, i;
+	long *v;
+	char *s;
+
+	if ((v = (long *)getprop(root, atom[DevosBarState], XA_CARDINAL, &n))) {
+		for (i = 0; i < n && i < BarLast; i++)
+			state[i] = v[i];
+		XFree(v);
+	}
+	if ((v = (long *)getprop(root, atom[NetNumberOfDesktops], XA_CARDINAL, &n))) {
+		if (n && v[0] > 0 && v[0] <= MAXTAGS)
+			ntags = v[0];
+		XFree(v);
+	}
+	/* How many workspaces there are: Mission Control's "+" adds them and its
+	 * ✕ takes them away (_DEVOS_WORKSPACES on the root); mintags without. */
+	nshown = mintags;
+	if ((v = (long *)getprop(root, atom[DevosWorkspaces], XA_CARDINAL, &n))) {
+		if (n && v[0] >= mintags)
+			nshown = MIN(v[0], MAXTAGS);
+		XFree(v);
+	}
+	if ((s = (char *)getprop(root, atom[DevosLayout], atom[Utf8String], &n))) {
+		snprintf(layout, sizeof layout, "%.*s", (int)n, s);
+		XFree(s);
+	}
+	needdraw = 1;
+}
+
+static void
+sendroot(Atom type, long data)
+{
+	XEvent ev = { 0 };
+
+	ev.xclient.type = ClientMessage;
+	ev.xclient.window = root;
+	ev.xclient.message_type = type;
+	ev.xclient.format = 32;
+	ev.xclient.data.l[0] = data;
+	ev.xclient.data.l[1] = CurrentTime;
+	XSendEvent(dpy, root, False, SubstructureNotifyMask | SubstructureRedirectMask, &ev);
+}
+
+/* --------------------------------------------------------------- the theme */
+
+static void
+parsehex(const char *s, double rgb[3])
+{
+	unsigned int r, g, b;
+
+	if (s[0] == '#' && sscanf(s + 1, "%2x%2x%2x", &r, &g, &b) == 3) {
+		rgb[0] = r / 255.0;
+		rgb[1] = g / 255.0;
+		rgb[2] = b / 255.0;
+	}
+}
+
+/* dwm's colours, which devos-theme renders from the theme: the background,
+ * the foreground, and the accent dwm marks the focused window with. */
+static void
+loadcolors(void)
+{
+	char path[PATH_MAX], name[32], value[32];
+	const char *home = getenv("HOME");
+	FILE *f;
+
+	snprintf(path, sizeof path, "%s/.local/state/devos/theme/dwm-colors", home ? home : "");
+	if (!(f = fopen(path, "r")))
+		return;
+	while (fscanf(f, "%31s %31s", name, value) == 2) {
+		if (!strcmp(name, "normbg"))
+			parsehex(value, bg);
+		else if (!strcmp(name, "normfg"))
+			parsehex(value, fg);
+		else if (!strcmp(name, "selbg"))
+			parsehex(value, accent);
+	}
+	fclose(f);
+	needdraw = 1;
+}
+
+static unsigned long
+bgpixel(void)
+{
+	return (unsigned long)(bg[0] * 255) << 16 | (unsigned long)(bg[1] * 255) << 8
+		| (unsigned long)(bg[2] * 255);
+}
+
+/* ---------------------------------------------------------------- modules */
+
+static Module *
+findmodule(const char *name)
+{
+	int i;
+
+	for (i = 0; i < nmodules; i++)
+		if (!strcmp(modules[i].name, name))
+			return &modules[i];
+	return NULL;
+}
+
+static void
+statusline(char *line)
+{
+	char *glyph, *label;
+	Module *m;
+
+	if (!(glyph = strchr(line, '\t')))
+		return;
+	*glyph++ = '\0';
+	if ((label = strchr(glyph, '\t')))
+		*label++ = '\0';
+	if (!(m = findmodule(line)))
+		return;
+	snprintf(m->glyph, sizeof m->glyph, "%s", glyph);
+	snprintf(m->label, sizeof m->label, "%s", label ? label : "");
+	needdraw = 1;
+}
+
+/* devos-bar-status runs in a process group of its own, so its monitors all
+ * go with it when the bar does. */
+static void
+startstatus(void)
+{
+	int fds[2];
+
+	statusrestart = 0;
+	if (pipe2(fds, O_CLOEXEC) < 0)
+		return;
+	if ((statuspid = fork()) == 0) {
+		setpgid(0, 0);
+		dup2(fds[1], STDOUT_FILENO);
+		signal(SIGCHLD, SIG_DFL);
+		signal(SIGPIPE, SIG_DFL);
+		execlp(statuscmd, statuscmd, (char *)NULL);
+		_exit(127);
+	}
+	close(fds[1]);
+	if (statuspid < 0) {
+		statuspid = 0;
+		close(fds[0]);
+		statusrestart = now() + 3000;
+		return;
+	}
+	setpgid(statuspid, statuspid);
+	statusfd = fds[0];
+	statuslen = 0;
+}
+
+static void
+readstatus(void)
+{
+	ssize_t n = read(statusfd, statusbuf + statuslen, sizeof statusbuf - 1 - statuslen);
+	char *line, *nl;
+
+	if (n <= 0) {
+		if (n < 0 && (errno == EINTR || errno == EAGAIN))
+			return;
+		/* It has stopped: start it again in a while. */
+		close(statusfd);
+		statusfd = -1;
+		kill(-statuspid, SIGTERM);
+		statuspid = 0;
+		statusrestart = now() + 3000;
+		return;
+	}
+	statuslen += n;
+	statusbuf[statuslen] = '\0';
+	line = statusbuf;
+	while ((nl = strchr(line, '\n'))) {
+		*nl = '\0';
+		statusline(line);
+		line = nl + 1;
+	}
+	statuslen -= line - statusbuf;
+	memmove(statusbuf, line, statuslen);
+	if (statuslen == sizeof statusbuf - 1)
+		statuslen = 0; /* a line too long to be one of ours */
+}
+
+/* Runs devos-bar-action; DEVOS_BAR_X says where along the bar the button
+ * is, so a panel can open under it. */
+static void
+action(const char *module, unsigned int button, int x)
+{
+	char b[8], at[16];
+
+	snprintf(b, sizeof b, "%u", button);
+	snprintf(at, sizeof at, "%d", x);
+	if (fork() == 0) {
+		setsid();
+		setenv("DEVOS_BAR_X", at, 1);
+		signal(SIGCHLD, SIG_DFL);
+		signal(SIGPIPE, SIG_DFL);
+		execlp(actioncmd, actioncmd, module, b, (char *)NULL);
+		_exit(127);
+	}
+}
+
+/* ------------------------------------------------------------------- tray */
+
+static TrayIcon *
+findicon(Window w)
+{
+	int i;
+
+	for (i = 0; i < ntray; i++)
+		if (tray[i].icon == w)
+			return &tray[i];
+	return NULL;
+}
+
+static void
+removeicon(TrayIcon *t)
+{
+	XDestroyWindow(dpy, t->wrap);
+	*t = tray[--ntray];
+	needdraw = 1;
+}
+
+/* Shows or hides an icon as its _XEMBED_INFO asks. */
+static void
+xembedinfo(TrayIcon *t)
+{
+	unsigned long n;
+	long *v = (long *)getprop(t->icon, atom[XembedInfo], atom[XembedInfo], &n);
+	int map = 1;
+
+	if (v) {
+		if (n >= 2)
+			map = v[1] & 1; /* XEMBED_MAPPED */
+		XFree(v);
+	}
+	if (map)
+		XMapRaised(dpy, t->icon);
+	else
+		XUnmapWindow(dpy, t->icon);
+}
+
+/* An icon goes in a window of its own depth, painted clear or the bar's
+ * colour, since one drawn on its parent's background can't be put straight
+ * into the bar's ARGB window. */
+static void
+dock(Window w)
+{
+	XWindowAttributes a;
+	XSetWindowAttributes wa = { 0 };
+	XEvent ev = { 0 };
+	TrayIcon *t;
+
+	if (ntray >= MAXTRAY || findicon(w) || !XGetWindowAttributes(dpy, w, &a))
+		return;
+	t = &tray[ntray++];
+	t->icon = w;
+	t->mapped = a.map_state != IsUnmapped;
+	if (a.visual == visual)
+		wa.colormap = colormap;
+	else if (a.depth == DefaultDepth(dpy, screen))
+		wa.colormap = DefaultColormap(dpy, screen);
+	else
+		wa.colormap = XCreateColormap(dpy, root, a.visual, AllocNone);
+	wa.background_pixel = a.depth == 32 ? 0 : bgpixel();
+	t->wrap = XCreateWindow(dpy, barwin, 0, 0, trayicon, trayicon, 0, a.depth, InputOutput,
+		a.visual, CWBackPixel | CWBorderPixel | CWColormap, &wa);
+	XSelectInput(dpy, w, StructureNotifyMask | PropertyChangeMask);
+	XAddToSaveSet(dpy, w); /* so the icon outlives the bar */
+	XReparentWindow(dpy, w, t->wrap, 0, 0);
+	XMoveResizeWindow(dpy, w, 0, 0, trayicon, trayicon);
+
+	ev.xclient.type = ClientMessage;
+	ev.xclient.window = w;
+	ev.xclient.message_type = atom[Xembed];
+	ev.xclient.format = 32;
+	ev.xclient.data.l[0] = CurrentTime;
+	ev.xclient.data.l[1] = 0; /* XEMBED_EMBEDDED_NOTIFY */
+	ev.xclient.data.l[3] = t->wrap;
+	XSendEvent(dpy, w, False, NoEventMask, &ev);
+	xembedinfo(t);
+	needdraw = 1;
+}
+
+/* The tray, unless something else (Xfce's panel, say) already is one. */
+static void
+setuptray(void)
+{
+	char name[32];
+	XEvent ev = { 0 };
+	long orientation = 0;
+	long vid = XVisualIDFromVisual(visual);
+
+	snprintf(name, sizeof name, "_NET_SYSTEM_TRAY_S%d", screen);
+	atom[TraySelection] = XInternAtom(dpy, name, False);
+	if (XGetSelectionOwner(dpy, atom[TraySelection]) != None) {
+		fprintf(stderr, "devos-bar: another tray is running\n");
+		return;
+	}
+	trayowner = XCreateSimpleWindow(dpy, root, -1, -1, 1, 1, 0, 0, 0);
+	XChangeProperty(dpy, trayowner, atom[TrayOrientation], XA_CARDINAL, 32, PropModeReplace,
+		(unsigned char *)&orientation, 1);
+	if (depth == 32)
+		XChangeProperty(dpy, trayowner, atom[TrayVisual], XA_VISUALID, 32, PropModeReplace,
+			(unsigned char *)&vid, 1);
+	XSetSelectionOwner(dpy, atom[TraySelection], trayowner, CurrentTime);
+	if (XGetSelectionOwner(dpy, atom[TraySelection]) != trayowner) {
+		XDestroyWindow(dpy, trayowner);
+		trayowner = None;
+		return;
+	}
+	ev.xclient.type = ClientMessage;
+	ev.xclient.window = root;
+	ev.xclient.message_type = atom[Manager];
+	ev.xclient.format = 32;
+	ev.xclient.data.l[0] = CurrentTime;
+	ev.xclient.data.l[1] = atom[TraySelection];
+	ev.xclient.data.l[2] = trayowner;
+	XSendEvent(dpy, root, False, StructureNotifyMask, &ev);
+}
+
+static int
+trayshown(void)
+{
+	int i, n = 0;
+
+	for (i = 0; i < ntray; i++)
+		n += tray[i].mapped;
+	return n;
+}
+
+static void
+settrayopen(int open)
+{
+	if (open)
+		trayclose = 0;
+	if (trayopen != open) {
+		trayopen = open;
+		needdraw = 1;
+	}
+}
+
+/* --------------------------------------------------------------- drawing */
+
+static PangoLayout *
+textlayout(cairo_t *cr, const char *s, PangoFontDescription *f, int *w, int *h)
+{
+	PangoLayout *l = pango_cairo_create_layout(cr);
+
+	pango_layout_set_font_description(l, f);
+	pango_layout_set_text(l, s, -1);
+	pango_layout_get_pixel_size(l, w, h);
+	return l;
+}
+
+static int
+measure(cairo_t *cr, const char *s, PangoFontDescription *f)
+{
+	int w, h;
+
+	g_object_unref(textlayout(cr, s, f, &w, &h));
+	return w;
+}
+
+/* Text centred in [x, x + w), or from x when w is 0. */
+static void
+text(cairo_t *cr, double x, int w, const char *s, PangoFontDescription *f,
+	const double rgb[3], double alpha)
+{
+	int tw, th;
+	PangoLayout *l = textlayout(cr, s, f, &tw, &th);
+
+	cairo_set_source_rgba(cr, rgb[0], rgb[1], rgb[2], alpha);
+	cairo_move_to(cr, w ? x + (w - tw) / 2.0 : x, (barheight - th) / 2.0);
+	pango_cairo_show_layout(cr, l);
+	g_object_unref(l);
+}
+
+static void
+addregion(int x0, int x1, int kind, int arg)
+{
+	if (nregions < MAXREGIONS)
+		regions[nregions++] = (Hit){ x0, x1, kind, arg };
+}
+
+static int
+tagshown(int i)
+{
+	return i < nshown || (state[BarOccupied] | state[BarView] | state[BarUrgent]) & 1L << i;
+}
+
+static const char *
+layoutglyph(void)
+{
+	unsigned int i;
+
+	for (i = 0; i < LENGTH(layoutglyphs); i++)
+		if (!strcmp(layout, layoutglyphs[i].symbol))
+			return layoutglyphs[i].glyph;
+	return NULL;
+}
+
+static void
+updateclock(void)
+{
+	time_t t = time(NULL);
+	struct tm tm;
+
+	localtime_r(&t, &tm);
+	strftime(clocktext, sizeof clocktext, altclock ? clockaltformat : clockformat, &tm);
+}
+
+static void
+draw(void)
+{
+	cairo_t *cr = cairo_create(surface);
+	char num[16];
+	const char *glyph;
+	int x, w, i, n, cw;
+	unsigned int j;
+	Module *m;
+
+	nregions = 0;
+	updateclock();
+	cairo_push_group(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_rgba(cr, bg[0], bg[1], bg[2], bgalpha);
+	cairo_paint(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+
+	/* Left: the menu button and the workspaces. */
+	x = sidemargin;
+	text(cr, x, iconslot, menuglyph, glyphfont, fg, 1);
+	addregion(0, x + iconslot, RegMenu, 0);
+	x += iconslot;
+	for (i = 0; i < ntags; i++) {
+		long bit = 1L << i;
+		const double *rgb = state[BarUrgent] & bit ? accent : fg;
+		double alpha = state[BarOccupied] & bit || state[BarView] & bit ? 1 : emptyalpha;
+
+		if (!tagshown(i))
+			continue;
+		if (state[BarView] & bit && (glyph = layoutglyph())) {
+			text(cr, x, tagslot, glyph, glyphfont, rgb, alpha);
+		} else {
+			snprintf(num, sizeof num, "%d", i + 1);
+			text(cr, x, tagslot, num, textfont, rgb, alpha);
+		}
+		addregion(x, x + tagslot + tagspacing, RegTag, i);
+		x += tagslot + tagspacing;
+	}
+
+	/* Middle: the clock in the centre, the toggles that are on before it. */
+	cw = measure(cr, clocktext, textfont);
+	x = (sw - cw) / 2;
+	text(cr, x, 0, clocktext, textfont, fg, 1);
+	addregion(x - 4, x + cw + 4, RegClock, 0);
+	x -= 4;
+	for (j = LENGTH(centermodules); j-- > 0;) {
+		if (!(m = findmodule(centermodules[j])) || !*m->glyph)
+			continue;
+		x -= iconslot;
+		text(cr, x, iconslot, m->glyph, glyphfont, fg, 1);
+		addregion(x, x + iconslot, RegModule, m - modules);
+	}
+
+	/* Right, from the edge in: the modules, then the tray. */
+	x = sw - sidemargin;
+	for (j = LENGTH(rightmodules); j-- > 0;) {
+		if (!(m = findmodule(rightmodules[j])) || !*m->glyph)
+			continue;
+		w = iconslot + (*m->label ? measure(cr, m->label, textfont) + 4 : 0);
+		x -= w;
+		text(cr, x, iconslot, m->glyph, glyphfont, fg, 1);
+		if (*m->label)
+			text(cr, x + iconslot - 2, 0, m->label, textfont, fg, 1);
+		addregion(x, j == LENGTH(rightmodules) - 1 ? sw : x + w, RegModule, m - modules);
+	}
+	trayx1 = x;
+	n = trayshown();
+	if (n && traydrawer && !trayopen) {
+		x -= iconslot;
+		text(cr, x, iconslot, trayglyph, glyphfont, fg, emptyalpha);
+	} else if (n) {
+		x -= n * (trayicon + 8) + 4;
+	}
+	trayx0 = x;
+	if (n)
+		addregion(trayx0, trayx1, RegTray, 0);
+	for (i = 0, x = trayx0 + 4; i < ntray; i++) {
+		if (!tray[i].mapped || (traydrawer && !trayopen)) {
+			XUnmapWindow(dpy, tray[i].wrap);
+			continue;
+		}
+		XMoveWindow(dpy, tray[i].wrap, x + 4, (barheight - trayicon) / 2);
+		XMapRaised(dpy, tray[i].wrap);
+		x += trayicon + 8;
+	}
+
+	cairo_pop_group_to_source(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	cairo_surface_flush(surface);
+	needdraw = 0;
+}
+
+/* Shown unless dwm's bar is off (Super + Ctrl + B) or a fullscreen window is
+ * in view. */
+static void
+place(void)
+{
+	int show = state[BarOn] && !state[BarFullscreen];
+
+	if (show != mapped) {
+		mapped = show;
+		if (show) {
+			XMapRaised(dpy, barwin);
+			needdraw = 1;
+		} else {
+			XUnmapWindow(dpy, barwin);
+		}
+	}
+}
+
+/* ---------------------------------------------------------------- events */
+
+static Hit *
+hitat(int x)
+{
+	int i;
+
+	for (i = 0; i < nregions; i++)
+		if (x >= regions[i].x0 && x < regions[i].x1)
+			return &regions[i];
+	return NULL;
+}
+
+/* The next workspace shown, either way, wrapping around. */
+static void
+steptag(int dir)
+{
+	int cur = 0, i, t;
+
+	while (cur < ntags && !(state[BarView] & 1L << cur))
+		cur++;
+	for (i = 1; i <= ntags; i++) {
+		t = ((cur + dir * i) % ntags + ntags) % ntags;
+		if (tagshown(t)) {
+			sendroot(atom[NetCurrentDesktop], t);
+			return;
+		}
+	}
+}
+
+static void
+click(int x, unsigned int button)
+{
+	Hit *r = hitat(x);
+	int only;
+
+	if (!r)
+		return;
+	switch (r->kind) {
+	case RegMenu:
+		action("menu", button, (r->x0 + r->x1) / 2);
+		break;
+	case RegTag:
+		only = state[BarView] == 1L << r->arg;
+		if (button == 4 || button == 5)
+			steptag(button == 4 ? -1 : +1);
+		else if (only && (button == 1 || button == 3))
+			sendroot(atom[DevosCycleLayout], button == 1 ? +1 : -1);
+		else if (button == 1)
+			sendroot(atom[NetCurrentDesktop], r->arg);
+		break;
+	case RegClock:
+		if (button == 3) {
+			altclock = !altclock;
+			needdraw = 1;
+		} else if (button == 1) {
+			action("clock", button, (r->x0 + r->x1) / 2);
+		}
+		break;
+	case RegModule:
+		action(modules[r->arg].name, button, (r->x0 + r->x1) / 2);
+		break;
+	case RegTray:
+		if (traydrawer)
+			settrayopen(1);
+		break;
+	}
+}
+
+/* The drawer opens while the pointer is on it, and closes a while after it
+ * leaves. */
+static void
+pointer(int x, int inside)
+{
+	if (!traydrawer)
+		return;
+	if (inside && x >= trayx0 && x < trayx1 && trayshown())
+		settrayopen(1);
+	else if (trayopen && !trayclose)
+		trayclose = now() + traydelay;
+}
+
+static void
+handle(XEvent *ev)
+{
+	TrayIcon *t;
+
+	switch (ev->type) {
+	case Expose:
+		if (ev->xexpose.window == barwin && !ev->xexpose.count)
+			needdraw = 1;
+		break;
+	case ButtonPress:
+		if (ev->xbutton.window == barwin)
+			click(ev->xbutton.x, ev->xbutton.button);
+		break;
+	case MotionNotify:
+		pointer(ev->xmotion.x, 1);
+		break;
+	case EnterNotify:
+		pointer(ev->xcrossing.x, 1);
+		break;
+	case LeaveNotify:
+		/* Into a tray icon is still on the drawer. */
+		if (ev->xcrossing.detail == NotifyInferior)
+			settrayopen(1);
+		else
+			pointer(0, 0);
+		break;
+	case ConfigureNotify:
+		if (ev->xconfigure.window == root) {
+			if (ev->xconfigure.width != sw) {
+				sw = ev->xconfigure.width;
+				XResizeWindow(dpy, barwin, sw, barheight);
+				cairo_xlib_surface_set_size(surface, sw, barheight);
+				needdraw = 1;
+			}
+		} else if ((t = findicon(ev->xconfigure.window))
+			&& (ev->xconfigure.width != trayicon || ev->xconfigure.height != trayicon)) {
+			XMoveResizeWindow(dpy, t->icon, 0, 0, trayicon, trayicon);
+		}
+		break;
+	case MapNotify:
+		if ((t = findicon(ev->xmap.window))) {
+			t->mapped = 1;
+			needdraw = 1;
+		}
+		break;
+	case UnmapNotify:
+		if ((t = findicon(ev->xunmap.window))) {
+			t->mapped = 0;
+			needdraw = 1;
+		}
+		break;
+	case DestroyNotify:
+		if ((t = findicon(ev->xdestroywindow.window)))
+			removeicon(t);
+		break;
+	case ReparentNotify:
+		if ((t = findicon(ev->xreparent.window)) && ev->xreparent.parent != t->wrap)
+			removeicon(t);
+		break;
+	case ClientMessage:
+		if (trayowner && ev->xclient.window == trayowner
+			&& ev->xclient.message_type == atom[TrayOpcode]
+			&& ev->xclient.data.l[1] == 0) /* SYSTEM_TRAY_REQUEST_DOCK */
+			dock(ev->xclient.data.l[2]);
+		break;
+	case SelectionClear:
+		if (ev->xselectionclear.window == trayowner)
+			trayowner = None;
+		break;
+	case PropertyNotify:
+		if (ev->xproperty.window == root) {
+			if (ev->xproperty.atom == atom[DevosBarState] || ev->xproperty.atom == atom[DevosLayout]
+				|| ev->xproperty.atom == atom[NetNumberOfDesktops] || ev->xproperty.atom == atom[DevosWorkspaces]) {
+				readstate();
+				place();
+			} else if (ev->xproperty.atom == atom[NetActiveWindow] && mapped > 0) {
+				XRaiseWindow(dpy, barwin); /* above a floating window that came forward */
+			} else if (ev->xproperty.atom == atom[DevosTheme]) {
+				loadcolors();
+			}
+		} else if ((t = findicon(ev->xproperty.window)) && ev->xproperty.atom == atom[XembedInfo]) {
+			xembedinfo(t);
+		}
+		break;
+	}
+}
+
+/* --------------------------------------------------------------------- main */
+
+static void
+setup(void)
+{
+	XSetWindowAttributes wa = { 0 };
+	XVisualInfo vi;
+	XClassHint ch = { "devos-bar", "devos-bar" };
+	long noshadow = 0;
+	unsigned int i;
+	struct sigaction sa = { 0 };
+
+	screen = DefaultScreen(dpy);
+	root = RootWindow(dpy, screen);
+	sw = DisplayWidth(dpy, screen);
+	for (i = 0; i < AtomLast; i++)
+		atom[i] = XInternAtom(dpy, atomnames[i], False);
+	XSetErrorHandler(xerror);
+	XSetIOErrorHandler(xioerror);
+	fcntl(ConnectionNumber(dpy), F_SETFD, FD_CLOEXEC);
+
+	sa.sa_handler = quit;
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGHUP, &sa, NULL);
+	signal(SIGCHLD, SIG_IGN); /* actions and devos-bar-status reap themselves */
+	signal(SIGPIPE, SIG_IGN);
+
+	if (XMatchVisualInfo(dpy, screen, 32, TrueColor, &vi)) {
+		visual = vi.visual;
+		depth = 32;
+		colormap = XCreateColormap(dpy, root, visual, AllocNone);
+	} else {
+		visual = DefaultVisual(dpy, screen);
+		depth = DefaultDepth(dpy, screen);
+		colormap = DefaultColormap(dpy, screen);
+	}
+	wa.override_redirect = True;
+	wa.background_pixel = 0;
+	wa.border_pixel = 0;
+	wa.colormap = colormap;
+	wa.event_mask = ExposureMask | ButtonPressMask | PointerMotionMask | EnterWindowMask
+		| LeaveWindowMask;
+	barwin = XCreateWindow(dpy, root, 0, 0, sw, barheight, 0, depth, InputOutput, visual,
+		CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWColormap | CWEventMask, &wa);
+	XSetClassHint(dpy, barwin, &ch);
+	XStoreName(dpy, barwin, "devos-bar");
+	XChangeProperty(dpy, barwin, atom[NetWMWindowType], XA_ATOM, 32, PropModeReplace,
+		(unsigned char *)&atom[NetWMWindowTypeDock], 1);
+	XChangeProperty(dpy, barwin, atom[ComptonShadow], XA_CARDINAL, 32, PropModeReplace,
+		(unsigned char *)&noshadow, 1);
+	surface = cairo_xlib_surface_create(dpy, barwin, visual, sw, barheight);
+
+	textfont = pango_font_description_from_string(font);
+	pango_font_description_set_absolute_size(textfont, textsize * PANGO_SCALE);
+	glyphfont = pango_font_description_from_string(font);
+	pango_font_description_set_absolute_size(glyphfont, glyphsize * PANGO_SCALE);
+
+	for (i = 0; i < LENGTH(centermodules); i++)
+		modules[nmodules++].name = centermodules[i];
+	for (i = 0; i < LENGTH(rightmodules); i++)
+		modules[nmodules++].name = rightmodules[i];
+
+	XSelectInput(dpy, root, PropertyChangeMask | StructureNotifyMask);
+	loadcolors();
+	readstate();
+	setuptray();
+	place();
+	startstatus();
+}
+
+int
+main(int argc, char *argv[])
+{
+	struct timeval tv;
+	struct timespec ts;
+	fd_set fds;
+	int xfd, maxfd;
+	double wake, t;
+	time_t minute = 0;
+	XEvent ev;
+
+	if (argc > 1) {
+		fprintf(stderr, "usage: devos-bar\n");
+		return 1;
+	}
+	if (!(dpy = XOpenDisplay(NULL))) {
+		fprintf(stderr, "devos-bar: cannot open display\n");
+		return 1;
+	}
+	setup();
+	xfd = ConnectionNumber(dpy);
+
+	for (;;) {
+		while (XPending(dpy)) {
+			XNextEvent(dpy, &ev);
+			handle(&ev);
+		}
+		t = now();
+		if (trayclose && t >= trayclose) {
+			trayclose = 0;
+			settrayopen(0);
+		}
+		if (!statuspid && statusrestart && t >= statusrestart)
+			startstatus();
+		clock_gettime(CLOCK_REALTIME, &ts);
+		if (ts.tv_sec / 60 != minute) {
+			minute = ts.tv_sec / 60;
+			needdraw = 1;
+		}
+		if (needdraw && mapped > 0)
+			draw();
+		XFlush(dpy);
+
+		/* Sleep until the next minute, or sooner for the drawer or a restart. */
+		wake = (60 - ts.tv_sec % 60) * 1000.0 - ts.tv_nsec / 1e6 + 5;
+		if (trayclose && trayclose - t < wake)
+			wake = trayclose - t;
+		if (!statuspid && statusrestart && statusrestart - t < wake)
+			wake = statusrestart - t;
+		if (wake < 0)
+			wake = 0;
+		tv.tv_sec = (long)wake / 1000;
+		tv.tv_usec = ((long)wake % 1000) * 1000;
+		FD_ZERO(&fds);
+		FD_SET(xfd, &fds);
+		maxfd = xfd;
+		if (statusfd >= 0) {
+			FD_SET(statusfd, &fds);
+			if (statusfd > maxfd)
+				maxfd = statusfd;
+		}
+		if (select(maxfd + 1, &fds, NULL, NULL, &tv) > 0 && statusfd >= 0
+			&& FD_ISSET(statusfd, &fds))
+			readstatus();
+	}
+}

@@ -1,0 +1,9 @@
+# Other people's code the session builds from source: folder, repository,
+# pinned commit. tools/fetch-upstream clones each one that's missing; none of
+# it is committed here. Our own changes to dwm and dwl live in wm/.
+dwm          https://git.suckless.org/dwm                 f63cde9354504ee9cfecc07517c03736d0f90c26
+dwl          https://codeberg.org/dwl/dwl.git             98bea2c27f99c549023fb394bfd983a439d8ccb9
+dwlb         https://github.com/kolunmi/dwlb.git          48dbe00bdb98a1ae6a0e60558ce14503616aa759
+folio        https://github.com/omacom/folio.git          65916bb04aac781afe8f6c97ad9e9c4660dcd020
+llama.cpp    https://github.com/ggml-org/llama.cpp.git    90a6562cd4bdf1b920af4e129f37ca3ef0347684
+whisper.cpp  https://github.com/ggml-org/whisper.cpp.git  197887742188b0ca0368e350b6815e57a80e1375

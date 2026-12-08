@@ -1,0 +1,60 @@
+#!/bin/bash
+# Moves through dwm's tags from outside dwm, for the trackpad gestures
+# (session/gestures.conf), as Omarchy's do in Hyprland.
+#   devos-dwm-workspace view  next|prev   the next or previous workspace, wrapping
+#   devos-dwm-workspace carry next|prev   take the focused window along
+#
+# It steps through the workspaces the bar shows, as the bar's own wheel does:
+# as many as there are (_DEVOS_WORKSPACES, which Mission Control's "+" and ✕
+# change; 5 without it), and any other with windows, in view or urgent
+# (_DEVOS_BAR_STATE). dwm has nine; the rest stay out of the way.
+#
+# It asks dwm with EWMH messages, which dwm/config.h takes:
+# _NET_CURRENT_DESKTOP to view a tag, _NET_WM_DESKTOP to move a window.
+
+case ${2:-} in
+  next) step=1 ;;
+  prev) step=-1 ;;
+  *)
+    echo "usage: devos-dwm-workspace view|carry next|prev" >&2
+    exit 1
+    ;;
+esac
+
+current=$(xdotool get_desktop) || exit 1
+count=$(xdotool get_num_desktops) || exit 1
+(( count > 0 )) || exit 1
+
+workspaces=5
+value=$(xprop -root -notype _DEVOS_WORKSPACES 2>/dev/null)
+[[ $value =~ =\ *([0-9]+) ]] && (( BASH_REMATCH[1] > workspaces )) && workspaces=${BASH_REMATCH[1]}
+used=0
+value=$(xprop -root -notype _DEVOS_BAR_STATE 2>/dev/null)
+if [[ $value =~ =\ *([0-9]+),\ *([0-9]+),\ *([0-9]+),\ *([0-9]+) ]]; then
+  used=$(( BASH_REMATCH[2] | BASH_REMATCH[3] | BASH_REMATCH[4] ))
+fi
+
+target=$current
+for (( i = 1; i <= count; i++ )); do
+  t=$(( ((current + step * i) % count + count) % count ))
+  if (( t < workspaces || (used >> t) & 1 )); then
+    target=$t
+    break
+  fi
+done
+
+case $1 in
+  view)
+    xdotool set_desktop "$target"
+    ;;
+  carry)
+    if win=$(xdotool getactivewindow 2>/dev/null); then
+      xdotool set_desktop_for_window "$win" "$target"
+    fi
+    xdotool set_desktop "$target"
+    ;;
+  *)
+    echo "usage: devos-dwm-workspace view|carry next|prev" >&2
+    exit 1
+    ;;
+esac

@@ -1,0 +1,47 @@
+#!/bin/bash
+# The toggle menu (Super + Ctrl + O), and each toggle on its own.
+#   devos-dwl-toggle [menu|nightlight|idle|silence]
+
+state() { pgrep -x "$1" >/dev/null && echo on || echo off; }
+
+nightlight() {
+  if pkill -x gammastep; then
+    notify-send "Nightlight off"
+  else
+    setsid -f gammastep -O 4000 >/dev/null 2>&1
+    notify-send "Nightlight on"
+  fi
+}
+
+idle() {
+  if pkill -x swayidle; then
+    notify-send "Locking on idle off"
+  else
+    setsid -f devos-dwl-idle >/dev/null 2>&1
+    notify-send "Locking on idle on"
+  fi
+}
+
+silence() {
+  makoctl mode -t do-not-disturb >/dev/null
+  if makoctl mode | grep -qx do-not-disturb; then
+    notify-send -u critical "Notifications silenced" "Super + Ctrl + Alt + comma turns them back on"
+  else
+    notify-send "Notifications on"
+  fi
+}
+
+case ${1:-menu} in
+  nightlight) nightlight ;;
+  idle) idle ;;
+  silence) silence ;;
+  menu)
+    choice="$(printf '%s\n' "Nightlight ($(state gammastep))" "Locking on idle ($(state swayidle))" \
+      "Silence notifications" | fuzzel --dmenu -p "Toggle: ")"
+    case $choice in
+      Nightlight*) nightlight ;;
+      "Locking on idle"*) idle ;;
+      "Silence notifications") silence ;;
+    esac
+    ;;
+esac

@@ -1,0 +1,7 @@
+#!/bin/bash
+# The top bar's panels (panel/devos-panel): audio, network, Bluetooth, power
+# and the calendar.
+#   devos-panel audio|network|bluetooth|power|calendar [x]
+
+root="$(dirname "$(readlink -f "$0")")/.."
+exec python3 "$root/panel/devos-panel" "$@"

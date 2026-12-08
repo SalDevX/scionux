@@ -1,0 +1,60 @@
+#!/bin/bash
+# The dwm session's dock (dock/devos-dock), Omarchy's dock: the apps button,
+# the pinned apps and whatever else is running, along the bottom.
+#   devos-dwm-dock              start the dock
+#   devos-dwm-dock apps         open its app grid, or close it (Super + Alt + Space)
+#   devos-dwm-dock apps close   close it if it's open (the lock asks this)
+#
+# First it writes the desktop files for the devos apps it pins: the dock
+# finds a window's app by the desktop files in the usual folders, so they go
+# in yours, hidden from app menus. Each StartupWMClass is the window class
+# devos-ui term gives that app. Pins live in ~/.config/devos/dock/pins.
+
+root="$(dirname "$(readlink -f "$0")")/.."
+
+if [[ ${1:-} == apps ]]; then
+  exec "$root/dock/devos-dock" "$@"
+fi
+apps="$HOME/.local/share/applications"
+
+mkdir -p "$apps"
+cat >"$apps/devos-files.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Files
+Exec=devos-files %U
+Icon=$root/dock/icons/files.svg
+StartupWMClass=folio
+NoDisplay=true
+DESKTOP
+cat >"$apps/devos-terminal.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Exec=devos-ui term
+Icon=utilities-terminal
+StartupWMClass=devos-terminal
+X-Devos-Dock-Click=new
+NoDisplay=true
+DESKTOP
+cat >"$apps/devos-agent.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Agent
+Exec=devos-agent launch
+Icon=applications-science
+StartupWMClass=devos-agent
+X-Devos-Dock-Click=new
+NoDisplay=true
+DESKTOP
+cat >"$apps/devos-calc.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Calculator
+Exec=devos-ui term devos-calc qalc
+Icon=accessories-calculator
+StartupWMClass=devos-calc
+NoDisplay=true
+DESKTOP
+
+exec "$root/dock/devos-dock"

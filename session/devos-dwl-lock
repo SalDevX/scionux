@@ -1,0 +1,3 @@
+#!/bin/bash
+# Locks the session. Only one lock screen at a time.
+pgrep -x swaylock >/dev/null || exec swaylock -f -i "$(devos-background current)" -s fill

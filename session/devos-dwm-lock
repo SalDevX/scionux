@@ -1,0 +1,49 @@
+#!/bin/bash
+# Locks the dwm session with Omarchy's lock screen (lock/devos-lock): the
+# wallpaper blurred and a field that says "Enter Password". xss-lock runs
+# this after 5 idle minutes, before sleep, and for `loginctl lock-session`;
+# it waits for the lock to finish, so the lock must not fork.
+root="$(dirname "$(readlink -f "$0")")/.."
+
+pgrep -u "$USER" -x devos-lock >/dev/null && exit
+pgrep -u "$USER" -x i3lock >/dev/null && exit
+
+# Whatever holds the keyboard or pointer keeps a lock from taking them, and
+# before sleep that would leave the machine unlocked: menus, panels, the app
+# grid and region or colour pickers hold them while open. Close them first.
+ondisplay() {
+  tr '\0' '\n' <"/proc/$1/environ" 2>/dev/null | grep -qx "DISPLAY=$DISPLAY"
+}
+release() {
+  local pid
+  "$root/dock/devos-dock" apps close 2>/dev/null
+  for pid in $(pgrep -u "$USER" -x 'devos-menu|devos-picker|devos-mission|dmenu|slop|xcolor'); do
+    ondisplay "$pid" && kill "$pid"
+  done
+  # A panel is python3 running panel/devos-panel.
+  for pid in $(pgrep -u "$USER" -x 'python3|devos-panel'); do
+    [[ $(tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | sed -n 2p) == */panel/devos-panel ]] \
+      && ondisplay "$pid" && kill "$pid"
+  done
+  # The polkit dialog is the session's agent: told to cancel, not killed.
+  for pid in $(pgrep -u "$USER" -x devos-polkit); do
+    ondisplay "$pid" && kill -USR1 "$pid"
+  done
+  # The notifications' keyboard mode holds the keyboard too; USR1 lets it go.
+  for pid in $(pgrep -u "$USER" -x devos-notify); do
+    ondisplay "$pid" && kill -USR1 "$pid"
+  done
+}
+release
+
+if [[ -x $root/lock/devos-lock ]]; then
+  "$root/lock/devos-lock" "$(devos-background current)" &
+  lock=$!
+  # Only the lock may hold xss-lock's sleep delay; it lets go once locked.
+  [[ ${XSS_SLEEP_LOCK_FD:-} =~ ^[0-9]+$ ]] && eval "exec $XSS_SLEEP_LOCK_FD>&-"
+  wait "$lock" && exit
+fi
+
+# Not built, or it couldn't take the keyboard: i3lock, in the theme's colour.
+colour="$(awk '$1 == "normbg" { sub("#", "", $2); print $2 }' "$HOME/.local/state/devos/theme/dwm-colors" 2>/dev/null)"
+exec i3lock --nofork --show-failed-attempts --ignore-empty-password --color "${colour:-1a1b26}"

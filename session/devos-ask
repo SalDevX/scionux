@@ -1,0 +1,68 @@
+#!/bin/bash
+# Ask the local model a quick question, the AI corner of the suckless desktop.
+# Super + Ctrl + Alt + A asks for a question; text selected anywhere goes
+# along with it, so "translate this" or "explain this error" works on what you
+# just highlighted. The answer streams into a floating terminal and lands on
+# the clipboard. Nothing leaves the machine.
+#   devos-ask [ask]               prompt for a question (the hotkey)
+#   devos-ask run <question>      answer in this terminal
+
+endpoint="http://127.0.0.1:11435/v1/chat/completions"
+
+ask() {
+  local question
+  if ! devos-models status | grep -q 'is running'; then
+    notify-send "Local model" "Starting $(devos-models default text); ask again in a moment"
+    devos-models start >/dev/null 2>&1
+    return
+  fi
+  question="$(devos-ui ask "Ask the local model:")" || return
+  [[ -n $question ]] || return
+  setsid -f devos-ui term devos-ask devos-ask run "$question" >/dev/null 2>&1
+}
+
+run() {
+  local question=$1 selection answer
+  selection="$(devos-ui selection | head -c 6000)"
+  answer="$(mktemp)"
+  printf '\e[1m%s\e[0m\n\n' "$question"
+  DEVOS_ASK_KEY="$(devos-models key)" DEVOS_ASK_MODEL="$(devos-models default text)" \
+    python3 -I - "$endpoint" "$question" "$selection" <<'PY' | tee "$answer"
+import json, os, sys, urllib.request
+
+endpoint, question, selection = sys.argv[1:4]
+messages = [{"role": "system", "content": "You answer briefly and plainly, in a terminal. Use short paragraphs or lists, no tables."}]
+if selection.strip():
+    messages.append({"role": "user", "content": "Selected text:\n\n" + selection})
+messages.append({"role": "user", "content": question})
+
+request = urllib.request.Request(endpoint, method="POST",
+    headers={"Content-Type": "application/json", "Authorization": "Bearer " + os.environ["DEVOS_ASK_KEY"]},
+    data=json.dumps({"model": os.environ["DEVOS_ASK_MODEL"], "messages": messages, "stream": True,
+                     # Quick answers: Qwen's step-by-step thinking would take minutes on a laptop CPU.
+                     "chat_template_kwargs": {"enable_thinking": False}}).encode())
+try:
+    with urllib.request.urlopen(request) as response:
+        for line in response:
+            line = line.decode().strip()
+            if not line.startswith("data: ") or line == "data: [DONE]":
+                continue
+            delta = json.loads(line[6:])["choices"][0].get("delta", {})
+            text = delta.get("content")
+            if text:
+                print(text, end="", flush=True)
+except OSError as error:
+    print(f"The local model did not answer: {error}", file=sys.stderr)
+    sys.exit(1)
+print()
+PY
+  devos-ui copy <"$answer"
+  rm -f "$answer"
+  printf '\n\e[2m(copied to the clipboard; press Enter to close)\e[0m'
+  read -r
+}
+
+case ${1:-ask} in
+  ask) ask ;;
+  run) run "$2" ;;
+esac

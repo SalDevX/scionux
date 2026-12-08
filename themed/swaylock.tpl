@@ -1,0 +1,23 @@
+color={{ background_strip }}
+indicator-radius=90
+indicator-thickness=8
+show-failed-attempts
+inside-color={{ background_strip }}cc
+inside-clear-color={{ background_strip }}cc
+inside-ver-color={{ background_strip }}cc
+inside-wrong-color={{ background_strip }}cc
+ring-color={{ accent_strip }}
+ring-clear-color={{ yellow_strip }}
+ring-ver-color={{ blue_strip }}
+ring-wrong-color={{ red_strip }}
+key-hl-color={{ green_strip }}
+bs-hl-color={{ red_strip }}
+text-color={{ foreground_strip }}
+text-clear-color={{ foreground_strip }}
+text-ver-color={{ foreground_strip }}
+text-wrong-color={{ red_strip }}
+line-color=00000000
+line-clear-color=00000000
+line-ver-color=00000000
+line-wrong-color=00000000
+separator-color=00000000

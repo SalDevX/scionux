@@ -1,0 +1,139 @@
+#!/bin/bash
+# Omarchy's menu (default/omarchy/omarchy-menu.jsonc, shown by its shell's
+# menu plugin), for the dwm session: Apps, Appearance, Trigger, Setup, Learn
+# and System, a level at a time in devos-menu. Enter opens a submenu or runs
+# the row; Backspace, Left or a right click goes back up; Escape closes it.
+# The bar's menu button opens it; Super + Escape opens it at System.
+#   devos-dwm-menu [id]   open at a submenu, such as system or trigger.capture
+
+root="$(dirname "$(readlink -f "$0")")/.."
+
+# Omarchy's rows, those this session has, as id|glyph|label|action|when.
+# Dotted ids make the tree; a row without an action is a submenu. A row with
+# a when shows only while that shell test succeeds, as in Omarchy's file.
+# Glyphs are Omarchy's own codepoints.
+rows='
+apps|\U000f003b|Apps|devos-dwm-dock apps|
+appearance|\U000f03d8|Appearance||
+trigger|\U000f14de|Trigger||
+setup|\U0000e615|Setup||
+learn|\U000f09d1|Learn||
+system|\U0000f011|System||
+
+appearance.theme|\U000f0e0c|Theme|devos-theme menu|
+appearance.background|\U0000f03e|Background|devos-background menu|
+
+trigger.capture|\U0000f030|Capture||
+trigger.capture.screenshot|\U0000f030|Screenshot|devos-dwm-capture screenshot|
+trigger.capture.screenshot-screen|\U0000f030|Full Screen|devos-dwm-capture screenshot-screen|
+trigger.capture.screenrecord|\U0000f03d|Screenrecord||! [[ -f $XDG_RUNTIME_DIR/devos-recording.pid ]]
+trigger.capture.screenrecord.desktop-audio|\U0000f03d|With desktop audio|devos-dwm-capture record|
+trigger.capture.screenrecord.no-audio|\U0000f03d|With no audio|devos-dwm-capture record-silent|
+trigger.capture.screenrecord-stop|\U0000f03d|Stop Screenrecording|devos-dwm-capture stop|[[ -f $XDG_RUNTIME_DIR/devos-recording.pid ]]
+trigger.capture.text|\U000f0d11|Text|devos-dwm-capture text|
+trigger.capture.color|\U000f00c9|Color|devos-dwm-capture color|
+trigger.toggle|\U000f050e|Toggle||
+trigger.toggle.idle-lock-on|\U0000ef59|Stay Awake|devos-dwm-toggle idle|pgrep -u "$USER" -x xss-lock
+trigger.toggle.idle-lock-off|\U0000ef59|Allow Sleep|devos-dwm-toggle idle|! pgrep -u "$USER" -x xss-lock
+trigger.toggle.notifications-off|\U000f009b|Silence Notifications|devos-dwm-toggle silence|[[ $(devos-notify quiet) != on ]]
+trigger.toggle.notifications-on|\U000f009b|Notifications On|devos-dwm-toggle silence|[[ $(devos-notify quiet) == on ]]
+trigger.toggle.nightlight-on|\U000f050e|Nightlight On|devos-dwm-toggle nightlight|! pgrep -u "$USER" -x gammastep
+trigger.toggle.nightlight-off|\U000f050e|Nightlight Off|devos-dwm-toggle nightlight|pgrep -u "$USER" -x gammastep
+trigger.emoji|\U0000f118|Emoji|devos-emoji|
+trigger.clipboard-history|\U000f0147|Clipboard History|devos-dwm-clipboard history|
+
+setup.audio|\U0000f028|Audio|devos-panel audio|
+setup.network|\U000f05a9|Wi-Fi|devos-panel network|
+setup.bluetooth|\U000f00af|Bluetooth|devos-panel bluetooth|
+setup.power|\U000f0079|Power|devos-panel power|
+setup.agent|\U000f06a9|Default Agent|devos-agent pick|
+
+learn.keybindings|\U0000f11c|Keybindings|xdg-open "$root/docs/hotkeys.pdf"|
+learn.omarchy|\U0000f405|Omarchy|xdg-open https://omarchy.org/manual/|
+learn.dwm|\U0000f405|dwm|devos-ui term "" man dwm|
+
+system.lock|\U0000f023|Lock|loginctl lock-session|
+system.suspend|\U000f04b2|Suspend|systemctl suspend|
+system.logout|\U000f0343|Logout|pkill -TERM -u "$USER" -x dwm|
+system.reboot|\U000f0709|Reboot|systemctl reboot|
+system.shutdown|\U000f0425|Shutdown|systemctl poweroff|
+'
+
+ids=() glyphs=() labels=() actions=() whens=()
+while IFS='|' read -r id glyph label action when; do
+  [[ -n $id ]] || continue
+  ids+=("$id")
+  glyphs+=("$(printf '%b' "$glyph")")
+  labels+=("$label")
+  actions+=("$action")
+  whens+=("$when")
+done <<<"$rows"
+
+# The rows directly under a menu ("" is the top), whose when holds.
+children() {
+  local i parent
+  for i in "${!ids[@]}"; do
+    parent="${ids[i]%.*}"
+    [[ $parent == "${ids[i]}" ]] && parent=""
+    [[ $parent == "$1" ]] || continue
+    if [[ -n ${whens[i]} ]]; then
+      ( eval "${whens[i]}" ) >/dev/null 2>&1 || continue
+    fi
+    echo "$i"
+  done
+}
+
+index() {
+  local i
+  for i in "${!ids[@]}"; do
+    [[ ${ids[i]} == "$1" ]] && { echo "$i"; return 0; }
+  done
+  return 1
+}
+
+menu="${1:-}"
+[[ $menu == root ]] && menu=""
+if [[ -n $menu ]] && ! index "$menu" >/dev/null; then
+  echo "devos-dwm-menu: no menu $menu" >&2
+  exit 2
+fi
+
+while :; do
+  mapfile -t shown < <(children "$menu")
+  # The search line says where you are: "Go…" at the top, as in Omarchy.
+  if [[ -n $menu ]]; then
+    title="${labels[$(index "$menu")]}"
+    back=(--back)
+  else
+    title="Go"
+    back=()
+  fi
+
+  choice="$(for i in "${shown[@]}"; do
+    kind=""
+    [[ -z ${actions[i]} ]] && kind=menu
+    printf '%s\t%s\t\t%s\n' "${glyphs[i]}" "${labels[i]}" "$kind"
+  done | devos-menu -p "$title" "${back[@]}")"
+  status=$?
+
+  if (( status == 2 )); then
+    # Back up a level: to the parent of where we are.
+    if [[ $menu == *.* ]]; then menu="${menu%.*}"; else menu=""; fi
+    continue
+  fi
+  (( status == 0 )) || exit 0
+
+  picked=""
+  for i in "${shown[@]}"; do
+    [[ ${labels[i]} == "$choice" ]] && { picked=$i; break; }
+  done
+  [[ -n $picked ]] || exit 0
+
+  if [[ -z ${actions[picked]} ]]; then
+    menu="${ids[picked]}"
+    continue
+  fi
+  # Its own session, so a menu it opens isn't tied to this one.
+  root="$root" setsid -f bash -c "${actions[picked]}" >/dev/null 2>&1
+  exit 0
+done
