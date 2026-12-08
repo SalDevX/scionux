@@ -1,10 +1,10 @@
 # libdevos: linked statically into each of the session's programs.
 
-PKGS    = x11 xext xinerama cairo pangocairo
+PKGS    = x11 xext xinerama cairo pangocairo librsvg-2.0
 CFLAGS  ?= -O2
 CFLAGS  += -std=c99 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-unused-parameter $(shell pkg-config --cflags $(PKGS))
 
-OBJ = theme.o draw.o x11.o
+OBJ = theme.o draw.o x11.o icons.o
 
 libdevos.a: $(OBJ)
 	$(AR) rcs $@ $(OBJ)

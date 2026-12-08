@@ -74,6 +74,32 @@ void dv_boxblur(unsigned char *data, int w, int h, int stride, int r);
  * g_object_unref() it when done. */
 PangoLayout *dv_text(cairo_t *cr, const char *font, const char *text, int px, int weight);
 
+/* ------------------------------------------------------------------ icons */
+
+/* Finds the icon theme GTK apps use (GTK's settings, then Xfce's) and the
+ * themes it inherits, hicolor last. ownicons, if not NULL, is a folder of a
+ * program's own <name>.svg drawings, looked at before any theme. Call once.
+ * Programs using icons link librsvg. */
+void dv_iconsetup(const char *ownicons);
+
+/* The icon called name, drawn px square, picked as if for want pixels (the
+ * theme's silhouettes are drawn at small sizes; a small PNG is passed over
+ * for a larger one when px is large). name may be a path or file:// URI.
+ * NULL if there's none. */
+cairo_surface_t *dv_icon(const char *name, int want, int px);
+
+/* An SVG or PNG file drawn px square: fitted inside, or with crop, filling
+ * the square and cut to it. NULL if it can't be read. */
+cairo_surface_t *dv_iconfile(const char *path, int px, int crop);
+
+/* A picture w by h drawn px square, fitted or with crop filled, as
+ * dv_iconfile draws files. */
+cairo_surface_t *dv_square(cairo_surface_t *src, int w, int h, int px, int crop);
+
+/* Whether an icon is all one colour, like Gruvbox's silhouettes, so it can
+ * be drawn in the theme's own. */
+int dv_iconmono(cairo_surface_t *s);
+
 /* ------------------------------------------------------------------- X11 */
 
 #ifdef _X11_XLIB_H_
