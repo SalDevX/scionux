@@ -4,8 +4,9 @@ A tiling session for DevOS on the MacBook, modelled on Omarchy's hotkeys, themes
 
 | Folder | What it is |
 | --- | --- |
-| `dwm/` | dwm 6.8 on the `devos` branch. All our changes live in `config.h`; `dwm.c` is upstream's, untouched |
-| `dwl/` | dwl v0.9 on the `devos` branch, for the Wayland session. Our changes live in `config.h`, plus one line in `dwl.c` (`setuptheme`) |
+| `dwm/` | dwm 6.8, cloned by `tools/fetch-upstream`. All our changes live in `config.h`, a link to `wm/dwm/config.h`; `dwm.c` is upstream's, untouched |
+| `dwl/` | dwl v0.9, cloned by `tools/fetch-upstream`, for the Wayland session. Our changes live in `config.h` (a link to `wm/dwl/config.h`), plus one line in `dwl.c` (`setuptheme`) and XWayland in `config.mk`, applied from `wm/dwl/devos.patch` |
+| `wm/` | Our changes to dwm and dwl, kept here because their folders are other people's repositories |
 | `bar/` | The dwm session's top bar, Omarchy's bar in C; its layout and glyphs are in `bar/config.h` |
 | `dock/` | The dwm session's dock and app grid, Omarchy's, in C; their sizes and pins are in `dock/config.h` |
 | `lock/` | The dwm session's lock screen, Omarchy's, in C; its sizes and text are in `lock/config.h` |
@@ -16,37 +17,29 @@ A tiling session for DevOS on the MacBook, modelled on Omarchy's hotkeys, themes
 | `polkit/` | The dwm session's password dialog for administrator actions, Omarchy's, in C, in place of polkit-gnome's; its sizes and text are in `polkit/config.h` |
 | `osd/` | The dwm session's on-screen display for volume and brightness, Omarchy's, in C; its sizes and glyphs are in `osd/config.h` |
 | `panel/` | The bar's drop-down panels (audio, network, Bluetooth, power, calendar), Omarchy's, in Python and GTK 3 |
-| `dwlb/` | The dwl session's bar, built from source |
-| `folio/` | Folio, Omarchy's file manager, built from source; `session/devos-files` runs it |
+| `dwlb/` | The dwl session's bar, built from source (cloned) |
+| `folio/` | Folio, Omarchy's file manager, built from source (cloned); `session/devos-files` runs it |
 | `session/` | The session launchers and every `devos-*` helper; the sessions put this folder on `PATH`. `devos-dwm-*` belong to dwm, `devos-dwl-*` to dwl, the rest serve both |
 | `tools/hotkeys-pdf` | Draws `docs/hotkeys.pdf`, the keyboard map, from `dwm/config.h` (`tools/hotkeys-pdf dwl` for dwl's) |
 | `themes/`, `themed/` | Palettes in Omarchy's `colors.toml` format, and the templates rendered from them |
 | `models/catalog` | The local models that fit this machine |
-| `llama.cpp/`, `whisper.cpp/` | The local model runtimes, built from source |
+| `llama.cpp/`, `whisper.cpp/` | The local model runtimes, built from source (cloned) |
+| `upstream` | The repositories cloned into the folders above, each at a pinned commit; none of them is committed here |
+| `tools/baseline` | Measures the session's memory, idle CPU, battery draw and how fast windows open; results in `docs/benchmarks.md` |
 
 ## Build
 
 ```bash
-# dwm and its dock, and the tools the session uses that aren't installed yet
-make -C dwm
-make -C bar
-make -C dock
-make -C lock
-make -C osd
-make -C notify
-make -C polkit
-make -C picker
-make -C mission
-make -C menu
+# The tools the session uses that aren't installed yet
 sudo pacman -S --needed dmenu i3lock xss-lock clipmenu xcolor slop
 
-# Folio, the dwm session's file manager (Omarchy's), from https://github.com/omacom/folio
-cmake -S folio -B folio/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-cmake --build folio/build -j 6
+# dwm and our programs. dwm is cloned first if it isn't here (tools/fetch-upstream)
+make
 
-# dwl and its bar (the Wayland session)
-make -C dwl
-sudo pacman -S --needed tllist && make -C dwlb
+# Optional, each cloned on first use:
+make folio   # Folio, the dwm session's file manager (Omarchy's)
+make dwl     # dwl and its bar, the Wayland session (needs tllist)
+make ai      # the local model runtimes, several minutes each on the MacBook's four cores
 
 # The old dashboard, only if mission/ isn't built: your xfdashboard fork's
 # dwm branch, in a worktree beside the fork, installed apart from Xfce's build
@@ -57,14 +50,8 @@ meson setup build --native-file ~/dev/xfdashboard-build-tools/native.ini \
 meson compile -C build && meson install -C build
 cd -
 
-# Local AI runtimes (several minutes each on the MacBook's four cores)
-cmake -S llama.cpp -B llama.cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
-cmake --build llama.cpp/build -j 6 --target llama-server llama-cli
-cmake -S whisper.cpp -B whisper.cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DWHISPER_BUILD_TESTS=OFF
-cmake --build whisper.cpp/build -j 6 --target whisper-cli
-
-# Add "dwm (devos)" and "dwl" to the login screen, once
-sudo session/install.sh
+# Add "dwm (devos)" and "dwl" to the login screen, once (and again if this folder moves)
+make install
 ```
 
 ## The dwm session

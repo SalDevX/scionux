@@ -28,6 +28,8 @@ The desktop is already the small part. Keeping it that way, while it gains featu
 
 ## Phase 0: make it shareable (about a week)
 
+**Done 2026-12-08**, except the PKGBUILD (later) and the battery reading (needs the machine unplugged). See the changelog in `CLAUDE.md` and `docs/benchmarks.md`.
+
 Nothing here is committed yet, and a stranger couldn't build it. Before anyone else can help:
 
 1. **Git at the top level.** `dwm/` and `dwl/` stay their own repositories (submodules, or a build step that clones them). `llama.cpp/` (361 MB), `whisper.cpp/` (70 MB), `folio/` (65 MB) and `dwlb/` are other people's code: fetched by the build, not committed.

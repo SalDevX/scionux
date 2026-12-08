@@ -1,0 +1,133 @@
+#!/bin/bash
+# Measures the session, for docs/benchmarks.md.
+#   tools/baseline idle [seconds]   the live session: memory of the desktop's
+#                                   own processes, their CPU over the window
+#                                   (default 60 s), and the battery's draw if
+#                                   it's discharging. Reads /proc and /sys only.
+#   tools/baseline open             how long each program takes to put its
+#                                   window up. Run it in Xephyr (DISPLAY=:7)
+#                                   with dwm and the dock running, never on :0.
+# The desktop is everything the session script started, except what dwm and
+# the dock launched: those are the apps.
+set -uo pipefail
+
+root="$(dirname "$(readlink -f "$0")")/.."
+root="$(readlink -f "$root")"
+
+# The session's desktop processes, one pid a line.
+desktop() {
+  local session pid
+  session=$(pgrep -u "$USER" -f "^/bin/bash $root/session/devos-dwm-session" | head -1)
+  [[ -z $session ]] && { echo "no dwm session running from $root" >&2; return 1; }
+  local -a queue=("$session")
+  while (( ${#queue[@]} )); do
+    pid=${queue[0]}
+    queue=("${queue[@]:1}")
+    echo "$pid"
+    case $(cat "/proc/$pid/comm" 2>/dev/null) in
+      dwm|devos-dock) continue ;;
+    esac
+    for c in $(cat /proc/"$pid"/task/*/children 2>/dev/null); do
+      queue+=("$c")
+    done
+  done
+}
+
+ticks() {
+  awk '{ print $14 + $15 }' "/proc/$1/stat" 2>/dev/null || echo 0
+}
+
+idle() {
+  local secs=${1:-60} hz pid name kb total=0 watts=""
+  local -A before
+  local -a pids
+  hz=$(getconf CLK_TCK)
+  mapfile -t pids < <(desktop) || return 1
+
+  for pid in "${pids[@]}"; do
+    before[$pid]=$(ticks "$pid")
+  done
+  local bat=/sys/class/power_supply/BAT0 samples=0 sum=0 i
+  for (( i = 0; i < secs; i++ )); do
+    if [[ $(cat $bat/status 2>/dev/null) == Discharging ]]; then
+      # µA × µV, in mW
+      sum=$(( sum + $(cat $bat/current_now) * $(cat $bat/voltage_now) / 1000000000 ))
+      (( samples++ ))
+    fi
+    sleep 1
+  done
+
+  # PSS: each process's share of the memory it shares with others, so the
+  # total doesn't count a library twice.
+  local rows="" now=0 used
+  for pid in "${pids[@]}"; do
+    kb=$(awk '/^Pss:/ { print $2 }' "/proc/$pid/smaps_rollup" 2>/dev/null)
+    [[ -z $kb ]] && continue # gone, or a zombie
+    name=$(cat "/proc/$pid/comm")
+    used=$(( $(ticks "$pid") - ${before[$pid]} ))
+    total=$(( total + kb ))
+    now=$(( now + used ))
+    rows+=$(printf '%-22s %8.1f %8.2f' "$name" "$(bc -l <<< "$kb / 1024")" \
+      "$(bc -l <<< "$used * 100 / $hz / $secs")")$'\n'
+  done
+  printf '%-22s %8s %8s\n' process 'PSS MB' 'CPU %'
+  printf '%s' "$rows" | sort -k2 -rn
+  printf '%-22s %8.1f\n' "desktop total" "$(bc -l <<< "$total / 1024")"
+  printf '%-22s %8s %8.2f\n' "desktop CPU" "" "$(bc -l <<< "$now * 100 / $hz / $secs")"
+  if (( samples )); then
+    printf 'battery draw            %.2f W over %d s\n' "$(bc -l <<< "$sum / $samples / 1000")" "$samples"
+  else
+    echo "battery draw            not measured: on mains power (unplug and run again)"
+  fi
+  echo "window                  ${secs} s, $(date '+%F %R'), $(uname -r)"
+}
+
+# Milliseconds from starting a command to its first window being mapped,
+# from the root's MapNotify events.
+timeopen() {
+  local label=$1 log t0 t1 pid
+  shift
+  log=$(mktemp)
+  # In a process group of its own, so xev ends with it.
+  setsid bash -c 'stdbuf -oL xev -root -event substructure 2>/dev/null | while read -r line; do
+    [[ $line == MapNotify* ]] && date +%s%N
+  done' >"$log" </dev/null &
+  local watcher=$!
+  sleep 0.3
+  t0=$(date +%s%N)
+  "$@" &
+  pid=$!
+  for (( i = 0; i < 500; i++ )); do
+    [[ -s $log ]] && break
+    sleep 0.01
+  done
+  if [[ -s $log ]]; then
+    t1=$(head -1 "$log")
+    printf '%-26s %6d ms\n' "$label" $(( (t1 - t0) / 1000000 ))
+  else
+    printf '%-26s  no window in 5 s\n' "$label"
+  fi
+  kill "$pid" 2>/dev/null
+  wait "$pid" 2>/dev/null
+  kill -- -"$watcher" 2>/dev/null
+  wait "$watcher" 2>/dev/null
+  rm -f "$log"
+  sleep 0.5
+}
+
+open() {
+  [[ ${DISPLAY:-} == :0 ]] && { echo "not on :0: run it in Xephyr" >&2; return 1; }
+  export PATH="$root/session:$PATH"
+  timeopen "menu (20 lines)" bash -c 'seq 20 | exec devos-menu -p Test'
+  timeopen "mission control" "$root/mission/devos-mission"
+  timeopen "polkit dialog (demo)" "$root/polkit/devos-polkit" --demo
+  timeopen "lock screen" "$root/lock/devos-lock"
+  timeopen "panel: network (Python)" devos-panel network 600
+  timeopen "panel: power (Python)" devos-panel power 600
+}
+
+case ${1:-} in
+  idle) idle "${2:-60}" ;;
+  open) open ;;
+  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

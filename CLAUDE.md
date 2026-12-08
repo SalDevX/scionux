@@ -1,6 +1,6 @@
 # Working on devos-calamary
 
-DevOS is an Arch distro for Macs. This folder is its "suckless Omarchy" session, built and run on a MacBookPro11,2 (Late 2013, Intel Iris Pro, 16 GB). `README.md` is the map of what's here and how to build it; read it first. Nothing in this folder is committed yet, and the top level isn't a git repository (`dwm/` and `dwl/` are, on their `devos` branches).
+DevOS is an Arch distro for Macs. This folder is its "suckless Omarchy" session, built and run on a MacBookPro11,2 (Late 2013, Intel Iris Pro, 16 GB). `README.md` is the map of what's here and how to build it; read it first. The folder is a git repository (`main`, local only, not pushed anywhere) holding our own code. dwm, dwl, dwlb, Folio, llama.cpp and whisper.cpp are other people's repositories, cloned at the commits `upstream` pins by `tools/fetch-upstream` and ignored; our changes to dwm and dwl live in `wm/` (`dwm/config.h` and `dwl/config.h` are links into it, dwl's other changes are `wm/dwl/devos.patch`). Commit only when the user asks.
 
 ## The setup
 
@@ -15,6 +15,8 @@ DevOS is an Arch distro for Macs. This folder is its "suckless Omarchy" session,
 - Long-running code reacts to events instead of polling: X properties, inotify, `pactl subscribe`, `nmcli monitor`, D-Bus signals, UPower. A timer is the last resort.
 - Ask before downloading external code. A clone the user has approved is fine.
 - Scripts are bash with `[[ ]]` and `(( ))`, two-space indents, `#!/bin/bash`.
+- Nothing personal goes in the repository: no home paths (write them as templates, as `session/*.desktop.in`), user or host names, addresses, network names or screenshots that show them. It is meant to be published.
+- After changing dwl's `config.mk` or `dwl.c`, refresh the patch: `git -C dwl diff > wm/dwl/devos.patch`.
 
 ## How the dwm pieces talk
 
@@ -61,6 +63,11 @@ DevOS is an Arch distro for Macs. This folder is its "suckless Omarchy" session,
 Decisions and milestones, newest first, with the reason when it isn't obvious. Add an entry when something lands or a direction changes.
 
 ### 2026-12-08
+
+- **Phase 0 of the roadmap: the folder is a repository.** git at the top, our code only (158 files); upstream clones pinned in `upstream` and fetched by `tools/fetch-upstream`; `wm/` for our dwm and dwl changes; a top-level `Makefile` (`make` fetches dwm if missing and builds it and our nine programs; `make folio|dwl|ai|install|clean`); MIT `LICENSE` with notes for the parts that aren't ours (`wm/dwl/` stays GPL-3.0, as dwl). The login entries are templates (`session/*.desktop.in`) that `session/install.sh` fills with this folder's path; the ones installed in `/usr/share` render identically, so nothing needed reinstalling.
+  - Checked: a fresh clone builds everything with one `make` and the session runs from it in Xephyr; dwm.c fetched is upstream's byte for byte.
+  - Privacy pass: home paths only in the two login entries (now templates), and a stale LibreOffice lock file (ignored). The theme previews are clean.
+  - `tools/baseline` measures memory (PSS), idle CPU, battery draw, and how fast windows open (in Xephyr only); the first results are in `docs/benchmarks.md`: the desktop is 102 MB and 1% of a core idle, most of both picom, libinput-gestures and the portals; the C programs open in 10 to 40 ms, the Python panels in 230 to 300.
 
 - **Roadmap.** `docs/ROADMAP.md`: make the folder shareable (git, licence, privacy pass, one-command build, a measured baseline), then a shared C library for the code every program copies (`loadcolors`, `roundrect`, the grab, icon lookup) with drawing kept apart from X, then the panels in C on it (Wi-Fi first, with Omarchy's features), 30 days of daily use, then the agent behind bubblewrap and an untrusted X cookie. Wayland, Apple Silicon and an own kernel only on evidence. Follow it unless the user changes it.
 
