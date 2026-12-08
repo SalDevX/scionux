@@ -13,7 +13,7 @@ static const int tickms      = 30000; /* "resets in" is redrawn this often while
 /* The coding agent each subscription opens (Panel.qml's harnesses), for the
  * collectors this session has. */
 static const char *harnesses[][2] = {
-	{ "claude", "claude" }, { "codex", "codex" }, { "opencode", "opencode" },
+	{ "claude", "claude" }, { "codex", "codex" }, { "opencode", "opencode" }, { "grok", "grok" },
 };
 
 /* Make something cool: Omarchy's starters (omarchy-agent-make), asked of the

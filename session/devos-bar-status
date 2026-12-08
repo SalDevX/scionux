@@ -150,19 +150,52 @@ PY
   fi
 }
 
+# Main.qml's nearLimit: an agent with several accounts whose active one is
+# within 15 points of its switch threshold (80% at most) has its limits
+# checked every 3 minutes instead of 15, so the switch is offered in time.
+nearlimit() {
+  python3 -I - "$1" 2>/dev/null <<'PY'
+import glob, json, os, sys
+for path in glob.glob(os.path.join(sys.argv[1], "*.json")):
+    try:
+        record = json.load(open(path))
+    except (OSError, ValueError):
+        continue
+    if len(record.get("accounts") or []) < 2:
+        continue
+    threshold = float((record.get("accountSwitch") or {}).get("threshold") or 95)
+    near = min(0.8, (threshold - 15) / 100)
+    if any(float(l.get("percent") or 0) >= near for l in record.get("limits") or []):
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
 # The usage records change when devos-agent-usage writes them: as the panel
 # opens, and every 15 minutes here, as Omarchy's shell refreshes them (no
-# provider says when a limit moves).
+# provider says when a limit moves). Each run also offers an account switch
+# when the active one has crossed its threshold.
 agentsmonitor() {
   local usage=${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agents/usage
-  local here
+  local here near=false
   here=$(dirname "$(realpath "$0")")
   mkdir -p "$usage"
   gio monitor --dir "$usage" 2>/dev/null | sed -u 's/.*/agents/' &
   if [[ -x $here/../agents/devos-agent-usage ]]; then
     while :; do
-      nice -n 19 "$here/../agents/devos-agent-usage" >/dev/null 2>&1
-      sleep 900
+      # Those runs reuse the transcript scans; only the limits are asked again.
+      if [[ $near == "true" ]]; then
+        nice -n 19 "$here/../agents/devos-agent-usage" --limits-only >/dev/null 2>&1
+      else
+        nice -n 19 "$here/../agents/devos-agent-usage" >/dev/null 2>&1
+      fi
+      if nearlimit "$usage"; then
+        near=true
+        sleep 180
+      else
+        near=false
+        sleep 900
+      fi
     done
   fi
   wait

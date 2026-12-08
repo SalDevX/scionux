@@ -5,10 +5,14 @@
 # where Omarchy keeps them, so the panel and the bar's icon follow the files.
 #   devos-agent-usage [--force] [--limits-only] [agent...]
 #
-# As omarchy-agent-usage-update, less its account registry: two at a time, at
-# idle priority, a record replaced only by one that parses.
+# As omarchy-agent-usage-update: two at a time, at idle priority, a record
+# replaced only by one that parses; the account registry brought up to date
+# first and, with fresh limits, asked whether an account near its threshold
+# should be announced (accounts/account-state, devos-agent-account).
 
 here=$(dirname "$(realpath "$0")")/collectors
+state=$(dirname "$(realpath "$0")")/accounts/account-state
+accounts=${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agents/accounts
 usage=${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agents/usage
 mkdir -p "$usage"
 
@@ -44,6 +48,10 @@ collect() {
   mv "$tmp" "$usage/$agent.json"
 }
 
+# Accounts can be signed in to someone else since they were added; the
+# records name them from the registry, so bring it up to date first.
+[[ -d $accounts ]] && "$state" refresh
+
 # Collectors forced together read the Codex rollouts they share once.
 export OMARCHY_AGENT_USAGE_REFRESH_AT=${EPOCHREALTIME/,/.}
 
@@ -63,4 +71,11 @@ status=0
 for pid in "${pids[@]}"; do
   wait "$pid" || status=1
 done
+# Fresh limits are when an account near a limit gets announced.
+for agent in claude codex grok; do
+  if wanted "$agent" && [[ -f $accounts/$agent.json ]]; then
+    "$state" alert "$agent"
+  fi
+done
+
 exit $status

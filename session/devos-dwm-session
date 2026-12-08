@@ -12,6 +12,9 @@ state="$HOME/.local/state/devos"
 mkdir -p "$state"
 root="$(dirname "$(readlink -f "$0")")/.."
 export PATH="$root/session:$PATH"
+# devos-agent-account's dispatchers lead, so a claude, codex or grok typed in
+# any terminal runs as the account chosen for it.
+export PATH="${XDG_STATE_HOME:-$HOME/.local/state}/devos/agent-accounts/bin:$PATH"
 exec >"$state/dwm.log" 2>&1
 
 # The built-in screen at the size Xfce uses on it, rather than the panel's

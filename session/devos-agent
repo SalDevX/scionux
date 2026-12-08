@@ -14,7 +14,7 @@
 config="$HOME/.config/devos/agent"
 
 # Agents this knows how to start, in the order the picker lists them.
-known=(claude opencode codex pi crush gemini copilot amp)
+known=(claude opencode codex grok pi crush gemini copilot amp)
 
 installed() {
   local agent
@@ -61,10 +61,14 @@ run() {
   local agent
   agent="$(current || pick)" || { echo "No agent chosen." >&2; return 1; }
   cd "$(workdir)" || return
+  # Claude, Codex and Grok start as the account chosen for them
+  # (devos-agent-account), the rest as themselves.
+  local start=("$agent")
+  [[ $agent == "claude" || $agent == "codex" || $agent == "grok" ]] && start=(devos-agent-account exec "$agent")
   if [[ -n $1 ]]; then
-    exec "$agent" "$1"
+    exec "${start[@]}" "$1"
   else
-    exec "$agent"
+    exec "${start[@]}"
   fi
 }
 

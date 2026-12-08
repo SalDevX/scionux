@@ -6,18 +6,22 @@
  * x is where along the bar to open (devos-bar passes DEVOS_BAR_X); without
  * either, under the pointer. Escape or a click outside closes it.
  *
- * Like Omarchy's, it is only a display: it reads the usage records that
- * devos-agent-usage (Omarchy's collectors) writes to
- * ~/.local/state/omarchy/agents/usage/, follows the folder for new ones, and
- * asks for fresh ones as it opens. A line per subscription: its mark, name
- * and plan, a meter per limit window with the time until it resets, a star
- * for the default agent and a button that starts its own. The hero's line
- * rotates through what the token counts add up to, and the starter tiles
- * hand a task to the default agent.
+ * It reads the usage records that devos-agent-usage (Omarchy's collectors)
+ * writes to ~/.local/state/omarchy/agents/usage/, follows the folder for new
+ * ones, and asks for fresh ones as it opens. A line per subscription: its
+ * mark, name and plan, a meter per limit window with the time until it
+ * resets, a star for the default agent and a button that starts its own.
+ * An agent with several accounts (devos-agent-account) shows a block per
+ * account, as Omarchy's October panel did: ACTIVE on the one sessions use,
+ * Use and Autoswitch on the others. The hero's + opens the add screen, which
+ * signs in to one more in a terminal; its other button starts the default
+ * agent. The hero's line rotates through what the token counts add up to,
+ * and the starter tiles hand a task to the default agent.
  *
- * Left out for now: adding and signing in to subscriptions, several accounts
- * on one agent, balances and spend, local models, dragging lines into order,
- * and syncing between machines. */
+ * Left out for now: signing in inside the panel (Omarchy streams the CLI's
+ * codes into it), renaming in place, providers beyond Claude, Codex and Grok
+ * on the add screen, balances and spend, local models, dragging lines into
+ * order, and syncing between machines. */
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
@@ -43,10 +47,13 @@
 #define GL_STAR    "\U000f04ce"
 #define GL_NOSTAR  "\U000f04d2"
 #define GL_NOTE    "\U000f02fd"
+#define GL_ADD     "\U000f0415"
+#define GL_CLOSE   "\U000f0156"
 
 #define MAXLINES   16
 #define MAXWINDOWS 8
 #define MAXSCOPED  4
+#define MAXACCOUNTS 6
 #define LABELRATIO 0.34 /* labelColumnRatio: a limit's title, of the line */
 #define METERH     4    /* Meter's thickness at the default control height */
 
@@ -60,6 +67,15 @@ typedef struct {
 	int nscoped;
 } Limit;
 
+/* one of several subscription accounts on an agent (the record's accounts) */
+typedef struct {
+	char id[48], label[64], email[128], plan[64], note[512];
+	int active, stale;
+	gint64 fetched;
+	Limit limits[MAXWINDOWS];
+	int nlimits;
+} Account;
+
 typedef struct {
 	char id[32], name[64], plan[64], account[128], note[512];
 	char harness[32];          /* the coding agent it opens, if installed */
@@ -67,6 +83,11 @@ typedef struct {
 	int nlimits, stale;
 	gint64 fetched;
 	cairo_surface_t *mark;
+	Account accounts[MAXACCOUNTS];
+	int naccounts;             /* two or more: a block per account */
+	int autoswitch, threshold; /* its registry's switch mode */
+	int resets;                /* Codex's free resets, and when the next lapses */
+	gint64 resetsexpire;
 } Line;
 
 static Line lines[MAXLINES];
@@ -77,7 +98,13 @@ static char defaultagent[32];
 
 /* ------------------------------------------------------------------- view */
 
-enum { H_MARK, H_STAR, H_LAUNCH, H_STARTER, H_LIMIT, H_NOTE, H_PLAN };
+enum { H_MARK, H_STAR, H_LAUNCH, H_STARTER, H_LIMIT, H_NOTE, H_PLAN, H_ACCOUNT, H_USE, H_AUTO,
+       H_ADD, H_HEROLAUNCH, H_CHOICE };
+
+/* the add screen's subscriptions, the ones devos-agent-account signs in to */
+static const char *choices[][2] = { { "claude", "Claude Code" }, { "codex", "Codex" }, { "grok", "Grok" } };
+static cairo_surface_t *choicemarks[LENGTH(choices)];
+static int adding;
 
 typedef struct {
 	DvRect r;
@@ -85,7 +112,7 @@ typedef struct {
 	char tip[512];
 } Hit;
 
-static Hit hits[128];
+static Hit hits[256];
 static int nhits;
 
 /* the keyboard cursor: a kind and index (H_MARK, H_STAR, H_LAUNCH with a
@@ -205,7 +232,7 @@ windowtitle(const char *label, char *out, size_t size)
 /* displayWindows: a model-scoped window ("Fable Weekly") rides the window
  * it's named for as a tick on its meter. */
 static void
-readlimits(Line *l, JsonObject *rec)
+readlimits(Limit *limits, int *nlimits, JsonObject *rec)
 {
 	JsonArray *a = arr(rec, "limits");
 	Limit all[MAXWINDOWS];
@@ -230,25 +257,25 @@ readlimits(Line *l, JsonObject *rec)
 			all[n].reset = 0;
 		n++;
 	}
-	l->nlimits = 0;
+	*nlimits = 0;
 	for (i = 0; i < n; i++)
 		if (!g_regex_match_simple("^.+ (Session|Weekly|Monthly)$", all[i].title, 0, 0))
-			l->limits[l->nlimits++] = all[i];
+			limits[(*nlimits)++] = all[i];
 	for (i = 0; i < n; i++) {
 		if (!g_regex_match_simple("^.+ (Session|Weekly|Monthly)$", all[i].title, 0, 0))
 			continue;
 		sp = strrchr(all[i].title, ' ');
-		for (base = -1, j = 0; j < l->nlimits; j++)
-			if (!strcmp(l->limits[j].title, sp + 1))
+		for (base = -1, j = 0; j < *nlimits; j++)
+			if (!strcmp(limits[j].title, sp + 1))
 				base = j;
-		if (base >= 0 && l->limits[base].nscoped < MAXSCOPED) {
-			Limit *b = &l->limits[base];
+		if (base >= 0 && limits[base].nscoped < MAXSCOPED) {
+			Limit *b = &limits[base];
 
 			snprintf(b->scoped[b->nscoped].title, sizeof b->scoped[0].title, "%.*s",
 			         (int)(sp - all[i].title), all[i].title);
 			b->scoped[b->nscoped++].percent = all[i].percent;
-		} else if (base < 0 && l->nlimits < MAXWINDOWS) {
-			l->limits[l->nlimits++] = all[i];
+		} else if (base < 0 && *nlimits < MAXWINDOWS) {
+			limits[(*nlimits)++] = all[i];
 		}
 	}
 }
@@ -328,7 +355,7 @@ count(double n, char *out, size_t size)
 }
 
 static cairo_surface_t *
-loadmark(const char *id)
+loadmarksize(const char *id, int size)
 {
 	char path[2048];
 	double lum = 0.2126 * theme.bg[0] + 0.7152 * theme.bg[1] + 0.0722 * theme.bg[2];
@@ -337,13 +364,74 @@ loadmark(const char *id)
 	/* a twin drawn dark, for a light background, where there is one */
 	if (lum > 0.5) {
 		snprintf(path, sizeof path, "%s/marks/%s-light.svg", exedir, id);
-		s = dv_iconfile(path, DV_HEADING, 0);
+		s = dv_iconfile(path, size, 0);
 	}
 	if (!s) {
 		snprintf(path, sizeof path, "%s/marks/%s.svg", exedir, id);
-		s = dv_iconfile(path, DV_HEADING, 0);
+		s = dv_iconfile(path, size, 0);
 	}
 	return s;
+}
+
+static cairo_surface_t *
+loadmark(const char *id)
+{
+	return loadmarksize(id, DV_HEADING);
+}
+
+/* usageNote: what keeps the numbers from being current */
+static void
+readnote(char *note, size_t size, JsonObject *o, int stale)
+{
+	*note = '\0';
+	if (*str(o, "usageStatusText") || (stale && *str(o, "authHelpText")))
+		snprintf(note, size, "%s", *str(o, "authHelpText") ? str(o, "authHelpText") : str(o, "usageStatusText"));
+}
+
+/* An agent's accounts, when it has several: each with its own limits, plan
+ * and sign-in; the switch mode comes from devos-agent-account's registry. */
+static void
+readaccounts(Line *l, JsonObject *rec)
+{
+	JsonArray *a = arr(rec, "accounts");
+	JsonParser *p;
+	char *path;
+	int i;
+
+	l->naccounts = 0;
+	l->autoswitch = 0;
+	l->threshold = 95;
+	if (!a || json_array_get_length(a) < 2)
+		return;
+	for (i = 0; i < (int)json_array_get_length(a) && l->naccounts < MAXACCOUNTS; i++) {
+		JsonObject *e = json_array_get_object_element(a, i);
+		Account *c;
+
+		if (!e || !*str(e, "id"))
+			continue;
+		c = &l->accounts[l->naccounts++];
+		memset(c, 0, sizeof *c);
+		snprintf(c->id, sizeof c->id, "%s", str(e, "id"));
+		snprintf(c->label, sizeof c->label, "%s", *str(e, "label") ? str(e, "label") : str(e, "id"));
+		snprintf(c->email, sizeof c->email, "%s", str(e, "email"));
+		snprintf(c->plan, sizeof c->plan, "%s", str(e, "plan"));
+		c->active = num(e, "active") != 0;
+		c->stale = num(e, "stale") != 0;
+		c->fetched = (gint64)num(e, "fetchedAt");
+		readnote(c->note, sizeof c->note, e, c->stale);
+		readlimits(c->limits, &c->nlimits, e);
+	}
+	path = g_strdup_printf("%s/omarchy/agents/accounts/%s.json", g_get_user_state_dir(), l->id);
+	p = json_parser_new();
+	if (json_parser_load_from_file(p, path, NULL) && JSON_NODE_HOLDS_OBJECT(json_parser_get_root(p))) {
+		JsonObject *r = json_node_get_object(json_parser_get_root(p));
+
+		l->autoswitch = !strcmp(str(r, "switch"), "auto");
+		if (num(r, "threshold") > 0)
+			l->threshold = (int)num(r, "threshold");
+	}
+	g_object_unref(p);
+	g_free(path);
 }
 
 static int
@@ -405,7 +493,8 @@ readrecords(void)
 		          num(rec, "todayPrompts") > 0 || num(rec, "todaySessions") > 0 ||
 		          (arr(rec, "limits") && json_array_get_length(arr(rec, "limits"))) ||
 		          (num(rec, "ready") && *str(rec, "tierLabel"));
-		hassub = (arr(rec, "limits") && json_array_get_length(arr(rec, "limits"))) || *str(rec, "tierLabel");
+		hassub = (arr(rec, "limits") && json_array_get_length(arr(rec, "limits"))) || *str(rec, "tierLabel") ||
+		         (arr(rec, "accounts") && json_array_get_length(arr(rec, "accounts")) > 1);
 		if (!hasdata) {
 			g_object_unref(p);
 			continue;
@@ -458,11 +547,16 @@ readrecords(void)
 			snprintf(l->account, sizeof l->account, "%s", str(rec, "accountName"));
 			l->stale = num(rec, "limitsStale") != 0;
 			l->fetched = (gint64)num(rec, "limitsFetchedAt");
-			/* usageNote: what keeps the numbers from being current */
-			if (*str(rec, "usageStatusText") || (l->stale && *str(rec, "authHelpText")))
-				snprintf(l->note, sizeof l->note, "%s", *str(rec, "authHelpText") ? str(rec, "authHelpText")
-				                                                                  : str(rec, "usageStatusText"));
-			readlimits(l, rec);
+			readnote(l->note, sizeof l->note, rec, l->stale);
+			readlimits(l->limits, &l->nlimits, rec);
+			readaccounts(l, rec);
+			/* with several accounts the plans are the accounts' own */
+			if (l->naccounts)
+				*l->plan = '\0';
+			if (obj(rec, "resetCredits")) {
+				l->resets = (int)num(obj(rec, "resetCredits"), "available");
+				l->resetsexpire = parsetime(str(obj(rec, "resetCredits"), "nextExpiresAt"));
+			}
 			findharness(l);
 			l->mark = loadmark(l->id);
 		}
@@ -629,11 +723,13 @@ textbaseline(cairo_t *cr, int px, int weight)
 	return b;
 }
 
-/* CompactLimit: title, meter, time left; the exact share in its tooltip. */
+/* CompactLimit: title, meter, time left; the exact share in its tooltip.
+ * note is the line's or account's, shown in the first row's time slot when
+ * there's no time to show. */
 static double
-limitrow(cairo_t *cr, Line *l, int li, int wi, double y, int draw)
+limitrow(cairo_t *cr, const Limit *w, int stale, gint64 fetched, const char *note, int first, int hitid,
+         double y, int draw)
 {
-	Limit *w = &l->limits[wi];
 	double h = dv_textheight(cr, font, DV_BODYSMALL), titlew = cw * LABELRATIO;
 	double valuew = ceil(dv_textwidth(cr, font, "00h 00m", DV_BODYSMALL, PANGO_WEIGHT_NORMAL));
 	double mx = ox + titlew, mw = ox + cw - valuew - 20 - mx, tickw = 2, tickh = METERH * 2.5;
@@ -658,14 +754,14 @@ limitrow(cairo_t *cr, Line *l, int li, int wi, double y, int draw)
 		duration(left, d, sizeof d);
 		dv_darker(cr, theme.fg, 1.55, 1);
 		dv_label(cr, font, d, DV_BODYSMALL, PANGO_WEIGHT_NORMAL, ox + cw, y, 0, DV_RIGHT);
-	} else if (wi == 0 && *l->note) {
+	} else if (first && note && *note) {
 		DvRect r = { ox + cw - dv_textwidth(cr, font, GL_NOTE, DV_CAPTION, PANGO_WEIGHT_NORMAL), y, 0,
 		             dv_textheight(cr, font, DV_CAPTION) };
 
 		r.w = ox + cw - r.x;
 		dv_darker(cr, theme.fg, 1.55, 1);
 		dv_label(cr, font, GL_NOTE, DV_CAPTION, PANGO_WEIGHT_NORMAL, r.x, y + (h - r.h) / 2, 0, DV_LEFT);
-		addhit(r, H_NOTE, li, l->note);
+		addhit(r, H_NOTE, -1, note);
 	}
 
 	/* the tooltip: used and reset, how old kept numbers are, the scoped */
@@ -676,14 +772,14 @@ limitrow(cairo_t *cr, Line *l, int li, int wi, double y, int draw)
 	} else {
 		g_string_append_printf(g, "%s: %.0f%% used", w->title, round(w->percent * 100));
 	}
-	if (l->stale) {
-		gint64 since = nowms() - l->fetched;
+	if (stale) {
+		gint64 since = nowms() - fetched;
 
-		if (l->fetched > 0 && since > 60000) {
+		if (fetched > 0 && since > 60000) {
 			duration(since, d, sizeof d);
 			snprintf(age, sizeof age, "Last updated %s ago", d);
 		} else {
-			snprintf(age, sizeof age, l->fetched > 0 ? "Last updated less than a minute ago"
+			snprintf(age, sizeof age, fetched > 0 ? "Last updated less than a minute ago"
 			                                         : "Last updated time unavailable");
 		}
 		g_string_append_printf(g, "\n%s", age);
@@ -693,8 +789,122 @@ limitrow(cairo_t *cr, Line *l, int li, int wi, double y, int draw)
 		                       round(w->scoped[i].percent * 100));
 	snprintf(tip, sizeof tip, "%s", g->str);
 	g_string_free(g, TRUE);
-	addhit((DvRect){ ox, y, cw, h }, H_LIMIT, li * MAXWINDOWS + wi, tip);
+	addhit((DvRect){ ox, y, cw, h }, H_LIMIT, hitid, tip);
 	return h;
+}
+
+/* TextLink: caption-sized, dim until hot (underlined then), or bold in the
+ * accent while it's the current choice. Returns its width. */
+static double
+textlink(cairo_t *cr, const char *text, double right, double y, int hot, int current, int kind, int index,
+         const char *tip, int draw)
+{
+	int weight = current ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL;
+	double w = dv_textwidth(cr, font, text, DV_CAPTION, weight), h = dv_textheight(cr, font, DV_CAPTION);
+	DvRect r = { right - w - 4, y - 4, w + 8, h + 8 };
+
+	if (!draw)
+		return w;
+	hot = hot || dv_in(r, px, py);
+	if (current)
+		dv_rgba(cr, theme.accent, 1);
+	else if (hot)
+		dv_rgba(cr, theme.fg, 1);
+	else
+		dv_darker(cr, theme.fg, 1.55, 1);
+	dv_label(cr, font, text, DV_CAPTION, weight, right - w, y, 0, DV_LEFT);
+	if (hot && !current) {
+		double base = y + textbaseline(cr, DV_CAPTION, weight) + 1.5;
+
+		cairo_rectangle(cr, right - w, round(base), w, 1);
+		cairo_fill(cr);
+	}
+	/* Omarchy's link answers 4px around it */
+	addhit(r, kind, index, tip);
+	return w;
+}
+
+/* AccountHeader: the name (bold while sessions use it), its plan, and on
+ * the right ACTIVE or the links: Use, and Autoswitch beside it while the
+ * line is hovered or picked, in its place while it's on. */
+static double
+accounthead(cairo_t *cr, int li, int ai, double y, int draw)
+{
+	Line *l = &lines[li];
+	Account *a = &l->accounts[ai];
+	int id = li * MAXACCOUNTS + ai, picked = cursoron && (curkind == H_USE || curkind == H_AUTO) && curindex == id;
+	double nameh = dv_textheight(cr, font, DV_BODY), capth = dv_textheight(cr, font, DV_CAPTION);
+	double h = fmax(nameh, capth), right = ox + cw, x, w, by;
+	DvRect row = { ox, y, cw, h };
+	int hover = dv_in(row, px, py), useshown, autoshown;
+	char tip[96];
+
+	if (!draw)
+		return h;
+	by = y + (h - nameh) / 2 + textbaseline(cr, DV_BODY, a->active ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL) -
+	     textbaseline(cr, DV_CAPTION, PANGO_WEIGHT_NORMAL);
+	if (a->active) {
+		w = dv_textwidth(cr, font, "ACTIVE", DV_CAPTION, PANGO_WEIGHT_BOLD);
+		dv_rgba(cr, theme.accent, 1);
+		dv_label(cr, font, "ACTIVE", DV_CAPTION, PANGO_WEIGHT_BOLD, right - w, by, 0, DV_LEFT);
+		right -= w;
+	} else {
+		autoshown = l->autoswitch || hover || picked;
+		useshown = !l->autoswitch || hover || picked;
+		if (useshown) {
+			right -= textlink(cr, picked && curkind == H_USE ? "Use \u23ce" : "Use", right, by,
+			                  lit(H_USE, id), 0, H_USE, id, NULL, 1);
+			right -= 12;
+		}
+		if (autoshown) {
+			snprintf(tip, sizeof tip, l->autoswitch ? "Stop switching automatically"
+			                                        : "Switch here automatically at %d%%", l->threshold);
+			right -= textlink(cr, picked && curkind == H_AUTO ? "Autoswitch \u23ce" : "Autoswitch", right, by,
+			                  lit(H_AUTO, id), l->autoswitch, H_AUTO, id, tip, 1);
+		}
+	}
+	right -= 8;
+
+	x = ox;
+	dv_rgba(cr, picked ? theme.accent : theme.fg, 1);
+	w = dv_label(cr, font, a->label, DV_BODY, a->active ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL, x,
+	             y + (h - nameh) / 2, fmin(cw * 0.6, right - x), DV_LEFT);
+	if (*a->email)
+		addhit((DvRect){ x, y, w, h }, H_ACCOUNT, id, a->email);
+	x += w;
+	if (*a->plan && x + 8 < right) {
+		char plan[96];
+
+		snprintf(plan, sizeof plan, "\u00b7 %s", a->plan);
+		x += 8;
+		dv_darker(cr, theme.fg, 1.55, 1);
+		x += dv_label(cr, font, plan, DV_CAPTION, PANGO_WEIGHT_NORMAL, x, by, right - x, DV_LEFT);
+	}
+	if (*a->note && x + 8 < right) {
+		x += 8;
+		dv_darker(cr, theme.fg, 1.55, 1);
+		w = dv_label(cr, font, GL_NOTE, DV_CAPTION, PANGO_WEIGHT_NORMAL, x, by, 0, DV_LEFT);
+		addhit((DvRect){ x, by, w, capth }, H_NOTE, -1, a->note);
+	}
+	return h;
+}
+
+/* resetCreditsText: Codex's free resets, and when the next one lapses */
+static void
+resetstext(const Line *l, char *out, size_t size)
+{
+	gint64 left = l->resetsexpire - nowms();
+	char d[32];
+
+	*out = '\0';
+	if (l->resets <= 0)
+		return;
+	if (l->resetsexpire && left > 0) {
+		duration(left, d, sizeof d);
+		snprintf(out, size, "%d free reset%s \u00b7 next expires in %s", l->resets, l->resets == 1 ? "" : "s", d);
+	} else {
+		snprintf(out, size, "%d free reset%s", l->resets, l->resets == 1 ? "" : "s");
+	}
 }
 
 /* ProviderSection: a separator, then the head (mark, name, plan, note,
@@ -706,7 +916,12 @@ section(cairo_t *cr, int li, double y0, int draw)
 	double y = y0, nameh = dv_textheight(cr, font, DV_BODY), headh = fmax(DV_HEADING, nameh);
 	double ab = dv_iconbuttonsize(DV_TITLE), bx = ox + cw, namex = ox + DV_HEADING + 10, textend, x, w;
 	const char *h = harness(l);
-	int engaged = engagedline == li || (cursoron && curindex == li && curkind != H_STARTER), i, def = isdefault(l);
+	int engaged = engagedline == li || (cursoron && ((curindex == li && (curkind == H_MARK || curkind == H_STAR ||
+	                                                                      curkind == H_LAUNCH)) ||
+	                                                 ((curkind == H_USE || curkind == H_AUTO) &&
+	                                                  curindex / MAXACCOUNTS == li)));
+	int i, a, def = isdefault(l);
+	char resets[128];
 	DvRect r;
 
 	if (draw)
@@ -790,13 +1005,35 @@ section(cairo_t *cr, int li, double y0, int draw)
 		}
 	}
 	y += headh;
-	if (l->nlimits > 0) {
+	if (l->naccounts) {
+		/* a block per account: its header, then its windows */
+		for (a = 0; a < l->naccounts; a++) {
+			Account *c = &l->accounts[a];
+
+			y += 16 + (a > 0 ? 6 : 0);
+			y += accounthead(cr, li, a, y, draw);
+			for (i = 0; i < c->nlimits; i++) {
+				y += i ? 12 : 14;
+				y += limitrow(cr, &c->limits[i], c->stale, c->fetched, NULL, 0,
+				              ((MAXLINES + li) * MAXACCOUNTS + a) * MAXWINDOWS + i, y, draw);
+			}
+		}
+	} else if (l->nlimits > 0) {
 		y += 16;
 		for (i = 0; i < l->nlimits; i++) {
 			if (i > 0)
 				y += 12;
-			y += limitrow(cr, l, li, i, y, draw);
+			y += limitrow(cr, &l->limits[i], l->stale, l->fetched, l->note, i == 0, li * MAXWINDOWS + i, y, draw);
 		}
+	}
+	resetstext(l, resets, sizeof resets);
+	if (*resets) {
+		y += 12;
+		if (draw) {
+			dv_darker(cr, theme.fg, 1.55, 1);
+			dv_label(cr, font, resets, DV_CAPTION, PANGO_WEIGHT_NORMAL, ox, y, cw, DV_LEFT);
+		}
+		y += dv_textheight(cr, font, DV_CAPTION);
 	}
 	return y - y0;
 }
@@ -841,15 +1078,110 @@ startersection(cairo_t *cr, double y0, int draw)
 	return y - y0;
 }
 
+/* HeroButton: a 34px square in the dim grey at 12%, the glyph in that grey,
+ * both lit in the accent (and a 1px border) while hot. */
+static void
+herobutton(cairo_t *cr, DvRect r, const char *glyph, int kind, const char *tip)
+{
+	int hot = lit(kind, 0) || dv_in(r, px, py);
+	double gh = dv_textheight(cr, font, DV_HEADING);
+
+	dv_roundrect(cr, r.x, r.y, r.w, r.h, DV_RADIUS);
+	dv_darker(cr, theme.fg, 1.55, 0.12);
+	cairo_fill(cr);
+	if (hot) {
+		dv_roundrect(cr, r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1, DV_RADIUS - 0.5);
+		dv_rgba(cr, theme.accent, 1);
+		cairo_set_line_width(cr, 1);
+		cairo_stroke(cr);
+		dv_rgba(cr, theme.accent, 1);
+	} else {
+		dv_darker(cr, theme.fg, 1.55, 1);
+	}
+	dv_label(cr, font, glyph, DV_HEADING, PANGO_WEIGHT_NORMAL, round(r.x + r.w / 2), round(r.y + (r.h - gh) / 2), 0,
+	         DV_CENTER);
+	addhit(r, kind, 0, tip);
+}
+
+static int
+installed(const char *program)
+{
+	char *path = g_find_program_in_path(program);
+
+	g_free(path);
+	return path != NULL;
+}
+
+/* The add screen: a separator, then each subscription's mark over its name,
+ * three across; one not installed is dimmed and says so. */
+static double
+addsection(cairo_t *cr, double y0, int draw)
+{
+	double y = y0, markh = 40, nameh = dv_textheight(cr, font, DV_CAPTION);
+	double tileh = markh + 6 + nameh + 12, tilew = (cw - 2 * 10) / 3;
+	int i;
+
+	if (draw)
+		dv_separator(cr, &theme, ox, y, cw);
+	y += 1 + 14;
+	for (i = 0; draw && i < (int)LENGTH(choices); i++) {
+		DvRect r = { ox + i * (tilew + 10), y, tilew, tileh };
+		int ok = installed(choices[i][0]), hot = ok && (lit(H_CHOICE, i) || dv_in(r, px, py));
+		char tip[128];
+
+		cairo_push_group(cr);
+		if (choicemarks[i]) {
+			double mw = cairo_image_surface_get_width(choicemarks[i]);
+			double mh = cairo_image_surface_get_height(choicemarks[i]);
+			double scale = hot ? 1.08 : 1;
+
+			cairo_save(cr);
+			cairo_translate(cr, r.x + r.w / 2, r.y + 6 + markh / 2);
+			cairo_scale(cr, scale, scale);
+			cairo_set_source_surface(cr, choicemarks[i], -mw / 2, -mh / 2);
+			cairo_paint(cr);
+			cairo_restore(cr);
+		}
+		dv_rgba(cr, hot ? theme.accent : theme.fg, 1);
+		dv_label(cr, font, choices[i][1], DV_CAPTION, PANGO_WEIGHT_BOLD, round(r.x + r.w / 2), r.y + 6 + markh + 6, r.w,
+		         DV_CENTER);
+		cairo_pop_group_to_source(cr);
+		cairo_paint_with_alpha(cr, ok ? 1 : 0.5);
+		if (ok)
+			snprintf(tip, sizeof tip, "Sign in to a %s account", choices[i][1]);
+		else
+			snprintf(tip, sizeof tip, "%s isn't installed (%s)", choices[i][1], choices[i][0]);
+		addhit(r, H_CHOICE, i, tip);
+	}
+	y += tileh;
+	return y - y0;
+}
+
 static double
 layout(cairo_t *cr, int draw)
 {
-	double y = oy;
-	const char *meta = nphrases ? phrases[phrase % nphrases] : "Let's make something cool";
+	double y = oy, bw = 34, heroh, trailw = adding ? bw : 2 * bw + 6;
+	const char *meta = adding ? "Add an account" : nphrases ? phrases[phrase % nphrases] : "Let's make something cool";
+	char tip[96];
 	int i;
 
 	nhits = 0;
-	y += dv_hero(cr, &theme, font, ox, y, cw, GL_AGENTS, theme.fg, 1, "Agents", meta, NULL, metaalpha, 0, 0, draw);
+	heroh = dv_hero(cr, &theme, font, ox, y, cw, GL_AGENTS, theme.fg, 1, "Agents", meta, NULL, adding ? 1 : metaalpha,
+	                trailw, bw, draw);
+	if (draw) {
+		/* the + (the X that leaves the add screen), then the default agent */
+		DvRect r = { ox + cw - bw, round(y + (heroh - bw) / 2), bw, bw };
+
+		if (!adding) {
+			snprintf(tip, sizeof tip, *defaultagent ? "Start %s" : "Start an agent", defaultagent);
+			herobutton(cr, r, GL_LAUNCH, H_HEROLAUNCH, tip);
+			r.x -= bw + 6;
+		}
+		herobutton(cr, r, adding ? GL_CLOSE : GL_ADD, H_ADD, adding ? "Back to limits" : "Add an account");
+	}
+	y += heroh;
+	if (adding)
+		return y + 16 + addsection(cr, y + 16, draw) - oy;
 	for (i = 0; i < nlines; i++)
 		y += 16 + section(cr, i, y + 16, draw);
 	if (starters_shown())
@@ -1027,10 +1359,90 @@ startprompt(int i)
 	quit();
 }
 
+/* Use: new sessions (and, for Claude, running ones) move to this account.
+ * The records follow once devos-agent-account's update lands. */
+static void
+useaccount(int id)
+{
+	Line *l = &lines[id / MAXACCOUNTS];
+	Account *a = &l->accounts[id % MAXACCOUNTS];
+	char *argv[] = { "devos-agent-account", "use", l->id, a->id, NULL };
+	int i;
+
+	if (a->active)
+		return;
+	spawn(argv);
+	for (i = 0; i < l->naccounts; i++)
+		l->accounts[i].active = &l->accounts[i] == a;
+	if (curkind == H_USE || curkind == H_AUTO)
+		cursoron = 0;
+	redraw();
+}
+
+/* Autoswitch: at the threshold, switch by itself instead of offering it. */
+static void
+toggleauto(Line *l)
+{
+	char *argv[] = { "devos-agent-account", "mode", l->id, l->autoswitch ? "manual" : "auto", NULL };
+
+	spawn(argv);
+	l->autoswitch = !l->autoswitch;
+	redraw();
+}
+
+static void
+setadding(int on)
+{
+	int i;
+
+	adding = on;
+	for (i = 0; i < (int)LENGTH(choices); i++) {
+		if (on && !choicemarks[i])
+			choicemarks[i] = loadmarksize(choices[i][0], 40);
+	}
+	cursoron = 0;
+	curkind = curindex = -1;
+	tiphit = -1;
+	redraw();
+}
+
+/* Signing in happens in a terminal, where the CLI shows its link and code;
+ * the panel's folder monitor shows the new account once it's added. */
+static void
+addaccount(int i)
+{
+	char *argv[] = { "devos-ui", "term", "devos-agent", "bash", "-c",
+	                 "devos-agent-account add \"$1\"; echo; read -rsn1 -p 'Press any key to close.'", "add",
+	                 (char *)choices[i][0], NULL };
+
+	if (!installed(choices[i][0]))
+		return;
+	spawn(argv);
+	quit();
+}
+
 static void
 activate(int kind, int index)
 {
+	char *start[] = { "devos-agent", "launch", NULL };
+
 	switch (kind) {
+	case H_USE:
+		useaccount(index);
+		break;
+	case H_AUTO:
+		toggleauto(&lines[index / MAXACCOUNTS]);
+		break;
+	case H_ADD:
+		setadding(!adding);
+		break;
+	case H_CHOICE:
+		addaccount(index);
+		break;
+	case H_HEROLAUNCH:
+		spawn(start);
+		quit();
+		break;
 	case H_LAUNCH:
 	case H_MARK:
 		launch(index);
@@ -1046,23 +1458,43 @@ activate(int kind, int index)
 
 /* ------------------------------------------------------------- keyboard */
 
-/* The rows the keys walk (Panel.qml's keyRows): each line's mark, star and
- * terminal, then the starters two by two. */
+/* The rows the keys walk (Panel.qml's keyRows): the hero's buttons, each
+ * line's mark, star and terminal and each of its accounts not in use
+ * (Autoswitch, Use), then the starters two by two. On the add screen: the X,
+ * then the subscriptions. */
 typedef struct { int kind[3], index[3], n; } Row;
 
 static int
 rows(Row *out, int max)
 {
-	int n = 0, i;
+	int n = 0, i, a;
+	Row *r = &out[n++];
 
+	r->n = 0;
+	r->kind[r->n] = H_ADD, r->index[r->n++] = 0;
+	if (adding) {
+		r = &out[n++];
+		r->n = 0;
+		for (i = 0; i < (int)LENGTH(choices) && i < 3; i++)
+			r->kind[r->n] = H_CHOICE, r->index[r->n++] = i;
+		return n;
+	}
+	r->kind[r->n] = H_HEROLAUNCH, r->index[r->n++] = 0;
 	for (i = 0; i < nlines && n < max; i++) {
-		Row *r = &out[n++];
-
+		r = &out[n++];
 		r->n = 0;
 		r->kind[r->n] = H_MARK, r->index[r->n++] = i;
 		if (harness(&lines[i])) {
 			r->kind[r->n] = H_STAR, r->index[r->n++] = i;
 			r->kind[r->n] = H_LAUNCH, r->index[r->n++] = i;
+		}
+		for (a = 0; a < lines[i].naccounts && n < max; a++) {
+			if (lines[i].accounts[a].active)
+				continue;
+			r = &out[n++];
+			r->n = 0;
+			r->kind[r->n] = H_AUTO, r->index[r->n++] = i * MAXACCOUNTS + a;
+			r->kind[r->n] = H_USE, r->index[r->n++] = i * MAXACCOUNTS + a;
 		}
 	}
 	if (starters_shown())
@@ -1080,7 +1512,7 @@ rows(Row *out, int max)
 static void
 move(int dx, int dy)
 {
-	Row rs[MAXLINES + 8];
+	Row rs[MAXLINES * (MAXACCOUNTS + 1) + 8];
 	int n = rows(rs, LENGTH(rs)), r = -1, c = 0, i, j;
 
 	if (!n)
@@ -1118,7 +1550,10 @@ keypress(XKeyEvent *e)
 	text[len > 0 ? len : 0] = '\0';
 	switch (sym) {
 	case XK_Escape:
-		quit();
+		if (adding)
+			setadding(0);
+		else
+			quit();
 		break;
 	case XK_Down:
 	case XK_j:
@@ -1150,9 +1585,21 @@ keypress(XKeyEvent *e)
 	case XK_R:
 		refresh(1);
 		break;
+	case XK_m:
+	case XK_M:
+		/* Autoswitch for the picked account's agent, or the first with several */
+		if (cursoron && (curkind == H_USE || curkind == H_AUTO))
+			toggleauto(&lines[curindex / MAXACCOUNTS]);
+		else
+			for (int i = 0; i < nlines; i++)
+				if (lines[i].naccounts) {
+					toggleauto(&lines[i]);
+					break;
+				}
+		break;
 	default:
 		/* 1 to 9: the line of that number */
-		if (*text >= '1' && *text <= '9' && *text - '1' < nlines) {
+		if (!adding && *text >= '1' && *text <= '9' && *text - '1' < nlines) {
 			cursoron = 1;
 			curindex = *text - '1';
 			curkind = harness(&lines[curindex]) ? H_LAUNCH : H_MARK;
@@ -1207,7 +1654,8 @@ motion(double x, double y)
 	px = x, py = y;
 	/* the pointer moves the cursor onto what it's over, unseen until a key */
 	if (i >= 0 && (hits[i].kind == H_STAR || hits[i].kind == H_LAUNCH || hits[i].kind == H_STARTER ||
-	               hits[i].kind == H_MARK)) {
+	               hits[i].kind == H_MARK || hits[i].kind == H_USE || hits[i].kind == H_AUTO ||
+	               hits[i].kind == H_ADD || hits[i].kind == H_HEROLAUNCH || hits[i].kind == H_CHOICE)) {
 		curkind = hits[i].kind;
 		curindex = hits[i].index;
 	}
