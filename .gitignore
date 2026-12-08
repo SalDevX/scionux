@@ -23,6 +23,7 @@
 /power/devos-power
 /audio/devos-audio
 /bluetooth/devos-bluetooth
+/calendar/devos-calendar
 /agents/collectors/__pycache__/
 *.o
 __pycache__/

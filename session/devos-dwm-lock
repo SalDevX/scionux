@@ -17,7 +17,7 @@ ondisplay() {
 release() {
   local pid
   "$root/dock/devos-dock" apps close 2>/dev/null
-  for pid in $(pgrep -u "$USER" -x 'devos-menu|devos-picker|devos-mission|devos-network|devos-agents|devos-power|devos-audio|devos-bluetooth|dmenu|slop|xcolor'); do
+  for pid in $(pgrep -u "$USER" -x 'devos-menu|devos-picker|devos-mission|devos-network|devos-agents|devos-power|devos-audio|devos-bluetooth|devos-calendar|dmenu|slop|xcolor'); do
     ondisplay "$pid" && kill "$pid"
   done
   # A panel is python3 running panel/devos-panel.
