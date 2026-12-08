@@ -162,6 +162,10 @@ void dv_switch(cairo_t *cr, const DvTheme *t, double x, double y, double trackh,
 double dv_fieldheight(cairo_t *cr, const char *font, double padh);
 void dv_field(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, double padw,
               const char *text, const char *placeholder, int masked, int state);
+/* dv_field with its own padding each side: TextField's rightPadding, room
+ * for a button inside the field's right end. */
+void dv_fieldpad(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, double padl, double padr,
+                 const char *text, const char *placeholder, int masked, int state);
 
 /* PanelToolTip: text in a box whose top is at y, centred on x, kept between
  * minx and maxx. */

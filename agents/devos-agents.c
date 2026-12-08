@@ -18,10 +18,17 @@
  * agent. The hero's line rotates through what the token counts add up to,
  * and the starter tiles hand a task to the default agent.
  *
- * Left out for now: signing in inside the panel (Omarchy streams the CLI's
- * codes into it), renaming in place, providers beyond Claude, Codex and Grok
- * on the add screen, balances and spend, local models, dragging lines into
- * order, and syncing between machines. */
+ * Signing in happens here, as in Omarchy: a second account is named first,
+ * then devos-agent-account add --events runs the CLI's login, and the panel
+ * shows what it says (the state, a code to confirm in the browser, a field
+ * for a code to paste back, the link to open again). While it runs the panel
+ * lets go of the pointer, so the browser can be used beside it, and takes the
+ * keyboard only while the pointer is over it; closing it cancels the
+ * sign-in.
+ *
+ * Left out for now: renaming in place, providers beyond Claude, Codex and
+ * Grok on the add screen, balances and spend, local models, dragging lines
+ * into order, and syncing between machines. */
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
@@ -49,6 +56,7 @@
 #define GL_NOTE    "\U000f02fd"
 #define GL_ADD     "\U000f0415"
 #define GL_CLOSE   "\U000f0156"
+#define GL_CHECK   "\U000f012c"
 
 #define MAXLINES   16
 #define MAXWINDOWS 8
@@ -99,12 +107,25 @@ static char defaultagent[32];
 /* ------------------------------------------------------------------- view */
 
 enum { H_MARK, H_STAR, H_LAUNCH, H_STARTER, H_LIMIT, H_NOTE, H_PLAN, H_ACCOUNT, H_USE, H_AUTO,
-       H_ADD, H_HEROLAUNCH, H_CHOICE };
+       H_ADD, H_HEROLAUNCH, H_CHOICE, H_PASTELINK, H_REOPEN, H_FIELDOK };
 
 /* the add screen's subscriptions, the ones devos-agent-account signs in to */
 static const char *choices[][2] = { { "claude", "Claude Code" }, { "codex", "Codex" }, { "grok", "Grok" } };
 static cairo_surface_t *choicemarks[LENGTH(choices)];
 static int adding;
+
+/* the add screen's stages, as Omarchy's addStage: the subscriptions, naming
+ * a second account, its sign-in running, and a failed one */
+enum { ADD_PICK, ADD_NAME, ADD_RUNNING, ADD_ERROR };
+static int addstage, addchoice = -1;
+static char addchecks[LENGTH(choices)][16]; /* add --check: first, additional, missing */
+static char addfield[256];                  /* the name, or the code to paste */
+static char addstatus[256], addcode[32], addurl[2048], addresult[512];
+static int addphase;                        /* the sign-in has said what to do */
+static int addneedspaste, addchecking, addprivate;
+static int kbdheld;                         /* the keyboard, while signing in */
+static GSubprocess *addproc;
+static cairo_surface_t *setupmark;
 
 typedef struct {
 	DvRect r;
@@ -793,6 +814,24 @@ limitrow(cairo_t *cr, const Limit *w, int stale, gint64 fetched, const char *not
 	return h;
 }
 
+/* Text wrapped to w, in the colour set; returns its height. */
+static double
+wrapped(cairo_t *cr, const char *text, int px, int weight, double x, double y, double w, int draw)
+{
+	PangoLayout *l = dv_text(cr, font, text, px, weight);
+	PangoRectangle ink, log;
+
+	pango_layout_set_width(l, (int)(w * PANGO_SCALE));
+	pango_layout_set_wrap(l, PANGO_WRAP_WORD_CHAR);
+	pango_layout_get_extents(l, &ink, &log);
+	if (draw) {
+		cairo_move_to(cr, x, y);
+		pango_cairo_show_layout(cr, l);
+	}
+	g_object_unref(l);
+	return ceil(log.height / (double)PANGO_SCALE);
+}
+
 /* TextLink: caption-sized, dim until hot (underlined then), or bold in the
  * accent while it's the current choice. Returns its width. */
 static double
@@ -1115,18 +1154,16 @@ installed(const char *program)
 /* The add screen: a separator, then each subscription's mark over its name,
  * three across; one not installed is dimmed and says so. */
 static double
-addsection(cairo_t *cr, double y0, int draw)
+picksection(cairo_t *cr, double y0, int draw)
 {
 	double y = y0, markh = 40, nameh = dv_textheight(cr, font, DV_CAPTION);
 	double tileh = markh + 6 + nameh + 12, tilew = (cw - 2 * 10) / 3;
 	int i;
 
-	if (draw)
-		dv_separator(cr, &theme, ox, y, cw);
-	y += 1 + 14;
 	for (i = 0; draw && i < (int)LENGTH(choices); i++) {
 		DvRect r = { ox + i * (tilew + 10), y, tilew, tileh };
-		int ok = installed(choices[i][0]), hot = ok && (lit(H_CHOICE, i) || dv_in(r, px, py));
+		int ok = installed(choices[i][0]) && strcmp(addchecks[i], "missing");
+		int hot = ok && (lit(H_CHOICE, i) || dv_in(r, px, py));
 		char tip[128];
 
 		cairo_push_group(cr);
@@ -1147,13 +1184,131 @@ addsection(cairo_t *cr, double y0, int draw)
 		         DV_CENTER);
 		cairo_pop_group_to_source(cr);
 		cairo_paint_with_alpha(cr, ok ? 1 : 0.5);
-		if (ok)
-			snprintf(tip, sizeof tip, "Sign in to a %s account", choices[i][1]);
-		else
+		if (!ok)
 			snprintf(tip, sizeof tip, "%s isn't installed (%s)", choices[i][1], choices[i][0]);
+		else if (!strcmp(addchecks[i], "additional"))
+			snprintf(tip, sizeof tip, "Add another %s account", choices[i][1]);
+		else
+			snprintf(tip, sizeof tip, "Sign in to %s", choices[i][1]);
 		addhit(r, H_CHOICE, i, tip);
 	}
-	y += tileh;
+	return tileh;
+}
+
+/* TextField with FieldConfirm inside its right end: the name, or the code. */
+static double
+fieldrow(cairo_t *cr, double y, const char *placeholder, int masked, int draw)
+{
+	double fh = dv_fieldheight(cr, font, DV_PADY), b = dv_iconbuttonsize(DV_TITLE), inset = 4;
+	DvRect r = { ox, y, cw, fh }, ok = { ox + cw - inset - b, round(y + (fh - b) / 2), b, b };
+
+	if (!draw)
+		return fh;
+	dv_fieldpad(cr, &theme, font, r, DV_GAP, b + 2 * inset, addfield, placeholder, masked, DV_FOCUS);
+	if (*addfield) {
+		dv_iconbutton(cr, &theme, font, ok, GL_CHECK, DV_TITLE,
+		              lit(H_FIELDOK, 0) || dv_in(ok, px, py) ? DV_HOT : 0);
+		addhit(ok, H_FIELDOK, 0, "Confirm");
+	}
+	return fh;
+}
+
+/* A TextLink on its own line, from the left. */
+static double
+linkrow(cairo_t *cr, const char *text, int kind, double y, int draw)
+{
+	double w = dv_textwidth(cr, font, text, DV_CAPTION, PANGO_WEIGHT_NORMAL);
+
+	textlink(cr, text, ox + w, y, lit(kind, 0), 0, kind, 0, NULL, draw);
+	return dv_textheight(cr, font, DV_CAPTION);
+}
+
+static int
+pastelinkshown(void)
+{
+	return addchoice >= 0 && !strcmp(choices[addchoice][0], "claude") && !addneedspaste && !addchecking;
+}
+
+/* What's being set up, after the separator: naming it, the sign-in as the
+ * CLI tells it (a code to confirm, a field for one to paste back, the page
+ * to open again), or why it failed. */
+static double
+addsection(cairo_t *cr, double y0, int draw)
+{
+	double y = y0;
+
+	if (draw)
+		dv_separator(cr, &theme, ox, y, cw);
+	y += 1 + 14;
+	switch (addstage) {
+	case ADD_PICK:
+		y += picksection(cr, y, draw);
+		break;
+	case ADD_NAME:
+		dv_darker(cr, theme.fg, 1.55, 1);
+		y += wrapped(cr, "Name this account. It signs in through a private window, so your browser's current "
+		             "account isn't picked up.", DV_CAPTION, PANGO_WEIGHT_NORMAL, ox, y, cw, draw);
+		y += 10;
+		y += fieldrow(cr, y, "Work", 0, draw);
+		break;
+	case ADD_RUNNING:
+		if (!addphase) {
+			dv_darker(cr, theme.fg, 1.55, 1);
+			y += wrapped(cr, addstatus, DV_BODYSMALL, PANGO_WEIGHT_NORMAL, ox, y, cw, draw);
+			break;
+		}
+		dv_rgba(cr, theme.fg, 1);
+		y += wrapped(cr, addchecking ? "Checking the code\u2026" : "Log in through your browser", DV_BODY,
+		             PANGO_WEIGHT_BOLD, ox, y, cw, draw);
+		/* only what the plain line doesn't say: which window, when private */
+		if (addprivate && !addchecking) {
+			y += 10;
+			dv_darker(cr, theme.fg, 1.55, 1);
+			y += wrapped(cr, addstatus, DV_BODYSMALL, PANGO_WEIGHT_NORMAL, ox, y, cw, draw);
+		}
+		if (*addcode) {
+			PangoLayout *l;
+			PangoAttrList *attrs;
+
+			y += 10;
+			dv_darker(cr, theme.fg, 1.55, 1);
+			y += wrapped(cr, "Confirm this code in your browser", DV_CAPTION, PANGO_WEIGHT_NORMAL, ox, y, cw, draw);
+			y += 4;
+			l = dv_text(cr, font, addcode, DV_DISPLAY, PANGO_WEIGHT_BOLD);
+			attrs = pango_attr_list_new();
+			pango_attr_list_insert(attrs, pango_attr_letter_spacing_new(2 * PANGO_SCALE));
+			pango_layout_set_attributes(l, attrs);
+			pango_attr_list_unref(attrs);
+			if (draw) {
+				dv_rgba(cr, theme.accent, 1);
+				cairo_move_to(cr, ox, y);
+				pango_cairo_show_layout(cr, l);
+			}
+			g_object_unref(l);
+			y += dv_textheight(cr, font, DV_DISPLAY);
+		}
+		if (addneedspaste) {
+			y += 10;
+			dv_darker(cr, theme.fg, 1.55, 1);
+			y += wrapped(cr, "If the page shows a code instead of finishing, paste it here.", DV_CAPTION,
+			             PANGO_WEIGHT_NORMAL, ox, y, cw, draw);
+			y += 6;
+			y += fieldrow(cr, y, "Code", 1, draw);
+		}
+		if (pastelinkshown()) {
+			y += 10;
+			y += linkrow(cr, "Page showing a code instead?", H_PASTELINK, y, draw);
+		}
+		if (*addurl && !addchecking) {
+			y += 10;
+			y += linkrow(cr, "Open the sign-in page again", H_REOPEN, y, draw);
+		}
+		break;
+	case ADD_ERROR:
+		dv_rgba(cr, theme.urgent, 1);
+		y += wrapped(cr, addresult, DV_BODYSMALL, PANGO_WEIGHT_NORMAL, ox, y, cw, draw);
+		break;
+	}
 	return y - y0;
 }
 
@@ -1161,13 +1316,21 @@ static double
 layout(cairo_t *cr, int draw)
 {
 	double y = oy, bw = 34, heroh, trailw = adding ? bw : 2 * bw + 6;
-	const char *meta = adding ? "Add an account" : nphrases ? phrases[phrase % nphrases] : "Let's make something cool";
+	int setup = adding && addstage != ADD_PICK && addchoice >= 0;
+	const char *meta = setup ? "Setting up" : adding ? "Add an account"
+	                   : nphrases ? phrases[phrase % nphrases] : "Let's make something cool";
 	char tip[96];
 	int i;
 
 	nhits = 0;
-	heroh = dv_hero(cr, &theme, font, ox, y, cw, GL_AGENTS, theme.fg, 1, "Agents", meta, NULL, adding ? 1 : metaalpha,
-	                trailw, bw, draw);
+	heroh = dv_hero(cr, &theme, font, ox, y, cw, setup ? "" : GL_AGENTS, theme.fg, 1,
+	                setup ? choices[addchoice][1] : "Agents", meta, NULL, adding ? 1 : metaalpha, trailw, bw, draw);
+	if (draw && setup && setupmark) {
+		double mh = cairo_image_surface_get_height(setupmark);
+
+		cairo_set_source_surface(cr, setupmark, ox, round(y + (heroh - mh) / 2));
+		cairo_paint(cr);
+	}
 	if (draw) {
 		/* the + (the X that leaves the add screen), then the default agent */
 		DvRect r = { ox + cw - bw, round(y + (heroh - bw) / 2), bw, bw };
@@ -1177,7 +1340,7 @@ layout(cairo_t *cr, int draw)
 			herobutton(cr, r, GL_LAUNCH, H_HEROLAUNCH, tip);
 			r.x -= bw + 6;
 		}
-		herobutton(cr, r, adding ? GL_CLOSE : GL_ADD, H_ADD, adding ? "Back to limits" : "Add an account");
+		herobutton(cr, r, adding ? GL_CLOSE : GL_ADD, H_ADD, adding ? "Back to the limits" : "Add an account");
 	}
 	y += heroh;
 	if (adding)
@@ -1281,9 +1444,14 @@ redraw(void)
 
 /* --------------------------------------------------------------- actions */
 
+static void stopsignin(void);
+static void checkadd(void);
+
 static void
 quit(void)
 {
+	/* a sign-in running ends with the panel, as Omarchy's Cancel */
+	stopsignin();
 	XUngrabKeyboard(dpy, CurrentTime);
 	XUngrabPointer(dpy, CurrentTime);
 	XFlush(dpy);
@@ -1390,12 +1558,60 @@ toggleauto(Line *l)
 	redraw();
 }
 
+static const long grabmask = ButtonPressMask | PointerMotionMask | EnterWindowMask | LeaveWindowMask;
+
+/* While a sign-in runs, the keyboard is the panel's only while the pointer
+ * is over it, so a code can be pasted here and the browser used beside. */
+static void
+holdkeys(int on)
+{
+	if (on && !kbdheld)
+		kbdheld = XGrabKeyboard(dpy, win, True, GrabModeAsync, GrabModeAsync, CurrentTime) == GrabSuccess;
+	else if (!on && kbdheld) {
+		XUngrabKeyboard(dpy, CurrentTime);
+		kbdheld = 0;
+	}
+	XFlush(dpy);
+}
+
+static int
+signingin(void)
+{
+	return adding && addstage == ADD_RUNNING;
+}
+
+/* Back to holding both, as the panel does the rest of the time. */
+static void
+regrab(void)
+{
+	kbdheld = 0;
+	dv_xgrab(dpy, win, grabmask, None);
+}
+
+/* A sign-in that's running stops (its CLI and any half-made home with it). */
+static void
+stopsignin(void)
+{
+	if (addproc) {
+		g_subprocess_send_signal(addproc, SIGTERM);
+		g_clear_object(&addproc);
+	}
+}
+
 static void
 setadding(int on)
 {
-	int i;
+	int i, was = signingin();
 
+	stopsignin();
+	if (on)
+		checkadd();
 	adding = on;
+	addstage = ADD_PICK;
+	addchoice = -1;
+	*addfield = '\0';
+	if (was)
+		regrab();
 	for (i = 0; i < (int)LENGTH(choices); i++) {
 		if (on && !choicemarks[i])
 			choicemarks[i] = loadmarksize(choices[i][0], 40);
@@ -1406,19 +1622,235 @@ setadding(int on)
 	redraw();
 }
 
-/* Signing in happens in a terminal, where the CLI shows its link and code;
- * the panel's folder monitor shows the new account once it's added. */
 static void
-addaccount(int i)
+readchecks(const char *out)
 {
-	char *argv[] = { "devos-ui", "term", "devos-agent", "bash", "-c",
-	                 "devos-agent-account add \"$1\"; echo; read -rsn1 -p 'Press any key to close.'", "add",
-	                 (char *)choices[i][0], NULL };
+	char **lines = g_strsplit(out ? out : "", "\n", -1), **l;
+	int i;
 
-	if (!installed(choices[i][0]))
+	for (l = lines; *l; l++) {
+		char **f = g_strsplit(*l, " ", 2);
+
+		for (i = 0; f[0] && f[1] && i < (int)LENGTH(choices); i++)
+			if (!strcmp(f[0], choices[i][0]))
+				snprintf(addchecks[i], sizeof addchecks[i], "%s", g_strstrip(f[1]));
+		g_strfreev(f);
+	}
+	g_strfreev(lines);
+}
+
+static void
+checked(GObject *source, GAsyncResult *res, gpointer data)
+{
+	char *out = NULL;
+
+	if (g_subprocess_communicate_utf8_finish(G_SUBPROCESS(source), res, &out, NULL, NULL))
+		readchecks(out);
+	g_free(out);
+	g_object_unref(source);
+	redraw();
+}
+
+/* Whether each would be a first sign-in or another account (named first). */
+static void
+checkadd(void)
+{
+	GSubprocess *p = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, NULL,
+	                                  "devos-agent-account", "add", "--check", NULL);
+	int i;
+
+	for (i = 0; i < (int)LENGTH(choices); i++)
+		*addchecks[i] = '\0';
+	if (p)
+		g_subprocess_communicate_utf8_async(p, NULL, NULL, checked, NULL);
+}
+
+/* One line from the sign-in: the add command's own are tagged; everything
+ * else is the CLI talking, where only the link, a code to confirm and an
+ * invitation to paste one back matter (handleAddLine). */
+static void
+signinline(char *line)
+{
+	GRegex *ansi = g_regex_new("\x1b\\[[0-9;]*m", 0, 0, NULL);
+	char *text = g_regex_replace(ansi, line, -1, 0, "", 0, NULL);
+	GMatchInfo *m = NULL;
+	GRegex *code = g_regex_new("(?:^|code:)\\s*([A-Z0-9]{4}-[A-Z0-9]{4})\\s*$", 0, 0, NULL);
+	GRegex *url = g_regex_new("(https://\\S+)", 0, 0, NULL);
+
+	if (g_str_has_prefix(text, "@@devos status ")) {
+		snprintf(addstatus, sizeof addstatus, "%s", text + 15);
+		addphase = 1;
+	} else if (g_str_has_prefix(text, "@@devos done ")) {
+		/* back to the page, where the account shows once its limits arrive;
+		 * the command finishes on its own (its notification is still to go) */
+		g_clear_object(&addproc);
+		setadding(0);
+	} else if (g_str_has_prefix(text, "@@devos error ")) {
+		snprintf(addresult, sizeof addresult, "%s", text + 14);
+		addstage = ADD_ERROR;
+		addchecking = 0;
+		g_clear_object(&addproc);
+		regrab();
+	} else {
+		if (g_regex_match(code, text, 0, &m)) {
+			char *c = g_match_info_fetch(m, 1);
+
+			snprintf(addcode, sizeof addcode, "%s", c);
+			g_free(c);
+		}
+		g_match_info_free(m);
+		m = NULL;
+		if (!addchecking && g_regex_match_simple("paste code", text, G_REGEX_CASELESS, 0))
+			addneedspaste = 1;
+		if (!*addurl && g_regex_match(url, text, 0, &m)) {
+			char *u = g_match_info_fetch(m, 1);
+
+			snprintf(addurl, sizeof addurl, "%s", u);
+			g_free(u);
+		}
+		g_match_info_free(m);
+	}
+	g_regex_unref(ansi);
+	g_regex_unref(code);
+	g_regex_unref(url);
+	g_free(text);
+	redraw();
+}
+
+/* Lines until the output ends; an end before done or error is a sign-in
+ * that didn't finish. data is the process the stream belongs to. */
+static void
+gotline(GObject *source, GAsyncResult *res, gpointer data)
+{
+	GDataInputStream *in = G_DATA_INPUT_STREAM(source);
+	GSubprocess *proc = data;
+	char *line = g_data_input_stream_read_line_finish(in, res, NULL, NULL);
+
+	if (!line) {
+		if (proc == addproc && signingin()) {
+			snprintf(addresult, sizeof addresult, "The sign-in didn't finish.");
+			addstage = ADD_ERROR;
+			addchecking = 0;
+			g_clear_object(&addproc);
+			regrab();
+			redraw();
+		}
+		g_object_unref(in);
+		g_object_unref(proc);
 		return;
-	spawn(argv);
-	quit();
+	}
+	if (proc == addproc)
+		signinline(line);
+	g_free(line);
+	g_data_input_stream_read_line_async(in, G_PRIORITY_DEFAULT, NULL, gotline, proc);
+}
+
+/* devos-agent-account add --events, its output followed line by line; the
+ * pointer is let go so the browser it opens can be used. */
+static void
+startadd(const char *name)
+{
+	char label[sizeof addfield];
+	const char *argv[] = { "devos-agent-account", "add", "--events", choices[addchoice][0], label, NULL };
+	GError *err = NULL;
+	GDataInputStream *in;
+
+	/* the name may be the field itself, emptied below */
+	snprintf(label, sizeof label, "%s", name ? name : "");
+	if (!*label)
+		argv[4] = NULL;
+	addprivate = !strcmp(addchecks[addchoice], "additional");
+	snprintf(addstatus, sizeof addstatus, "Starting\u2026");
+	*addcode = *addurl = *addresult = *addfield = '\0';
+	addphase = addneedspaste = addchecking = 0;
+	addproc = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE |
+	                                  G_SUBPROCESS_FLAGS_STDERR_MERGE, &err);
+	if (!addproc) {
+		snprintf(addresult, sizeof addresult, "%s", err->message);
+		g_error_free(err);
+		addstage = ADD_ERROR;
+		redraw();
+		return;
+	}
+	in = g_data_input_stream_new(g_subprocess_get_stdout_pipe(addproc));
+	g_data_input_stream_read_line_async(in, G_PRIORITY_DEFAULT, NULL, gotline, g_object_ref(addproc));
+	addstage = ADD_RUNNING;
+	cursoron = 0;
+	curkind = curindex = -1;
+	XUngrabPointer(dpy, CurrentTime);
+	XUngrabKeyboard(dpy, CurrentTime);
+	kbdheld = 0;
+	if (px >= 0)
+		holdkeys(1);
+	redraw();
+}
+
+/* A tile: a second account is named first; a first one signs in at once. */
+static void
+chooseadd(int i)
+{
+	char *out = NULL;
+
+	if (!installed(choices[i][0]) || !strcmp(addchecks[i], "missing"))
+		return;
+	/* the check hasn't answered yet: ask again, and wait this once */
+	if (!*addchecks[i] && g_spawn_command_line_sync("devos-agent-account add --check", &out, NULL, NULL, NULL))
+		readchecks(out);
+	g_free(out);
+	addchoice = i;
+	if (setupmark)
+		cairo_surface_destroy(setupmark);
+	setupmark = loadmarksize(choices[i][0], DV_DISPLAY);
+	if (!strcmp(addchecks[i], "additional")) {
+		addstage = ADD_NAME;
+		*addfield = '\0';
+		cursoron = 0;
+		redraw();
+	} else {
+		startadd("");
+	}
+}
+
+/* The code goes to the CLI's stdin, where its prompt waits for it. */
+static void
+submitpaste(void)
+{
+	GOutputStream *out;
+	char *line;
+
+	g_strstrip(addfield);
+	if (!addproc || !*addfield)
+		return;
+	out = g_subprocess_get_stdin_pipe(addproc);
+	line = g_strdup_printf("%s\n", addfield);
+	g_output_stream_write_all(out, line, strlen(line), NULL, NULL, NULL);
+	g_output_stream_flush(out, NULL, NULL);
+	g_free(line);
+	memset(addfield, 0, sizeof addfield);
+	addneedspaste = 0;
+	addchecking = 1;
+	redraw();
+}
+
+static void
+submitfield(void)
+{
+	if (addstage == ADD_NAME) {
+		g_strstrip(addfield);
+		startadd(addfield);
+	} else if (signingin() && addneedspaste) {
+		submitpaste();
+	}
+}
+
+static void
+reopensignin(void)
+{
+	const char *argv[] = { "devos-agent-account", "browse", addprivate ? "--private" : addurl,
+	                       addprivate ? addurl : NULL, NULL };
+
+	if (*addurl)
+		spawn((char **)argv);
 }
 
 static void
@@ -1437,7 +1869,19 @@ activate(int kind, int index)
 		setadding(!adding);
 		break;
 	case H_CHOICE:
-		addaccount(index);
+		chooseadd(index);
+		break;
+	case H_PASTELINK:
+		addneedspaste = 1;
+		addchecking = 0;
+		cursoron = 0;
+		redraw();
+		break;
+	case H_REOPEN:
+		reopensignin();
+		break;
+	case H_FIELDOK:
+		submitfield();
 		break;
 	case H_HEROLAUNCH:
 		spawn(start);
@@ -1473,10 +1917,17 @@ rows(Row *out, int max)
 	r->n = 0;
 	r->kind[r->n] = H_ADD, r->index[r->n++] = 0;
 	if (adding) {
-		r = &out[n++];
-		r->n = 0;
-		for (i = 0; i < (int)LENGTH(choices) && i < 3; i++)
-			r->kind[r->n] = H_CHOICE, r->index[r->n++] = i;
+		if (addstage == ADD_PICK) {
+			r = &out[n++];
+			r->n = 0;
+			for (i = 0; i < (int)LENGTH(choices) && i < 3; i++)
+				r->kind[r->n] = H_CHOICE, r->index[r->n++] = i;
+		} else if (signingin()) {
+			if (pastelinkshown())
+				r = &out[n++], r->n = 0, r->kind[r->n] = H_PASTELINK, r->index[r->n++] = 0;
+			if (*addurl && !addchecking)
+				r = &out[n++], r->n = 0, r->kind[r->n] = H_REOPEN, r->index[r->n++] = 0;
+		}
 		return n;
 	}
 	r->kind[r->n] = H_HEROLAUNCH, r->index[r->n++] = 0;
@@ -1540,6 +1991,49 @@ move(int dx, int dy)
 	redraw();
 }
 
+/* What's on the clipboard, for a code copied from the browser. */
+static void
+pasteclipboard(void)
+{
+	char *out = NULL, *p;
+	size_t n = strlen(addfield);
+
+	if (!g_spawn_command_line_sync("xsel --clipboard --output", &out, NULL, NULL, NULL) || !out)
+		return;
+	for (p = out; *p; p++)
+		if (*p == '\n' || *p == '\r' || *p == '\t')
+			*p = ' ';
+	g_strstrip(out);
+	snprintf(addfield + n, sizeof addfield - n, "%s", out);
+	g_free(out);
+}
+
+/* Keys while the name or code field is shown: it takes them. */
+static void
+fieldkey(KeySym sym, const char *text, int len, unsigned int mods)
+{
+	size_t n = strlen(addfield);
+
+	if (sym == XK_Escape) {
+		setadding(0);
+	} else if (sym == XK_Return || sym == XK_KP_Enter) {
+		submitfield();
+	} else if (sym == XK_BackSpace) {
+		while (n > 0 && (addfield[n - 1] & 0xc0) == 0x80)
+			n--;
+		if (n > 0)
+			addfield[n - 1] = '\0';
+	} else if ((mods & ControlMask) && (sym == XK_u || sym == XK_U)) {
+		memset(addfield, 0, sizeof addfield);
+	} else if (((mods & ControlMask) && (sym == XK_v || sym == XK_V)) || ((mods & ShiftMask) && sym == XK_Insert)) {
+		pasteclipboard();
+	} else if (len > 0 && !(mods & ControlMask) && (unsigned char)text[0] >= 0x20 && text[0] != 0x7f) {
+		if (n + len < sizeof addfield)
+			memcpy(addfield + n, text, len), addfield[n + len] = '\0';
+	}
+	redraw();
+}
+
 static void
 keypress(XKeyEvent *e)
 {
@@ -1548,6 +2042,10 @@ keypress(XKeyEvent *e)
 	int len = XLookupString(e, text, sizeof text - 1, &sym, NULL);
 
 	text[len > 0 ? len : 0] = '\0';
+	if (adding && (addstage == ADD_NAME || (signingin() && addneedspaste))) {
+		fieldkey(sym, text, len, e->state);
+		return;
+	}
 	switch (sym) {
 	case XK_Escape:
 		if (adding)
@@ -1655,7 +2153,8 @@ motion(double x, double y)
 	/* the pointer moves the cursor onto what it's over, unseen until a key */
 	if (i >= 0 && (hits[i].kind == H_STAR || hits[i].kind == H_LAUNCH || hits[i].kind == H_STARTER ||
 	               hits[i].kind == H_MARK || hits[i].kind == H_USE || hits[i].kind == H_AUTO ||
-	               hits[i].kind == H_ADD || hits[i].kind == H_HEROLAUNCH || hits[i].kind == H_CHOICE)) {
+	               hits[i].kind == H_ADD || hits[i].kind == H_HEROLAUNCH || hits[i].kind == H_CHOICE ||
+	               hits[i].kind == H_PASTELINK || hits[i].kind == H_REOPEN || hits[i].kind == H_FIELDOK)) {
 		curkind = hits[i].kind;
 		curindex = hits[i].index;
 	}
@@ -1705,7 +2204,13 @@ xevent(XEvent *ev, void *data)
 	case MotionNotify:
 		motion(ev->xmotion.x, ev->xmotion.y);
 		break;
+	case EnterNotify:
+		if (signingin())
+			holdkeys(1);
+		break;
 	case LeaveNotify:
+		if (signingin() && ev->xcrossing.mode == NotifyNormal)
+			holdkeys(0);
 		px = py = -1;
 		engagedline = -1;
 		tiphit = -1;
@@ -1852,13 +2357,14 @@ main(int argc, char *argv[])
 	dv_xvisual(dpy, screen, &vis);
 	winh = 1;
 	win = dv_xpopup(dpy, screen, &vis, winx, winy, width, winh, "devos-agents", "DROPDOWN_MENU");
-	XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask | PointerMotionMask | LeaveWindowMask);
+	XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask | PointerMotionMask | EnterWindowMask |
+	                       LeaveWindowMask);
 	XDefineCursor(dpy, win, XCreateFontCursor(dpy, XC_left_ptr));
 	surface = cairo_xlib_surface_create(dpy, win, vis.visual, width, winh);
 	resize();
 	XMapRaised(dpy, win);
 	XFlush(dpy);
-	grabbed = dv_xgrab(dpy, win, ButtonPressMask | PointerMotionMask | LeaveWindowMask, None);
+	grabbed = dv_xgrab(dpy, win, grabmask, None);
 	if (!(grabbed & DV_GRABKEYBOARD)) {
 		fputs("devos-agents: can't take the keyboard\n", stderr);
 		return 1;

@@ -9,7 +9,9 @@
 #
 #   devos-agent-account use [provider] [account|next]
 #   devos-agent-account list [provider]
-#   devos-agent-account add [provider] [name]      sign in to one more
+#   devos-agent-account add [--events] [provider] [name]   sign in to one more
+#   devos-agent-account add --check
+#   devos-agent-account browse [--private] <url>
 #   devos-agent-account reauth <provider> <account>
 #   devos-agent-account remove [provider] <account>
 #   devos-agent-account rename [provider] <account> <name>
@@ -67,6 +69,8 @@ notify() {
   shift
   notify-send --app-name Agents --icon "$marks/$provider.svg" "$@" 2>/dev/null
 }
+
+events=false
 
 update() {
   nice -n 19 "$usage" "$@" >/dev/null 2>&1 &
@@ -179,8 +183,8 @@ for p in json.load(sys.stdin):
 # Your main browser is almost certainly signed in to the account you already
 # have, and a login would quietly reuse it: the CLIs open their login page
 # through $BROWSER, so this points it at a private window of the default one.
-private_browser() {
-  local entry exec flag dir
+browser_command() {
+  local entry exec dir
   entry=$(xdg-settings get default-web-browser 2>/dev/null)
   IFS=: read -ra dirs <<<"${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
   for dir in "${dirs[@]}"; do
@@ -189,15 +193,33 @@ private_browser() {
     break
   done
   [[ -n ${exec:-} ]] || exec=xdg-open
+  browser_exec=$exec
   case ${exec##*/} in
-    *firefox* | *librewolf* | *zen* | *floorp* | *waterfox*) flag=--private-window ;;
-    *edge*) flag=--inprivate ;;
-    xdg-open) flag="" ;;
-    *) flag=--incognito ;;
+    *firefox* | *librewolf* | *zen* | *floorp* | *waterfox*) browser_flag=--private-window ;;
+    *edge*) browser_flag=--inprivate ;;
+    xdg-open) browser_flag="" ;;
+    *) browser_flag=--incognito ;;
   esac
+}
+
+private_browser() {
+  browser_command
   browser=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/devos-account-browser.XXXXXX") || return 1
-  printf '#!/bin/bash\nsetsid -f %q %s "$1" >/dev/null 2>&1\n' "$exec" "$flag" >"$browser"
+  printf '#!/bin/bash\nsetsid -f %q %s "$1" >/dev/null 2>&1\n' "$browser_exec" "$browser_flag" >"$browser"
   chmod +x "$browser"
+}
+
+# The panel's "Open the sign-in page again", in the kind of window it opened in.
+browse() {
+  if [[ ${1:-} == "--private" ]]; then
+    shift
+    browser_command
+    if [[ -n $browser_flag ]]; then
+      setsid -f "$browser_exec" "$browser_flag" "$1" >/dev/null 2>&1
+      return
+    fi
+  fi
+  setsid -f xdg-open "$1" >/dev/null 2>&1
 }
 
 login_command() {
@@ -220,82 +242,145 @@ primary_signed_in() {
   "$state" list "$1" | json "any(a[\"home\"] == \"$HOME/.$1\" and a[\"signedIn\"] for a in d[0][\"accounts\"])" | grep -qx true
 }
 
+# With --events (the panel's sign-in), progress is Omarchy's tagged lines,
+# `@@devos status|done|error <text>`, mixed into the CLI's own output, which
+# carries the link and any code the panel shows; a code pasted in the panel
+# arrives on stdin. Without, it's a terminal's plain text.
+say() {
+  if [[ $events == "true" ]]; then
+    printf '@@devos status %s\n' "$*"
+  else
+    echo "$*"
+  fi
+}
+
+fail() {
+  if [[ $events == "true" ]]; then
+    printf '@@devos error %s\n' "$1"
+  else
+    echo "$1" >&2
+  fi
+  exit 1
+}
+
+# The result also lands as a notification, which stays until it's closed: the
+# sign-in ends in the browser, where a card that leaves by itself goes unseen.
+finish() {
+  if [[ $events == "true" ]]; then
+    printf '@@devos done %s\n' "$1"
+  else
+    echo
+    echo "$1"
+  fi
+  notify "$provider" -u critical "$2" "$3"
+}
+
+# A login waits on the browser for as long as it takes; behind a `wait` the
+# panel's Cancel (SIGTERM) stops it at once. It keeps this script's stdin,
+# where the panel sends a pasted code.
+interruptible() {
+  "$@" <&0 &
+  wait $!
+}
+
+# `add --check`: per provider, whether adding one now is its first sign-in
+# (through the normal browser), an additional account (named, through a
+# private window), or not possible because its CLI isn't installed.
+check() {
+  local p
+  for p in claude codex grok; do
+    if ! type -aP "$p" | grep -qvF "$dispatchers/"; then
+      echo "$p missing"
+    elif primary_signed_in "$p"; then
+      echo "$p additional"
+    else
+      echo "$p first"
+    fi
+  done
+}
+
 # Signing in: the first account where the CLI always looks, through the normal
 # browser; each one after into a home of its own, through a private window.
 add() {
-  local provider=${1:-} label=${2:-} name added recovered account login
+  local name recovered account login
+  provider=${1:-}
+  local label=${2:-}
   if ! provider_ok "$provider"; then
+    [[ $events == "true" ]] && usage
     provider=$(printf '%s\n' Claude Codex Grok | devos-ui menu "Add an agent:") || exit 130
     provider=${provider,,}
     provider_ok "$provider" || exit 130
   fi
   name=$(name_of "$provider")
   if ! type -aP "$provider" | grep -qvF "$dispatchers/"; then
-    echo "$name's CLI ($provider) isn't installed. Install it, then add the account again."
-    exit 1
+    fail "$name's CLI ($provider) isn't installed. Install it, then add the account again."
   fi
   dispatch "$provider"
   read -r -a login <<<"$(login_command "$provider")"
 
+  # Cancelling stops the CLI's login too, and leaves no half-made home behind.
   home=""
   browser=""
   trap '[[ -n $browser ]] && rm -f "$browser"; [[ -n $home && -d $home && $home == */.pending/* ]] && rm -rf "$home"' EXIT
+  trap 'pkill -TERM -P $$; exit 130' TERM INT
 
   if ! primary_signed_in "$provider"; then
-    echo "Sign in to $name in the browser window that opens."
-    if env -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u GROK_HOME "DEVOS_AGENT_${provider^^}_HOME=" "${login[@]}" &&
+    say "Sign in to $name in the browser window that opens."
+    if interruptible env -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u GROK_HOME "DEVOS_AGENT_${provider^^}_HOME=" "${login[@]}" 2>&1 &&
       primary_signed_in "$provider"; then
       update --force "$provider"
-      echo
-      echo "Signed in to $name."
-      notify "$provider" "$name is ready" "Signed in to $name."
+      finish "Signed in to $name." "$name is ready to code" "Signed in to $name."
       return
     fi
-    echo "The $name sign-in didn't finish." >&2
-    exit 1
+    fail "The $name sign-in didn't finish."
   fi
 
   # A sign-in that finished but was interrupted before it was registered.
-  recovered=$("$state" recover "$provider") || { echo "$recovered" >&2; exit 1; }
+  recovered=$("$state" recover "$provider") || fail "$recovered"
   if [[ $(json 'len(d)' <<<"$recovered") != "0" ]]; then
-    announce "$provider" "$recovered"
+    announce "$recovered"
     return
   fi
 
-  if [[ -z $label && -t 0 ]]; then
+  if [[ -z $label && $events != "true" && -t 0 ]]; then
     read -r -p "Name this $name account (e.g. Work): " label || exit 130
   fi
-  cat <<EOF
-
-Sign in as the account you're adding in the private window that opens.
-If a private window was already open, close it first, or the site may reuse whoever it has signed in.
-
-Don't log out of the $name CLI to do this: logging out revokes the saved sign-in.
-
-EOF
-  home=$("$state" begin "$provider" "$label" "$$") || { echo "Couldn't make a home for the account." >&2; exit 1; }
-  private_browser || exit 1
-  env BROWSER="$browser" "$(home_env "$provider")=$home" "${login[@]}"
+  if [[ $events == "true" ]]; then
+    say "Sign in as the account you're adding in the private window that opens."
+  else
+    echo
+    echo "Sign in as the account you're adding in the private window that opens."
+    echo "If a private window was already open, close it first, or the site may reuse whoever it has signed in."
+    echo
+    echo "Don't log out of the $name CLI to do this: logging out revokes the saved sign-in."
+    echo
+  fi
+  home=$("$state" begin "$provider" "$label" "$$") || fail "Couldn't make a home for the account."
+  private_browser || fail "Couldn't make a home for the account."
+  interruptible env BROWSER="$browser" "$(home_env "$provider")=$home" "${login[@]}" 2>&1
   if account=$("$state" register "$provider" "$label" "$home" 2>&1); then
     home=""
-    announce "$provider" "[$account]"
+    announce "[$account]"
   else
     (( $? == 130 )) || home=""
-    echo "$account" >&2
-    exit 1
+    fail "$account"
   fi
 }
 
 # Accounts just added are the ones wanted next, so sessions switch to the newest.
 announce() {
-  local provider=$1 name added newest
+  local name added newest label
   name=$(name_of "$provider")
-  added=$(json '", ".join(a["label"] + (" (" + a["email"] + ")" if a.get("email") else "") for a in d)' <<<"$2")
-  newest=$(json 'd[-1]["id"]' <<<"$2")
-  echo
-  echo "Added $added."
-  use "$provider" "$newest"
+  added=$(json '", ".join(a["label"] + (" (" + a["email"] + ")" if a.get("email") else "") for a in d)' <<<"$1")
+  newest=$(json 'd[-1]["id"]' <<<"$1")
+  label=$(json 'd[-1]["label"]' <<<"$1")
+  # Switched through the registry itself, as Omarchy's add does: the one
+  # notification is the "ready for more" below.
+  "$state" use "$provider" "$newest" >/dev/null || fail "Added $added, but sessions couldn't switch to it."
+  dispatch "$provider"
+  [[ $events == "true" ]] || echo "New $name sessions use $label."
   update --force "$provider"
+  finish "Added $added." "$name is ready for more" "Tokens now flowing from the $label account."
 }
 
 reauth() {
@@ -380,7 +465,17 @@ case $command in
     [[ -z ${1:-} ]] || provider_ok "$1" || usage
     list "$@"
     ;;
-  add) add "$@" ;;
+  add)
+    case ${1:-} in
+      --check) check; exit ;;
+      --events) events=true; shift ;;
+    esac
+    add "$@"
+    ;;
+  browse)
+    [[ -n ${1:-} ]] || usage
+    browse "$@"
+    ;;
   use | reauth | remove | rename | threshold | mode)
     if ! provider_ok "${1:-}"; then
       default=$(default_provider) || { echo "Name a provider: claude, codex or grok." >&2; exit 1; }

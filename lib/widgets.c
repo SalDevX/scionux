@@ -279,10 +279,10 @@ dv_fieldheight(cairo_t *cr, const char *font, double padh)
 }
 
 void
-dv_field(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, double padw,
-         const char *text, const char *placeholder, int masked, int state)
+dv_fieldpad(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, double padl, double padr,
+            const char *text, const char *placeholder, int masked, int state)
 {
-	double th = dv_textheight(cr, font, DV_BODY), x = r.x + 1 + padw, y = r.y + (r.h - th) / 2, w;
+	double th = dv_textheight(cr, font, DV_BODY), x = r.x + 1 + padl, y = r.y + (r.h - th) / 2, w;
 	char dots[3 * 128 + 1];
 	PangoLayout *l;
 	PangoAttrList *attrs;
@@ -293,12 +293,12 @@ dv_field(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, double padw,
 	else
 		dv_box(cr, r, DV_RADIUS, t->fg, DV_FILLIDLE, DV_LINEIDLE);
 	cairo_save(cr);
-	cairo_rectangle(cr, x, r.y, r.w - 2 - 2 * padw, r.h);
+	cairo_rectangle(cr, x, r.y, r.w - 2 - (padl + padr), r.h);
 	cairo_clip(cr);
 	if (!*text) {
 		dv_darker(cr, t->fg, 1.5, 1);
 		if (placeholder)
-			dv_label(cr, font, placeholder, DV_BODY, PANGO_WEIGHT_NORMAL, x, y, r.w - 2 - 2 * padw, DV_LEFT);
+			dv_label(cr, font, placeholder, DV_BODY, PANGO_WEIGHT_NORMAL, x, y, r.w - 2 - (padl + padr), DV_LEFT);
 		w = 0;
 	} else {
 		if (masked) {
@@ -317,8 +317,8 @@ dv_field(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, double padw,
 		}
 		extent(l, &w, NULL);
 		/* the end of a long text stays in view, as a line edit scrolls */
-		if (w > r.w - 2 - 2 * padw - 2)
-			x -= w - (r.w - 2 - 2 * padw - 2);
+		if (w > r.w - 2 - (padl + padr) - 2)
+			x -= w - (r.w - 2 - (padl + padr) - 2);
 		dv_rgba(cr, t->fg, 1);
 		cairo_move_to(cr, x, y);
 		pango_cairo_show_layout(cr, l);
@@ -330,6 +330,13 @@ dv_field(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, double padw,
 		cairo_fill(cr);
 	}
 	cairo_restore(cr);
+}
+
+void
+dv_field(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, double padw,
+         const char *text, const char *placeholder, int masked, int state)
+{
+	dv_fieldpad(cr, t, font, r, padw, padw, text, placeholder, masked, state);
 }
 
 void
