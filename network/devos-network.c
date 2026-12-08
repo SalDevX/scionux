@@ -56,7 +56,7 @@ static Window root, win;
 static DvVisual vis;
 static DvTheme theme;
 static cairo_surface_t *surface;
-static int winx, winy, winh, anchor;
+static int winx, winy, winh, anchor, grabbed;
 static double ox, oy, cw;             /* the content's corner and width */
 static double px = -1, py = -1;       /* the pointer, in the window */
 static guint redrawid;
@@ -1798,6 +1798,16 @@ netchanged(void)
 		bandauto = 1;
 	if (section == S_WIFI && nrows == 0)
 		section = S_DNS;
+	/* devos-dns asks for the password through pkexec, whose dialog takes
+	 * the keyboard and pointer: let go of them while it runs */
+	if (win && *net.pendingdns && grabbed) {
+		XUngrabKeyboard(dpy, CurrentTime);
+		XUngrabPointer(dpy, CurrentTime);
+		XFlush(dpy);
+		grabbed = 0;
+	} else if (win && !*net.pendingdns && !grabbed) {
+		grabbed = dv_xgrab(dpy, win, ButtonPressMask | PointerMotionMask | LeaveWindowMask, None);
+	}
 	redraw();
 }
 
@@ -1837,7 +1847,7 @@ int
 main(int argc, char *argv[])
 {
 	const char *barx = getenv("DEVOS_BAR_X");
-	int i, xarg = -1, rx, ry, wx, wy, grabbed;
+	int i, xarg = -1, rx, ry, wx, wy;
 	unsigned int mask;
 	Window dummy;
 	cairo_t *cr;
