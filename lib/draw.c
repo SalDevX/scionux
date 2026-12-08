@@ -1,0 +1,116 @@
+/* libdevos: time and drawing. No X here. */
+#include <math.h>
+#include <stdlib.h>
+
+#include "devos.h"
+
+double
+dv_since(const struct timespec *t)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (now.tv_sec - t->tv_sec) * 1e3 + (now.tv_nsec - t->tv_nsec) / 1e6;
+}
+
+void
+dv_later(struct timespec *t, int ms)
+{
+	clock_gettime(CLOCK_MONOTONIC, t);
+	t->tv_sec += ms / 1000;
+	t->tv_nsec += (long)(ms % 1000) * 1000000;
+	if (t->tv_nsec >= 1000000000) {
+		t->tv_sec++;
+		t->tv_nsec -= 1000000000;
+	}
+}
+
+double
+dv_outcubic(double p)
+{
+	return 1 - pow(1 - p, 3);
+}
+
+static double
+bezier(double a, double b, double s)
+{
+	return 3 * a * (1 - s) * (1 - s) * s + 3 * b * (1 - s) * s * s + s * s * s;
+}
+
+double
+dv_easeout(double x)
+{
+	double lo = 0, hi = 1, s = x;
+	int i;
+
+	for (i = 0; i < 30; i++) {
+		s = (lo + hi) / 2;
+		if (bezier(0.23, 0.32, s) < x)
+			lo = s;
+		else
+			hi = s;
+	}
+	return bezier(1.0, 1.0, s);
+}
+
+void
+dv_rgba(cairo_t *cr, const double c[3], double a)
+{
+	cairo_set_source_rgba(cr, c[0], c[1], c[2], a);
+}
+
+void
+dv_roundrect(cairo_t *cr, double x, double y, double w, double h, double r)
+{
+	r = fmin(r, fmin(w, h) / 2);
+	cairo_new_sub_path(cr);
+	cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, 0);
+	cairo_arc(cr, x + w - r, y + h - r, r, 0, M_PI / 2);
+	cairo_arc(cr, x + r, y + h - r, r, M_PI / 2, M_PI);
+	cairo_arc(cr, x + r, y + r, r, M_PI, 3 * M_PI / 2);
+	cairo_close_path(cr);
+}
+
+PangoLayout *
+dv_text(cairo_t *cr, const char *font, const char *text, int px, int weight)
+{
+	PangoLayout *l = pango_cairo_create_layout(cr);
+	PangoFontDescription *fd = pango_font_description_from_string(font);
+
+	pango_font_description_set_absolute_size(fd, px * PANGO_SCALE);
+	if (weight != PANGO_WEIGHT_NORMAL)
+		pango_font_description_set_weight(fd, weight);
+	pango_layout_set_font_description(l, fd);
+	pango_font_description_free(fd);
+	pango_layout_set_text(l, text, -1);
+	return l;
+}
+
+void
+dv_boxblur(unsigned char *data, int w, int h, int stride, int r)
+{
+	unsigned char *tmp = malloc((size_t)stride * h);
+	int x, y, i, c, n, sum[4];
+
+	if (!tmp)
+		return;
+	for (y = 0; y < h; y++)
+		for (x = 0; x < w; x++) {
+			sum[0] = sum[1] = sum[2] = sum[3] = n = 0;
+			for (i = x - r; i <= x + r; i++, n++)
+				for (c = 0; c < 4; c++)
+					sum[c] += data[y * stride + (i < 0 ? 0 : i >= w ? w - 1 : i) * 4 + c];
+			for (c = 0; c < 4; c++)
+				tmp[y * stride + x * 4 + c] = sum[c] / n;
+		}
+	for (y = 0; y < h; y++)
+		for (x = 0; x < w; x++) {
+			sum[0] = sum[1] = sum[2] = sum[3] = n = 0;
+			for (i = y - r; i <= y + r; i++, n++)
+				for (c = 0; c < 4; c++)
+					sum[c] += tmp[(i < 0 ? 0 : i >= h ? h - 1 : i) * stride + x * 4 + c];
+			for (c = 0; c < 4; c++)
+				data[y * stride + x * 4 + c] = sum[c] / n;
+		}
+	free(tmp);
+}

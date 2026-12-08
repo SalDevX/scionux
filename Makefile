@@ -12,8 +12,12 @@ JOBS    ?= $(shell nproc)
 
 all: dwm $(PROGRAMS)
 
-$(PROGRAMS):
+# The library first, so programs built in parallel don't race to build it.
+$(PROGRAMS): lib
 	$(MAKE) -C $@
+
+lib:
+	$(MAKE) -C lib
 
 dwm: dwm/Makefile
 	$(MAKE) -C dwm
@@ -43,7 +47,7 @@ install:
 	sudo session/install.sh
 
 clean:
-	for p in $(PROGRAMS); do $(MAKE) -C $$p clean; done
+	for p in $(PROGRAMS) lib; do $(MAKE) -C $$p clean; done
 	[ ! -f dwm/Makefile ] || $(MAKE) -C dwm clean
 
-.PHONY: all $(PROGRAMS) dwm dwl folio ai fetch install clean
+.PHONY: all lib $(PROGRAMS) dwm dwl folio ai fetch install clean

@@ -40,6 +40,7 @@
 #include <pango/pangocairo.h>
 #include <security/pam_appl.h>
 
+#include "devos.h"
 #include "config.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
@@ -61,10 +62,7 @@ static cairo_surface_t *xsurf;     /* the window */
 static cairo_surface_t *backdrop;  /* the blurred wallpaper at full size */
 static const char *wallpaperpath;
 
-static double bg[3] = { 0x1a / 255.0, 0x1b / 255.0, 0x26 / 255.0 };
-static double fg[3] = { 0xe0 / 255.0, 0xe0 / 255.0, 0xe0 / 255.0 };
-static double accent[3] = { 0x33 / 255.0, 0xcc / 255.0, 0xff / 255.0 };
-static double urgent[3] = { 0xa5 / 255.0, 0x55 / 255.0, 0x55 / 255.0 };
+static DvTheme theme;
 
 static char pw[256];               /* what's been typed, UTF-8 */
 static size_t pwlen;
@@ -77,79 +75,7 @@ static char down[256];             /* keys held, to drop key repeat */
 static int shaking;
 static struct timespec shakestart;
 
-/* ---------------------------------------------------------------- the theme */
-
-static int
-parsehex(const char *s, double rgb[3])
-{
-	unsigned int r, g, b;
-
-	if (s[0] != '#' || sscanf(s + 1, "%2x%2x%2x", &r, &g, &b) != 3)
-		return 0;
-	rgb[0] = r / 255.0;
-	rgb[1] = g / 255.0;
-	rgb[2] = b / 255.0;
-	return 1;
-}
-
-/* The theme's colors.toml, read as Omarchy's Color.qml reads it: the field's
- * text is the foreground, its border the accent, and a failure is red. */
-static void
-loadcolors(void)
-{
-	char path[4096], line[256], key[64], value[16];
-	const char *home = getenv("HOME");
-	FILE *f;
-
-	snprintf(path, sizeof path, "%s/.local/state/omarchy/current/theme/colors.toml", home ? home : "");
-	if (!(f = fopen(path, "r")))
-		return;
-	while (fgets(line, sizeof line, f)) {
-		if (sscanf(line, " %63[A-Za-z0-9_-] = \"%15[#0-9A-Fa-f]\"", key, value) != 2)
-			continue;
-		if (!strcmp(key, "background") || !strcmp(key, "color0"))
-			parsehex(value, bg);
-		else if (!strcmp(key, "foreground") || !strcmp(key, "color7"))
-			parsehex(value, fg);
-		else if (!strcmp(key, "accent") || !strcmp(key, "color4"))
-			parsehex(value, accent);
-		else if (!strcmp(key, "red") || !strcmp(key, "color1"))
-			parsehex(value, urgent);
-	}
-	fclose(f);
-}
-
 /* ------------------------------------------------------------ the wallpaper */
-
-/* Softens the small copy of the wallpaper: a box blur across, then down. */
-static void
-boxblur(unsigned char *data, int w, int h, int stride, int r)
-{
-	unsigned char *tmp = malloc((size_t)stride * h);
-	int x, y, i, c, n, sum[4];
-
-	if (!tmp)
-		return;
-	for (y = 0; y < h; y++)
-		for (x = 0; x < w; x++) {
-			sum[0] = sum[1] = sum[2] = sum[3] = n = 0;
-			for (i = x - r; i <= x + r; i++, n++)
-				for (c = 0; c < 4; c++)
-					sum[c] += data[y * stride + (i < 0 ? 0 : i >= w ? w - 1 : i) * 4 + c];
-			for (c = 0; c < 4; c++)
-				tmp[y * stride + x * 4 + c] = sum[c] / n;
-		}
-	for (y = 0; y < h; y++)
-		for (x = 0; x < w; x++) {
-			sum[0] = sum[1] = sum[2] = sum[3] = n = 0;
-			for (i = y - r; i <= y + r; i++, n++)
-				for (c = 0; c < 4; c++)
-					sum[c] += tmp[(i < 0 ? 0 : i >= h ? h - 1 : i) * stride + x * 4 + c];
-			for (c = 0; c < 4; c++)
-				data[y * stride + x * 4 + c] = sum[c] / n;
-		}
-	free(tmp);
-}
 
 /* The wallpaper, shrunk to cover the screen at 1/blurshrink of its size and
  * blurred there; makebackdrop stretches it back. Loading it that small also
@@ -199,7 +125,7 @@ loadwallpaper(int cw, int ch)
 
 	cairo_surface_flush(small);
 	for (i = 0; i < blurpasses; i++)
-		boxblur(cairo_image_surface_get_data(small), cw, ch, cairo_image_surface_get_stride(small), 2);
+		dv_boxblur(cairo_image_surface_get_data(small), cw, ch, cairo_image_surface_get_stride(small), 2);
 	cairo_surface_mark_dirty(small);
 	return small;
 }
@@ -303,7 +229,7 @@ makebackdrop(int slow)
 		cairo_surface_destroy(backdrop);
 	backdrop = cairo_surface_create_similar(xsurf, CAIRO_CONTENT_COLOR, sw, sh);
 	cr = cairo_create(backdrop);
-	cairo_set_source_rgb(cr, bg[0], bg[1], bg[2]);
+	cairo_set_source_rgb(cr, theme.bg[0], theme.bg[1], theme.bg[2]);
 	cairo_paint(cr);
 	if (small) {
 		cairo_scale(cr, (double)sw / cw, (double)sh / ch);
@@ -355,15 +281,6 @@ getmonitors(void)
 
 /* ---------------------------------------------------------------- the field */
 
-static double
-elapsedms(const struct timespec *since)
-{
-	struct timespec now;
-
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return (now.tv_sec - since->tv_sec) * 1e3 + (now.tv_nsec - since->tv_nsec) / 1e6;
-}
-
 /* Where the shake has the field now, eased between the swings. */
 static double
 shakeoffset(void)
@@ -373,7 +290,7 @@ shakeoffset(void)
 
 	if (!shaking)
 		return 0;
-	t = elapsedms(&shakestart);
+	t = dv_since(&shakestart);
 	for (i = 0; i < LENGTH(shakex); i++) {
 		if (t < shakems[i]) {
 			double p = (1 - cos(M_PI * t / shakems[i])) / 2;
@@ -384,17 +301,6 @@ shakeoffset(void)
 	}
 	shaking = 0;
 	return 0;
-}
-
-static void
-roundrect(cairo_t *cr, double x, double y, double w, double h, double r)
-{
-	cairo_new_sub_path(cr);
-	cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, 0);
-	cairo_arc(cr, x + w - r, y + h - r, r, 0, M_PI / 2);
-	cairo_arc(cr, x + r, y + h - r, r, M_PI / 2, M_PI);
-	cairo_arc(cr, x + r, y + r, r, M_PI, 3 * M_PI / 2);
-	cairo_close_path(cr);
 }
 
 static PangoLayout *
@@ -470,7 +376,7 @@ drawdots(cairo_t *cr, double x, double y, double w, double h)
 		l = layout(cr, dots, floor(dotsize * scale) < 1 ? 1 : floor(dotsize * scale), 0, dotspacing * scale);
 		pango_layout_get_pixel_size(l, &tw, &th);
 	}
-	cairo_set_source_rgb(cr, fg[0], fg[1], fg[2]);
+	cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
 	cairo_move_to(cr, x + (w - tw) / 2.0, y + (h - th) / 2.0);
 	pango_cairo_show_layout(cr, l);
 	cairo_rectangle(cr, x + (w + tw) / 2.0, y + (h - th) / 2.0, 2, th);
@@ -487,25 +393,25 @@ drawfield(cairo_t *cr, Rect m, double dx)
 	const double *border = failshown ? urgent : accent;
 	char msg[64];
 
-	roundrect(cr, x, y, fieldwidth, fieldheight, radius);
-	cairo_set_source_rgba(cr, bg[0], bg[1], bg[2], fieldalpha);
+	dv_roundrect(cr, x, y, fieldwidth, fieldheight, radius);
+	cairo_set_source_rgba(cr, theme.bg[0], theme.bg[1], theme.bg[2], fieldalpha);
 	cairo_fill(cr);
-	roundrect(cr, x + outline / 2.0, y + outline / 2.0, fieldwidth - outline, fieldheight - outline, radius - outline / 2.0);
+	dv_roundrect(cr, x + outline / 2.0, y + outline / 2.0, fieldwidth - outline, fieldheight - outline, radius - outline / 2.0);
 	cairo_set_line_width(cr, outline);
 	cairo_set_source_rgb(cr, border[0], border[1], border[2]);
 	cairo_stroke(cr);
 
 	if (checkingnow) {
-		cairo_set_source_rgb(cr, fg[0], fg[1], fg[2]);
+		cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
 		centred(cr, checking, textsize, 0, tx, y, tw, fieldheight);
 	} else if (pwlen) {
 		drawdots(cr, tx, y, tw, fieldheight);
 	} else if (failshown) {
 		snprintf(msg, sizeof msg, failedfmt, failures);
-		cairo_set_source_rgb(cr, urgent[0], urgent[1], urgent[2]);
+		cairo_set_source_rgb(cr, theme.urgent[0], theme.urgent[1], theme.urgent[2]);
 		centred(cr, msg, textsize, 1, tx, y, tw, fieldheight);
 	} else {
-		cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], placeholderalpha);
+		cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], placeholderalpha);
 		centred(cr, placeholder, textsize, 0, tx, y, tw, fieldheight);
 	}
 
@@ -517,7 +423,7 @@ drawfield(cairo_t *cr, Rect m, double dx)
 		pango_layout_set_width(l, fieldwidth * 2 * PANGO_SCALE);
 		pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
 		pango_layout_get_pixel_size(l, &nw, &nh);
-		cairo_set_source_rgb(cr, urgent[0], urgent[1], urgent[2]);
+		cairo_set_source_rgb(cr, theme.urgent[0], theme.urgent[1], theme.urgent[2]);
 		cairo_move_to(cr, x + fieldwidth / 2.0 - fieldwidth, y + fieldheight + noticegap);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
@@ -694,23 +600,13 @@ keypress(XKeyEvent *e)
 static int
 grab(Cursor cursor)
 {
-	int i, pointer = 0, keyboard = 0;
+	int got = dv_xgrab(dpy, win, ButtonPressMask | ButtonReleaseMask | PointerMotionMask, cursor);
 
-	/* Another client may hold them a moment (a menu closing, a key held). */
-	for (i = 0; i < 100 && !(pointer && keyboard); i++) {
-		if (!pointer)
-			pointer = XGrabPointer(dpy, win, False, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
-			                       GrabModeAsync, GrabModeAsync, None, cursor, CurrentTime) == GrabSuccess;
-		if (!keyboard)
-			keyboard = XGrabKeyboard(dpy, win, True, GrabModeAsync, GrabModeAsync, CurrentTime) == GrabSuccess;
-		if (!(pointer && keyboard))
-			usleep(10000);
-	}
-	if (!keyboard)
+	if (!(got & DV_GRABKEYBOARD))
 		fputs("devos-lock: couldn't take the keyboard\n", stderr);
-	else if (!pointer)
+	else if (!(got & DV_GRABPOINTER))
 		fputs("devos-lock: couldn't take the pointer\n", stderr);
-	return pointer && keyboard;
+	return got == (DV_GRABKEYBOARD | DV_GRABPOINTER);
 }
 
 static void
@@ -752,7 +648,8 @@ main(int argc, char *argv[])
 	}
 	wallpaperpath = argc > 1 ? argv[1] : NULL;
 	mlock(pw, sizeof pw);
-	loadcolors();
+	dv_themedefaults(&theme);
+	dv_themeload(&theme);
 	getmonitors();
 
 	wa.override_redirect = True;

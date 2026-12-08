@@ -26,11 +26,10 @@
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
-#include <X11/extensions/Xinerama.h>
-#include <X11/extensions/shape.h>
 #include <cairo/cairo-xlib.h>
 #include <pango/pangocairo.h>
 
+#include "devos.h"
 #include "config.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
@@ -38,15 +37,12 @@
 static Display *dpy;
 static int screen;
 static Window root, win;
-static Visual *visual;
-static int depth;
+static DvVisual vis;
 static Atom osdatom, utf8;
 static cairo_surface_t *surface;
 static int shown, winw, winh;
 
-static double bg[3] = { 0x1a / 255.0, 0x1b / 255.0, 0x26 / 255.0 };
-static double fg[3] = { 0xe0 / 255.0, 0xe0 / 255.0, 0xe0 / 255.0 };
-static double accent[3] = { 0x33 / 255.0, 0xcc / 255.0, 0xff / 255.0 };
+static DvTheme theme;
 
 /* What's on the card. */
 static char glyph[64], message[256];
@@ -59,83 +55,12 @@ static int hiding;                     /* hideat is set */
 /* The card's columns, measured for what it shows. */
 static int iconw, iconink, iconinkx, valuew, messagew, cardw, cardh;
 
-/* ------------------------------------------------------------------- times */
-
-static double
-since(const struct timespec *t)
-{
-	struct timespec now;
-
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return (now.tv_sec - t->tv_sec) * 1e3 + (now.tv_nsec - t->tv_nsec) / 1e6;
-}
-
-static void
-later(struct timespec *t, int ms)
-{
-	clock_gettime(CLOCK_MONOTONIC, t);
-	t->tv_sec += ms / 1000;
-	t->tv_nsec += (long)(ms % 1000) * 1000000;
-	if (t->tv_nsec >= 1000000000) {
-		t->tv_sec++;
-		t->tv_nsec -= 1000000000;
-	}
-}
-
-/* ---------------------------------------------------------------- the theme */
-
-static void
-parsehex(const char *s, double rgb[3])
-{
-	unsigned int r, g, b;
-
-	if (s[0] == '#' && sscanf(s + 1, "%2x%2x%2x", &r, &g, &b) == 3) {
-		rgb[0] = r / 255.0;
-		rgb[1] = g / 255.0;
-		rgb[2] = b / 255.0;
-	}
-}
-
-/* The theme's colors.toml, read each time the card shows, so a new theme
- * shows at once: popups' text is the foreground, their border the accent. */
-static void
-loadcolors(void)
-{
-	char path[4096], line[256], key[64], val[16];
-	const char *home = getenv("HOME");
-	FILE *f;
-
-	snprintf(path, sizeof path, "%s/.local/state/omarchy/current/theme/colors.toml", home ? home : "");
-	if (!(f = fopen(path, "r")))
-		return;
-	while (fgets(line, sizeof line, f)) {
-		if (sscanf(line, " %63[A-Za-z0-9_-] = \"%15[#0-9A-Fa-f]\"", key, val) != 2)
-			continue;
-		if (!strcmp(key, "background") || !strcmp(key, "color0"))
-			parsehex(val, bg);
-		else if (!strcmp(key, "foreground") || !strcmp(key, "color7"))
-			parsehex(val, fg);
-		else if (!strcmp(key, "accent") || !strcmp(key, "color4"))
-			parsehex(val, accent);
-	}
-	fclose(f);
-}
-
 /* ------------------------------------------------------------------- text */
 
 static PangoLayout *
 layout(cairo_t *cr, const char *s, int px, int bold)
 {
-	PangoLayout *l = pango_cairo_create_layout(cr);
-	PangoFontDescription *fd = pango_font_description_from_string(font);
-
-	pango_font_description_set_absolute_size(fd, px * PANGO_SCALE);
-	if (bold)
-		pango_font_description_set_weight(fd, PANGO_WEIGHT_BOLD);
-	pango_layout_set_font_description(l, fd);
-	pango_font_description_free(fd);
-	pango_layout_set_text(l, s, -1);
-	return l;
+	return dv_text(cr, font, s, px, bold ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL);
 }
 
 /* A glyph's ink: Nerd Font glyphs draw well outside their cell. */
@@ -216,17 +141,6 @@ measure(void)
 /* --------------------------------------------------------------- drawing */
 
 static void
-roundrect(cairo_t *cr, double x, double y, double w, double h, double r)
-{
-	cairo_new_sub_path(cr);
-	cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, 0);
-	cairo_arc(cr, x + w - r, y + h - r, r, 0, M_PI / 2);
-	cairo_arc(cr, x + r, y + h - r, r, M_PI / 2, M_PI);
-	cairo_arc(cr, x + r, y + r, r, M_PI, 3 * M_PI / 2);
-	cairo_close_path(cr);
-}
-
-static void
 draw(void)
 {
 	cairo_t *cr = cairo_create(surface);
@@ -235,12 +149,12 @@ draw(void)
 	int tw, th;
 
 	if (animating) {
-		p = since(&animstart) / animation;
+		p = dv_since(&animstart) / animation;
 		if (p >= 1) {
 			p = 1;
 			animating = 0;
 		}
-		p = 1 - pow(1 - p, 3);    /* OutCubic */
+		p = dv_outcubic(p);
 		value = from + (target - from) * p;
 	}
 
@@ -250,19 +164,19 @@ draw(void)
 	cairo_paint(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 
-	roundrect(cr, 0, 0, cardw, cardh, radius);
-	cairo_set_source_rgba(cr, bg[0], bg[1], bg[2], bgalpha);
+	dv_roundrect(cr, 0, 0, cardw, cardh, radius);
+	cairo_set_source_rgba(cr, theme.bg[0], theme.bg[1], theme.bg[2], bgalpha);
 	cairo_fill(cr);
-	roundrect(cr, border / 2.0, border / 2.0, cardw - border, cardh - border, radius - border / 2.0);
+	dv_roundrect(cr, border / 2.0, border / 2.0, cardw - border, cardh - border, radius - border / 2.0);
 	cairo_set_line_width(cr, border);
-	cairo_set_source_rgb(cr, accent[0], accent[1], accent[2]);
+	cairo_set_source_rgb(cr, theme.accent[0], theme.accent[1], theme.accent[2]);
 	cairo_stroke(cr);
 
 	/* The glyph, its ink centred in its column. */
 	if (*glyph) {
 		l = layout(cr, glyph, iconsize, 0);
 		pango_layout_get_pixel_size(l, &tw, &th);
-		cairo_set_source_rgb(cr, fg[0], fg[1], fg[2]);
+		cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
 		cairo_move_to(cr, round(x + (iconw - iconink) / 2.0 - iconinkx), y + (iconsize - th) / 2.0);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
@@ -272,10 +186,10 @@ draw(void)
 	if (hasprogress) {
 		double by = round(y + (iconsize - barheight) / 2.0);
 
-		cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], trackalpha);
+		cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], trackalpha);
 		cairo_rectangle(cr, x, by, barwidth, barheight);
 		cairo_fill(cr);
-		cairo_set_source_rgb(cr, accent[0], accent[1], accent[2]);
+		cairo_set_source_rgb(cr, theme.accent[0], theme.accent[1], theme.accent[2]);
 		cairo_rectangle(cr, x, by, round(barwidth * value), barheight);
 		cairo_fill(cr);
 		x += barwidth + gap;
@@ -288,7 +202,7 @@ draw(void)
 		pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
 		pango_layout_set_alignment(l, hasprogress ? PANGO_ALIGN_RIGHT : PANGO_ALIGN_LEFT);
 		pango_layout_get_pixel_size(l, &tw, &th);
-		cairo_set_source_rgb(cr, fg[0], fg[1], fg[2]);
+		cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
 		cairo_move_to(cr, x, y + (iconsize - th) / 2.0);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
@@ -303,33 +217,6 @@ draw(void)
 }
 
 /* ------------------------------------------------------------ the request */
-
-/* The monitor the pointer is on, as Omarchy shows it on the focused one. */
-static void
-monitor(int *mx, int *my, int *mw, int *mh)
-{
-	XineramaScreenInfo *info;
-	Window w;
-	int px = 0, py = 0, i, n, wx, wy;
-	unsigned int mask;
-
-	*mx = *my = 0;
-	*mw = DisplayWidth(dpy, screen);
-	*mh = DisplayHeight(dpy, screen);
-	XQueryPointer(dpy, root, &w, &w, &px, &py, &wx, &wy, &mask);
-	if (!XineramaIsActive(dpy) || !(info = XineramaQueryScreens(dpy, &n)))
-		return;
-	for (i = 0; i < n; i++)
-		if (px >= info[i].x_org && px < info[i].x_org + info[i].width &&
-		    py >= info[i].y_org && py < info[i].y_org + info[i].height) {
-			*mx = info[i].x_org;
-			*my = info[i].y_org;
-			*mw = info[i].width;
-			*mh = info[i].height;
-			break;
-		}
-	XFree(info);
-}
 
 /* Shows a request: icon, message, progress and duration, a line each. */
 static void
@@ -365,9 +252,9 @@ show(char *request)
 	if (!*glyph && !*message)
 		return;
 
-	loadcolors();
+	dv_themeload(&theme);
 	measure();
-	monitor(&mx, &my, &mw, &mh);
+	dv_xmonitor(dpy, screen, &mx, &my, &mw, &mh);
 
 	/* A fresh card starts at its value; one still up slides the bar there. */
 	if (hasprogress) {
@@ -396,7 +283,7 @@ show(char *request)
 	}
 	hiding = ms > 0;
 	if (hiding)
-		later(&hideat, ms);
+		dv_later(&hideat, ms);
 	draw();
 }
 
@@ -424,46 +311,24 @@ readrequest(void)
 static int
 daemonmain(void)
 {
-	XSetWindowAttributes wa = { 0 };
-	XVisualInfo vi;
 	struct pollfd pfd;
 	XEvent ev;
-	char name[32];
-	Atom sel, type, notification;
-	Colormap cmap;
+	Atom sel;
 	int timeout;
 
-	snprintf(name, sizeof name, "_DEVOS_OSD_S%d", screen);
-	sel = XInternAtom(dpy, name, False);
-	if (XGetSelectionOwner(dpy, sel) != None) {
+	sel = dv_xselection(dpy, screen, "_DEVOS_OSD");
+	if (dv_xowned(dpy, sel)) {
 		fputs("devos-osd: already running\n", stderr);
 		return 0;
 	}
 
-	if (XMatchVisualInfo(dpy, screen, 32, TrueColor, &vi)) {
-		visual = vi.visual;
-		depth = vi.depth;
-		cmap = XCreateColormap(dpy, root, visual, AllocNone);
-	} else {
-		visual = DefaultVisual(dpy, screen);
-		depth = DefaultDepth(dpy, screen);
-		cmap = DefaultColormap(dpy, screen);
-	}
-	wa.override_redirect = True;
-	wa.background_pixel = 0;
-	wa.border_pixel = 0;
-	wa.colormap = cmap;
+	dv_themedefaults(&theme);
+	dv_xvisual(dpy, screen, &vis);
 	winw = winh = 1;
-	win = XCreateWindow(dpy, root, 0, 0, winw, winh, 0, depth, InputOutput, visual,
-	                    CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWColormap, &wa);
-	XStoreName(dpy, win, "devos-osd");
-	XSetClassHint(dpy, win, &(XClassHint){ "devos-osd", "devos-osd" });
-	type = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
-	notification = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_NOTIFICATION", False);
-	XChangeProperty(dpy, win, type, XA_ATOM, 32, PropModeReplace, (unsigned char *)&notification, 1);
+	win = dv_xpopup(dpy, screen, &vis, 0, 0, winw, winh, "devos-osd", "NOTIFICATION");
 	/* No input: clicks go to what's below. */
-	XShapeCombineRectangles(dpy, win, ShapeInput, 0, 0, NULL, 0, ShapeSet, Unsorted);
-	surface = cairo_xlib_surface_create(dpy, win, visual, winw, winh);
+	dv_xpassthrough(dpy, win);
+	surface = cairo_xlib_surface_create(dpy, win, vis.visual, winw, winh);
 
 	XSetSelectionOwner(dpy, sel, win, CurrentTime);
 	XSelectInput(dpy, root, PropertyChangeMask);
@@ -480,7 +345,7 @@ daemonmain(void)
 				return 0;    /* another daemon took over */
 		}
 
-		if (shown && hiding && since(&hideat) >= 0) {
+		if (shown && hiding && dv_since(&hideat) >= 0) {
 			XUnmapWindow(dpy, win);
 			XFlush(dpy);
 			shown = hiding = animating = 0;
@@ -492,7 +357,7 @@ daemonmain(void)
 		if (shown && animating)
 			timeout = 16;
 		else if (shown && hiding)
-			timeout = (int)ceil(-since(&hideat));
+			timeout = (int)ceil(-dv_since(&hideat));
 		if (timeout == 0)
 			timeout = 1;
 		if (poll(&pfd, 1, timeout) < 0 && errno != EINTR)

@@ -46,6 +46,7 @@
 #include <cairo/cairo-xlib.h>
 #include <pango/pangocairo.h>
 
+#include "devos.h"
 #include "config.h"
 
 typedef struct {
@@ -62,15 +63,12 @@ typedef struct {
 static Display *dpy;
 static int screen;
 static Window root, win;
-static Visual *visual;
-static int depth;
+static DvVisual vis;
 static XIC xic;
 static cairo_surface_t *surface;
 static int mx, my, mw, mh;          /* the monitor, and the window over it */
 
-static double bg[3] = { 0x1a / 255.0, 0x1b / 255.0, 0x26 / 255.0 };
-static double fg[3] = { 0xe0 / 255.0, 0xe0 / 255.0, 0xe0 / 255.0 };
-static double accent[3] = { 0x33 / 255.0, 0xcc / 255.0, 0xff / 255.0 };
+static DvTheme theme;
 
 static Item *items;
 static size_t nitems;
@@ -104,41 +102,7 @@ ecalloc(size_t n, size_t size)
 	return p;
 }
 
-static void
-parsehex(const char *s, double rgb[3])
-{
-	unsigned int r, g, b;
 
-	if (s[0] == '#' && sscanf(s + 1, "%2x%2x%2x", &r, &g, &b) == 3) {
-		rgb[0] = r / 255.0;
-		rgb[1] = g / 255.0;
-		rgb[2] = b / 255.0;
-	}
-}
-
-/* The theme's colors.toml, as Omarchy's Color.qml reads it. */
-static void
-loadcolors(void)
-{
-	char path[4096], line[256], key[64], val[16];
-	const char *home = getenv("HOME");
-	FILE *f;
-
-	snprintf(path, sizeof path, "%s/.local/state/omarchy/current/theme/colors.toml", home ? home : "");
-	if (!(f = fopen(path, "r")))
-		return;
-	while (fgets(line, sizeof line, f)) {
-		if (sscanf(line, " %63[A-Za-z0-9_-] = \"%15[#0-9A-Fa-f]\"", key, val) != 2)
-			continue;
-		if (!strcmp(key, "background") || !strcmp(key, "color0"))
-			parsehex(val, bg);
-		else if (!strcmp(key, "foreground") || !strcmp(key, "color7"))
-			parsehex(val, fg);
-		else if (!strcmp(key, "accent") || !strcmp(key, "color4"))
-			parsehex(val, accent);
-	}
-	fclose(f);
-}
 
 /* ------------------------------------------------------------------ options */
 
@@ -440,28 +404,12 @@ showsel(void)
 static PangoLayout *
 textlayout(cairo_t *cr, const char *s, int px, PangoWeight weight)
 {
-	PangoLayout *l = pango_cairo_create_layout(cr);
-	PangoFontDescription *fd = pango_font_description_from_string(font);
+	PangoLayout *l = dv_text(cr, font, s, px, weight);
 
-	pango_font_description_set_absolute_size(fd, px * PANGO_SCALE);
-	pango_font_description_set_weight(fd, weight);
-	pango_layout_set_font_description(l, fd);
-	pango_font_description_free(fd);
-	pango_layout_set_text(l, s, -1);
 	pango_layout_set_single_paragraph_mode(l, TRUE);
 	return l;
 }
 
-static void
-roundrect(cairo_t *cr, double x, double y, double w, double h, double r)
-{
-	cairo_new_sub_path(cr);
-	cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, 0);
-	cairo_arc(cr, x + w - r, y + h - r, r, 0, M_PI / 2);
-	cairo_arc(cr, x + r, y + h - r, r, M_PI / 2, M_PI);
-	cairo_arc(cr, x + r, y + r, r, M_PI, 3 * M_PI / 2);
-	cairo_close_path(cr);
-}
 
 static void
 drawheader(cairo_t *cr, double x, double y, double w)
@@ -475,7 +423,7 @@ drawheader(cairo_t *cr, double x, double y, double w)
 	if (back) {
 		l = textlayout(cr, "←", textsize, PANGO_WEIGHT_NORMAL);
 		pango_layout_get_pixel_size(l, &tw, &th);
-		cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], 0.55);
+		cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], 0.55);
 		cairo_move_to(cr, x, y + (headerheight - th) / 2.0);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
@@ -489,7 +437,7 @@ drawheader(cairo_t *cr, double x, double y, double w)
 		pango_layout_set_width(l, (int)((w - 3) * PANGO_SCALE));
 		pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_START);
 		pango_layout_get_pixel_size(l, &tw, &th);
-		cairo_set_source_rgb(cr, fg[0], fg[1], fg[2]);
+		cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
 	} else {
 		/* The prompt, without the colon dmenu prompts end with, and "…". */
 		n = strlen(prompt);
@@ -501,14 +449,14 @@ drawheader(cairo_t *cr, double x, double y, double w)
 		pango_layout_set_width(l, (int)((w - 3) * PANGO_SCALE));
 		pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
 		pango_layout_get_pixel_size(l, &tw, &th);
-		cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], placeholderalpha);
+		cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], placeholderalpha);
 	}
 	cairo_move_to(cr, x, y + (headerheight - th) / 2.0);
 	pango_cairo_show_layout(cr, l);
 	g_object_unref(l);
 
 	/* The cursor, after what's typed. */
-	cairo_set_source_rgb(cr, fg[0], fg[1], fg[2]);
+	cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
 	cairo_rectangle(cr, textlen ? x + tw + 1 : x - 3, y + (headerheight - th) / 2.0, 2, th);
 	cairo_fill(cr);
 }
@@ -518,13 +466,13 @@ drawrow(cairo_t *cr, size_t m, double x, double y, double w)
 {
 	Item *it = &items[matches[m]];
 	int h = heightof(m), lw, lh, dh = 0, tw, th;
-	double *ink = (int)m == sel ? accent : fg, lx, ty;
+	double *ink = (int)m == sel ? accent : theme.fg, lx, ty;
 	PangoLayout *l, *d = NULL;
 	PangoRectangle r;
 
 	if ((int)m == sel) {
-		roundrect(cr, x, y, w, h, radius);
-		cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], selectedalpha);
+		dv_roundrect(cr, x, y, w, h, radius);
+		cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], selectedalpha);
 		cairo_fill(cr);
 	}
 
@@ -570,7 +518,7 @@ drawrow(cairo_t *cr, size_t m, double x, double y, double w)
 		g_object_unref(c);
 	}
 	if (d) {
-		cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], detailalpha);
+		cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], detailalpha);
 		cairo_move_to(cr, lx, ty + lh + 3);
 		pango_cairo_show_layout(cr, d);
 		g_object_unref(d);
@@ -589,8 +537,8 @@ drawfade(cairo_t *cr, double x, double y, double w, int top, double amount)
 	if (amount > 1)
 		amount = 1;
 	p = cairo_pattern_create_linear(0, top ? y : y + listh, 0, top ? y + h : y + listh - h);
-	cairo_pattern_add_color_stop_rgba(p, 0, bg[0], bg[1], bg[2], amount);
-	cairo_pattern_add_color_stop_rgba(p, 1, bg[0], bg[1], bg[2], 0);
+	cairo_pattern_add_color_stop_rgba(p, 0, theme.bg[0], theme.bg[1], theme.bg[2], amount);
+	cairo_pattern_add_color_stop_rgba(p, 1, theme.bg[0], theme.bg[1], theme.bg[2], 0);
 	cairo_rectangle(cr, x, top ? y : y + listh - h, w, h);
 	cairo_set_source(cr, p);
 	cairo_fill(cr);
@@ -619,13 +567,13 @@ drawgrid(cairo_t *cr, double x, double y, double w)
 		if (cy > y + listh)
 			break;
 		if ((int)m == sel) {
-			roundrect(cr, cx, cy, cellsize, cellsize, radius);
-			cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], selectedalpha);
+			dv_roundrect(cr, cx, cy, cellsize, cellsize, radius);
+			cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], selectedalpha);
 			cairo_fill(cr);
 		}
 		l = textlayout(cr, items[matches[m]].label, cellglyphsize, PANGO_WEIGHT_NORMAL);
 		pango_layout_get_pixel_size(l, &tw, &th);
-		cairo_set_source_rgb(cr, fg[0], fg[1], fg[2]);
+		cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
 		cairo_move_to(cr, cx + (cellsize - tw) / 2.0, cy + (cellsize - th) / 2.0);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
@@ -637,7 +585,7 @@ drawgrid(cairo_t *cr, double x, double y, double w)
 	l = textlayout(cr, "\U000f0209", 28, PANGO_WEIGHT_NORMAL);
 	pango_layout_get_pixel_size(l, &tw, &th);
 	cy = y + listh / 2.0 - (th + 8 + 18) / 2.0;
-	cairo_set_source_rgba(cr, accent[0], accent[1], accent[2], 0.8);
+	cairo_set_source_rgba(cr, theme.accent[0], theme.accent[1], theme.accent[2], 0.8);
 	cairo_move_to(cr, x + (w - tw) / 2, cy);
 	pango_cairo_show_layout(cr, l);
 	g_object_unref(l);
@@ -647,7 +595,7 @@ drawgrid(cairo_t *cr, double x, double y, double w)
 	pango_layout_set_width(l, (int)w * PANGO_SCALE);
 	pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
 	pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
-	cairo_set_source_rgba(cr, fg[0], fg[1], fg[2], 0.7);
+	cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], 0.7);
 	cairo_move_to(cr, x, cy + th + 8);
 	pango_cairo_show_layout(cr, l);
 	g_object_unref(l);
@@ -663,16 +611,16 @@ draw(void)
 
 	cairo_push_group(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-	cairo_set_source_rgba(cr, bg[0], bg[1], bg[2], scrimalpha);
+	cairo_set_source_rgba(cr, theme.bg[0], theme.bg[1], theme.bg[2], scrimalpha);
 	cairo_paint(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 
-	roundrect(cr, x, y, width, cardh, radius);
-	cairo_set_source_rgb(cr, bg[0], bg[1], bg[2]);
+	dv_roundrect(cr, x, y, width, cardh, radius);
+	cairo_set_source_rgb(cr, theme.bg[0], theme.bg[1], theme.bg[2]);
 	cairo_fill(cr);
-	roundrect(cr, x + border / 2.0, y + border / 2.0, width - border, cardh - border, radius - border / 2.0);
+	dv_roundrect(cr, x + border / 2.0, y + border / 2.0, width - border, cardh - border, radius - border / 2.0);
 	cairo_set_line_width(cr, border);
-	cairo_set_source_rgb(cr, fg[0], fg[1], fg[2]);
+	cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
 	cairo_stroke(cr);
 
 	drawheader(cr, cx, y + inset(), cw);
@@ -946,49 +894,12 @@ motion(XMotionEvent *e)
 
 /* --------------------------------------------------------------------- main */
 
-/* The monitor the pointer is on. */
-static void
-monitor(void)
-{
-	XineramaScreenInfo *info;
-	Window w;
-	int px = 0, py = 0, i, n, wx, wy;
-	unsigned int mask;
-
-	mx = my = 0;
-	mw = DisplayWidth(dpy, screen);
-	mh = DisplayHeight(dpy, screen);
-	XQueryPointer(dpy, root, &w, &w, &px, &py, &wx, &wy, &mask);
-	if (!XineramaIsActive(dpy) || !(info = XineramaQueryScreens(dpy, &n)))
-		return;
-	for (i = 0; i < n; i++)
-		if (px >= info[i].x_org && px < info[i].x_org + info[i].width &&
-		    py >= info[i].y_org && py < info[i].y_org + info[i].height) {
-			mx = info[i].x_org;
-			my = info[i].y_org;
-			mw = info[i].width;
-			mh = info[i].height;
-			break;
-		}
-	XFree(info);
-}
 
 /* The key that opened the menu may hold the keyboard a moment longer. */
 static int
 grab(void)
 {
-	int i, keyboard = 0, pointer = 0;
-
-	for (i = 0; i < 100 && !(keyboard && pointer); i++) {
-		if (!keyboard)
-			keyboard = XGrabKeyboard(dpy, win, True, GrabModeAsync, GrabModeAsync, CurrentTime) == GrabSuccess;
-		if (!pointer)
-			pointer = XGrabPointer(dpy, win, False, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
-			                       GrabModeAsync, GrabModeAsync, None, None, CurrentTime) == GrabSuccess;
-		if (!(keyboard && pointer))
-			usleep(10000);
-	}
-	return keyboard;
+	return dv_xgrab(dpy, win, ButtonPressMask | ButtonReleaseMask | PointerMotionMask, None) & DV_GRABKEYBOARD;
 }
 
 static int
@@ -1001,12 +912,8 @@ usage(void)
 int
 main(int argc, char *argv[])
 {
-	XSetWindowAttributes wa = { 0 };
-	XVisualInfo vi;
 	XEvent ev;
 	XIM xim;
-	Colormap cmap;
-	Atom type, dialog;
 	int i;
 
 	setlocale(LC_CTYPE, "");
@@ -1045,41 +952,24 @@ main(int argc, char *argv[])
 	XSetLocaleModifiers("");
 	screen = DefaultScreen(dpy);
 	root = RootWindow(dpy, screen);
-	loadcolors();
-	monitor();
+	dv_themedefaults(&theme);
+	dv_themeload(&theme);
+	dv_xmonitor(dpy, screen, &mx, &my, &mw, &mh);
 	if (width > mw - 2 * gapsout)
 		width = mw - 2 * gapsout;
 	filter();
 	layout();
 
-	if (XMatchVisualInfo(dpy, screen, 32, TrueColor, &vi)) {
-		visual = vi.visual;
-		depth = vi.depth;
-		cmap = XCreateColormap(dpy, root, visual, AllocNone);
-	} else {
-		visual = DefaultVisual(dpy, screen);
-		depth = DefaultDepth(dpy, screen);
-		cmap = DefaultColormap(dpy, screen);
-	}
-	wa.override_redirect = True;
-	wa.background_pixel = 0;
-	wa.border_pixel = 0;
-	wa.colormap = cmap;
-	wa.event_mask = ExposureMask | KeyPressMask | ButtonPressMask | PointerMotionMask;
-	win = XCreateWindow(dpy, root, mx, my, mw, mh, 0, depth, InputOutput, visual,
-	                    CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWColormap | CWEventMask, &wa);
-	XStoreName(dpy, win, "devos-menu");
-	XSetClassHint(dpy, win, &(XClassHint){ "devos-menu", "devos-menu" });
-	type = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
-	dialog = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DIALOG", False);
-	XChangeProperty(dpy, win, type, 4 /* XA_ATOM */, 32, PropModeReplace, (unsigned char *)&dialog, 1);
+	dv_xvisual(dpy, screen, &vis);
+	win = dv_xpopup(dpy, screen, &vis, mx, my, mw, mh, "devos-menu", "DIALOG");
+	XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask | PointerMotionMask);
 	XDefineCursor(dpy, win, XCreateFontCursor(dpy, XC_left_ptr));
 	if ((xim = XOpenIM(dpy, NULL, NULL, NULL)))
 		xic = XCreateIC(xim, XNInputStyle, XIMPreeditNothing | XIMStatusNothing,
 		                XNClientWindow, win, XNFocusWindow, win, NULL);
 	if (xic)
 		XSetICFocus(xic);
-	surface = cairo_xlib_surface_create(dpy, win, visual, mw, mh);
+	surface = cairo_xlib_surface_create(dpy, win, vis.visual, mw, mh);
 
 	XMapRaised(dpy, win);
 	if (!grab()) {

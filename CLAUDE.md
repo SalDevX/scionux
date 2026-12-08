@@ -18,6 +18,13 @@ DevOS is an Arch distro for Macs. This folder is its "suckless Omarchy" session,
 - Nothing personal goes in the repository: no home paths (write them as templates, as `session/*.desktop.in`), user or host names, addresses, network names or screenshots that show them. It is meant to be published.
 - After changing dwl's `config.mk` or `dwl.c`, refresh the patch: `git -C dwl diff > wm/dwl/devos.patch`.
 
+## The shared library
+
+- `lib/` is libdevos, linked statically into each C program: `lib/devos.h` declares it all. A program's Makefile does `include ../lib/lib.mk` after its `LDLIBS` and lists `$(DEVOS)` among its target's prerequisites; the library rebuilds itself when its sources change.
+- Theme, time and drawing (`theme.c`, `draw.c`) never include Xlib; only `x11.c` does, and the `dv_x*` half of the header is declared only after Xlib is included. That split is what a Wayland backend would use.
+- What's in it: `DvTheme` and `dv_themeload` (colors.toml, a named key winning over its colorN), `dv_since`/`dv_later`, `dv_outcubic`/`dv_easeout` (Style.easeOut), `dv_rgba`, `dv_roundrect`, `dv_text`, `dv_boxblur`, and on X `dv_xvisual`, `dv_xpopup`, `dv_xpassthrough`, `dv_xselection`/`dv_xowned`, `dv_xmonitor`, `dv_xgrab`.
+- Before copying a helper into a program, look in the library; when two programs need the same thing, it goes there. Moving a program onto it must not change a pixel: compare screenshots of the old and new builds in Xephyr (`compare -metric AE`), several states each, and anything printed or returned.
+
 ## How the dwm pieces talk
 
 - `dwm/config.h` publishes on the root window:
@@ -57,12 +64,16 @@ DevOS is an Arch distro for Macs. This folder is its "suckless Omarchy" session,
 - When cleaning up, end only processes whose `/proc/PID/environ` has `DISPLAY=:7`. Never use broad `pkill -f` patterns: `pkill -f 'dwm/dwm'` once killed the test shell, and patterns like that can hit the user's live session.
 - The panels act on the real machine: audio, wifi and Bluetooth are not mocked. When testing, open panels and take screenshots, but don't click rows, switches or sliders. A test click once switched the real wifi network. To test an interaction, use a mock panel built from `panel/common.py`.
 - The user must log out and back in to the dwm session to pick up rebuilt binaries.
+- A program that writes a cache (the lock's blurred wallpaper keeps only one, the picker's thumbnails) writes the real one even from Xephyr. Run it with both `HOME` and `XDG_CACHE_HOME` pointing into the scratchpad: `XDG_CACHE_HOME` is set in this environment and wins over `HOME`. (A lock test with only `HOME` changed replaced the real screen's cached wallpaper; `devos-lock --cache "$(devos-background current)"` on :0 put it back.)
 
 ## Changelog
 
 Decisions and milestones, newest first, with the reason when it isn't obvious. Add an entry when something lands or a direction changes.
 
 ### 2026-12-08
+
+- **Phase 1 begun: libdevos.** `lib/` holds what the programs had copied from each other: the theme loader (six versions in nine programs, two reading `dwm-colors` instead of `colors.toml`), `roundrect` (in seven), the grab with its retry (five), the pointer's monitor, the ARGB override-redirect window, the one-copy selection, the wallpaper blur (the lock's and Mission Control's, byte for byte), and Style's ease-out (three ways of writing one curve). The OSD, lock, polkit dialog and menu are on it (569 → 434, 847 → 744, 1051 → 920, 1111 → 1001 lines), each checked against its old build in Xephyr: identical pixels in every state compared (the OSD's five and its mid-slide frame, the lock's on a cache miss and hit, polkit's four, the menu's list, search, emoji grid and submenu), and the menu prints and exits as before. Still to move: picker, bar, notify, Mission Control, dock.
+  - One deliberate change: without a theme file, the lock and polkit's error red was `#a55555`; now it's the devos theme's red like everything else. With a theme (always, in practice) nothing changes.
 
 - **Phase 0 of the roadmap: the folder is a repository.** git at the top, our code only (158 files); upstream clones pinned in `upstream` and fetched by `tools/fetch-upstream`; `wm/` for our dwm and dwl changes; a top-level `Makefile` (`make` fetches dwm if missing and builds it and our nine programs; `make folio|dwl|ai|install|clean`); MIT `LICENSE` with notes for the parts that aren't ours (`wm/dwl/` stays GPL-3.0, as dwl). The login entries are templates (`session/*.desktop.in`) that `session/install.sh` fills with this folder's path; the ones installed in `/usr/share` render identically, so nothing needed reinstalling.
   - Checked: a fresh clone builds everything with one `make` and the session runs from it in Xephyr; dwm.c fetched is upstream's byte for byte.

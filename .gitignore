@@ -8,6 +8,7 @@
 /whisper.cpp/
 
 # What make builds
+/lib/libdevos.a
 /bar/devos-bar
 /dock/devos-dock
 /menu/devos-menu

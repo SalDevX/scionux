@@ -37,6 +37,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "devos.h"
 #include "config.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
@@ -68,17 +69,12 @@ static int demo;
 static Display *dpy;
 static int screen;
 static Window root, win;
-static Visual *visual;
-static int depth;
-static Colormap cmap;
+static DvVisual vis;
 static XIC xic;
 static cairo_surface_t *surface;
 static int shown, sw, sh, mx, my, mw, mh;
 
-static double bg[3] = { 0x1a / 255.0, 0x1b / 255.0, 0x26 / 255.0 };
-static double fg[3] = { 0xe0 / 255.0, 0xe0 / 255.0, 0xe0 / 255.0 };
-static double accent[3] = { 0x33 / 255.0, 0xcc / 255.0, 0xff / 255.0 };
-static double urgent[3] = { 0xa5 / 255.0, 0x55 / 255.0, 0x55 / 255.0 };
+static DvTheme theme;
 
 static char password[512];
 static size_t passlen;
@@ -98,61 +94,9 @@ static void draw(void);
 
 /* ----------------------------------------------------------------- helpers */
 
-static void
-parsehex(const char *s, double rgb[3])
-{
-	unsigned int r, g, b;
 
-	if (s[0] == '#' && sscanf(s + 1, "%2x%2x%2x", &r, &g, &b) == 3) {
-		rgb[0] = r / 255.0;
-		rgb[1] = g / 255.0;
-		rgb[2] = b / 255.0;
-	}
-}
 
-/* The theme's colors.toml, as Omarchy's Color.qml reads it for polkit. */
-static void
-loadcolors(void)
-{
-	char path[4096], line[256], key[64], val[16];
-	const char *home = getenv("HOME");
-	FILE *f;
 
-	snprintf(path, sizeof path, "%s/.local/state/omarchy/current/theme/colors.toml", home ? home : "");
-	if (!(f = fopen(path, "r")))
-		return;
-	while (fgets(line, sizeof line, f)) {
-		if (sscanf(line, " %63[A-Za-z0-9_-] = \"%15[#0-9A-Fa-f]\"", key, val) != 2)
-			continue;
-		if (!strcmp(key, "background"))
-			parsehex(val, bg);
-		else if (!strcmp(key, "foreground"))
-			parsehex(val, fg);
-		else if (!strcmp(key, "accent"))
-			parsehex(val, accent);
-		else if (!strcmp(key, "red"))
-			parsehex(val, urgent);
-	}
-	fclose(f);
-}
-
-static void
-rgba(cairo_t *cr, const double c[3], double a)
-{
-	cairo_set_source_rgba(cr, c[0], c[1], c[2], a);
-}
-
-static void
-roundrect(cairo_t *cr, double x, double y, double w, double h, double r)
-{
-	r = MIN(r, MIN(w, h) / 2);
-	cairo_new_sub_path(cr);
-	cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, 0);
-	cairo_arc(cr, x + w - r, y + h - r, r, 0, M_PI / 2);
-	cairo_arc(cr, x + r, y + h - r, r, M_PI / 2, M_PI);
-	cairo_arc(cr, x + r, y + r, r, M_PI, 3 * M_PI / 2);
-	cairo_close_path(cr);
-}
 
 static PangoLayout *
 layout(cairo_t *cr, const char *s, int px)
@@ -168,28 +112,7 @@ layout(cairo_t *cr, const char *s, int px)
 	return l;
 }
 
-static double
-bezier(double a, double b, double s)
-{
-	return 3 * a * (1 - s) * (1 - s) * s + 3 * b * (1 - s) * s * s + s * s * s;
-}
 
-/* Style.easeOut, the cubic bezier (0.23, 1, 0.32, 1). */
-static double
-easeout(double x)
-{
-	double lo = 0, hi = 1, s = x;
-	int i;
-
-	for (i = 0; i < 30; i++) {
-		s = (lo + hi) / 2;
-		if (bezier(0.23, 0.32, s) < x)
-			lo = s;
-		else
-			hi = s;
-	}
-	return bezier(1.0, 1.0, s);
-}
 
 /* ------------------------------------------------------------------ labels */
 
@@ -265,16 +188,16 @@ drawlabel(cairo_t *cr, Box card)
 
 	lines[n] = layout(cr, label, program ? labelsize : smallsize);
 	pango_layout_set_ellipsize(lines[n], program ? PANGO_ELLIPSIZE_END : PANGO_ELLIPSIZE_MIDDLE);
-	ink[n] = fg, alpha[n++] = 1;
+	ink[n] = theme.fg, alpha[n++] = 1;
 	if (program) {
 		lines[n] = layout(cr, program, smallsize);
 		pango_layout_set_ellipsize(lines[n], PANGO_ELLIPSIZE_MIDDLE);
-		ink[n] = fg, alpha[n++] = programalpha;
+		ink[n] = theme.fg, alpha[n++] = programalpha;
 	}
 	if (notice) {
 		lines[n] = layout(cr, notice, smallsize);
 		pango_layout_set_ellipsize(lines[n], PANGO_ELLIPSIZE_END);
-		ink[n] = urgent, alpha[n++] = 1;
+		ink[n] = theme.urgent, alpha[n++] = 1;
 	}
 	for (i = 0; i < n; i++) {
 		pango_layout_get_pixel_size(lines[i], &tw, &th);
@@ -284,15 +207,15 @@ drawlabel(cairo_t *cr, Box card)
 	h = MAX(28, text + (n > 1 ? 16 : 10));
 	x = card.x - shake + (card.w - (w + 2 * pillpad)) / 2;
 	y = card.y - pillgap - h;
-	roundrect(cr, x, y, w + 2 * pillpad, h, radius);
-	rgba(cr, bg, 1);
+	dv_roundrect(cr, x, y, w + 2 * pillpad, h, radius);
+	dv_rgba(cr, theme.bg, 1);
 	cairo_fill(cr);
 	y += (h - text) / 2.0;
 	for (i = 0; i < n; i++) {
 		pango_layout_set_width(lines[i], w * PANGO_SCALE);
 		pango_layout_set_alignment(lines[i], PANGO_ALIGN_CENTER);
 		pango_layout_get_pixel_size(lines[i], &tw, &th);
-		rgba(cr, ink[i], alpha[i]);
+		dv_rgba(cr, ink[i], alpha[i]);
 		cairo_move_to(cr, x + pillpad, y);
 		pango_cairo_show_layout(cr, lines[i]);
 		y += th + 3;
@@ -322,7 +245,7 @@ draw(void)
 	cairo_t *cr;
 	Box card, c;
 	PangoLayout *l;
-	double *ink = errorflash ? urgent : fg, fx, fy, fw;
+	double *ink = errorflash ? theme.urgent : theme.fg, fx, fy, fw;
 	int tw, th;
 	char *dots;
 	size_t i, n;
@@ -332,23 +255,23 @@ draw(void)
 	cr = cairo_create(surface);
 	cairo_push_group(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-	rgba(cr, bg, scrimalpha);
+	dv_rgba(cr, theme.bg, scrimalpha);
 	cairo_paint(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 
 	card = cardbox();
-	roundrect(cr, card.x, card.y, card.w, card.h, radius);
-	rgba(cr, bg, 1);
+	dv_roundrect(cr, card.x, card.y, card.w, card.h, radius);
+	dv_rgba(cr, theme.bg, 1);
 	cairo_fill(cr);
-	roundrect(cr, card.x + border / 2.0, card.y + border / 2.0, card.w - border, card.h - border, radius - border / 2.0);
+	dv_roundrect(cr, card.x + border / 2.0, card.y + border / 2.0, card.w - border, card.h - border, radius - border / 2.0);
 	cairo_set_line_width(cr, border);
-	rgba(cr, errorflash ? urgent : accent, 1);
+	dv_rgba(cr, errorflash ? theme.urgent : theme.accent, 1);
 	cairo_stroke(cr);
 
 	/* The padlock. */
 	l = layout(cr, "", textsize);
 	pango_layout_get_pixel_size(l, &tw, &th);
-	rgba(cr, errorflash ? urgent : accent, 1);
+	dv_rgba(cr, errorflash ? theme.urgent : theme.accent, 1);
 	cairo_move_to(cr, card.x + padding + (glyphcolumn - tw) / 2.0, card.y + padding + (fieldheight - th) / 2.0);
 	pango_cairo_show_layout(cr, l);
 	g_object_unref(l);
@@ -374,12 +297,12 @@ draw(void)
 			g_free(dots);
 		}
 		pango_layout_get_pixel_size(l, &tw, &th);
-		rgba(cr, ink, 1);
+		dv_rgba(cr, ink, 1);
 		cairo_move_to(cr, fx + MIN(0, fw - 4 - tw), fy + (fieldheight - th) / 2.0);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
 		if (!submitted && !errorflash) {
-			rgba(cr, fg, 1);
+			dv_rgba(cr, theme.fg, 1);
 			cairo_rectangle(cr, fx + MIN(tw + 1, fw - 3), fy + (fieldheight - 24) / 2.0, 2, 24);
 			cairo_fill(cr);
 		}
@@ -388,12 +311,12 @@ draw(void)
 		pango_layout_set_width(l, (int)fw * PANGO_SCALE);
 		pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
 		pango_layout_get_pixel_size(l, &tw, &th);
-		rgba(cr, ink, errorflash ? 1 : placeholderalpha);
+		dv_rgba(cr, ink, errorflash ? 1 : placeholderalpha);
 		cairo_move_to(cr, fx, fy + (fieldheight - th) / 2.0);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
 		if (!submitted && !errorflash) {
-			rgba(cr, fg, 1);
+			dv_rgba(cr, theme.fg, 1);
 			cairo_rectangle(cr, fx - 3, fy + (fieldheight - 24) / 2.0, 2, 24);
 			cairo_fill(cr);
 		}
@@ -406,16 +329,16 @@ draw(void)
 	if (cancelshown > 0) {
 		c = cancelbox(cr, &l);
 		cairo_push_group(cr);
-		roundrect(cr, c.x, c.y, c.w, c.h, radius);
-		rgba(cr, bg, 1);
+		dv_roundrect(cr, c.x, c.y, c.w, c.h, radius);
+		dv_rgba(cr, theme.bg, 1);
 		cairo_fill_preserve(cr);
 		if (cancelhot) {
-			rgba(cr, fg, hoveralpha);
+			dv_rgba(cr, theme.fg, hoveralpha);
 			cairo_fill(cr);
 		}
 		cairo_new_path(cr);
 		pango_layout_get_pixel_size(l, &tw, &th);
-		rgba(cr, fg, cancelhot ? 1 : cancelalpha);
+		dv_rgba(cr, theme.fg, cancelhot ? 1 : cancelalpha);
 		cairo_move_to(cr, c.x + (c.w - tw) / 2, c.y + (c.h - th) / 2);
 		pango_cairo_show_layout(cr, l);
 		cairo_pop_group_to_source(cr);
@@ -462,7 +385,7 @@ canceltick(gpointer data)
 	double target = cancelrevealed ? 1 : 0, ms = cancelrevealed ? 180 : 120;
 	double t = MIN(1, (g_get_monotonic_time() - cancelstart) / (ms * 1000));
 
-	cancelshown = cancelfrom + (target - cancelfrom) * easeout(t);
+	cancelshown = cancelfrom + (target - cancelfrom) * dv_easeout(t);
 	draw();
 	if (t >= 1) {
 		cancelsrc = 0;
@@ -513,58 +436,24 @@ failed(void)
 
 /* ------------------------------------------------------------------ window */
 
-static void
-monitor(void)
-{
-	XineramaScreenInfo *info;
-	Window w;
-	int px = 0, py = 0, i, n, wx, wy;
-	unsigned int mask;
-
-	mx = my = 0;
-	mw = sw;
-	mh = sh;
-	XQueryPointer(dpy, root, &w, &w, &px, &py, &wx, &wy, &mask);
-	if (!XineramaIsActive(dpy) || !(info = XineramaQueryScreens(dpy, &n)))
-		return;
-	for (i = 0; i < n; i++)
-		if (px >= info[i].x_org && px < info[i].x_org + info[i].width &&
-		    py >= info[i].y_org && py < info[i].y_org + info[i].height) {
-			mx = info[i].x_org;
-			my = info[i].y_org;
-			mw = info[i].width;
-			mh = info[i].height;
-		}
-	XFree(info);
-}
 
 static int
 grab(void)
 {
-	int i, pointer = 0, keyboard = 0;
-
-	/* Another client may hold them a moment (a menu closing, a key held). */
-	for (i = 0; i < 100 && !(pointer && keyboard); i++) {
-		if (!pointer)
-			pointer = XGrabPointer(dpy, win, False, ButtonPressMask | PointerMotionMask,
-			                       GrabModeAsync, GrabModeAsync, None, None, CurrentTime) == GrabSuccess;
-		if (!keyboard)
-			keyboard = XGrabKeyboard(dpy, win, True, GrabModeAsync, GrabModeAsync, CurrentTime) == GrabSuccess;
-		if (!(pointer && keyboard))
-			usleep(10000);
-	}
-	if (!keyboard)
+	if (!(dv_xgrab(dpy, win, ButtonPressMask | PointerMotionMask, None) & DV_GRABKEYBOARD)) {
 		fputs("devos-polkit: couldn't take the keyboard\n", stderr);
-	return keyboard;
+		return 0;
+	}
+	return 1;
 }
 
 static void
 showwindow(void)
 {
-	loadcolors();
+	dv_themeload(&theme);
 	sw = DisplayWidth(dpy, screen);
 	sh = DisplayHeight(dpy, screen);
-	monitor();
+	dv_xmonitor(dpy, screen, &mx, &my, &mw, &mh);
 	XMoveResizeWindow(dpy, win, 0, 0, sw, sh);
 	cairo_xlib_surface_set_size(surface, sw, sh);
 	XMapRaised(dpy, win);
@@ -966,10 +855,7 @@ onusr1(gpointer data)
 static void
 setupx(void)
 {
-	XSetWindowAttributes wa = { 0 };
-	XVisualInfo vi;
 	XIM xim;
-	Atom type, dialog;
 
 	if (!(dpy = XOpenDisplay(NULL))) {
 		fputs("devos-polkit: can't open the display\n", stderr);
@@ -977,28 +863,11 @@ setupx(void)
 	}
 	screen = DefaultScreen(dpy);
 	root = RootWindow(dpy, screen);
-	if (XMatchVisualInfo(dpy, screen, 32, TrueColor, &vi)) {
-		visual = vi.visual;
-		depth = vi.depth;
-		cmap = XCreateColormap(dpy, root, visual, AllocNone);
-	} else {
-		visual = DefaultVisual(dpy, screen);
-		depth = DefaultDepth(dpy, screen);
-		cmap = DefaultColormap(dpy, screen);
-	}
-	wa.override_redirect = True;
-	wa.background_pixel = 0;
-	wa.border_pixel = 0;
-	wa.colormap = cmap;
-	wa.event_mask = KeyPressMask | ButtonPressMask | PointerMotionMask | ExposureMask;
-	win = XCreateWindow(dpy, root, 0, 0, 1, 1, 0, depth, InputOutput, visual,
-	                    CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWColormap | CWEventMask, &wa);
-	XStoreName(dpy, win, "devos-polkit");
-	XSetClassHint(dpy, win, &(XClassHint){ "devos-polkit", "devos-polkit" });
-	type = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
-	dialog = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DIALOG", False);
-	XChangeProperty(dpy, win, type, XA_ATOM, 32, PropModeReplace, (unsigned char *)&dialog, 1);
-	surface = cairo_xlib_surface_create(dpy, win, visual, 1, 1);
+	dv_themedefaults(&theme);
+	dv_xvisual(dpy, screen, &vis);
+	win = dv_xpopup(dpy, screen, &vis, 0, 0, 1, 1, "devos-polkit", "DIALOG");
+	XSelectInput(dpy, win, KeyPressMask | ButtonPressMask | PointerMotionMask | ExposureMask);
+	surface = cairo_xlib_surface_create(dpy, win, vis.visual, 1, 1);
 	if ((xim = XOpenIM(dpy, NULL, NULL, NULL)))
 		xic = XCreateIC(xim, XNInputStyle, XIMPreeditNothing | XIMStatusNothing,
 		                XNClientWindow, win, XNFocusWindow, win, NULL);
