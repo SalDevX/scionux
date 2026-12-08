@@ -47,6 +47,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "devos.h"
 #include "config.h"
 
 #define MAXWIN  128
@@ -86,9 +87,7 @@ static GC gc;
 static int sw, sh, monx, mony, monw, monh, winx, winy, winw, winh;
 static int damagebase, damageerror;
 
-static double bg[3] = { 0x1a / 255.0, 0x1b / 255.0, 0x26 / 255.0 };
-static double fg[3] = { 0xe0 / 255.0, 0xe0 / 255.0, 0xe0 / 255.0 };
-static double accent[3] = { 0x33 / 255.0, 0xcc / 255.0, 0xff / 255.0 };
+static DvTheme theme;
 
 static Atom a_workspaces;
 static int count_ = 5;             /* workspaces there are, as the bar shows them */
@@ -137,39 +136,12 @@ ignore(Display *d, XErrorEvent *e)
 	return 0;   /* windows come and go under us */
 }
 
-static void
-parsehex(const char *s, double rgb[3])
-{
-	unsigned int r, g, b;
-
-	if (s[0] == '#' && sscanf(s + 1, "%2x%2x%2x", &r, &g, &b) == 3) {
-		rgb[0] = r / 255.0;
-		rgb[1] = g / 255.0;
-		rgb[2] = b / 255.0;
-	}
-}
 
 static void
 loadcolors(void)
 {
-	char path[4096], line[256], key[64], val[16];
-	const char *home = getenv("HOME");
-	FILE *f;
-
-	snprintf(path, sizeof path, "%s/.local/state/omarchy/current/theme/colors.toml", home ? home : "");
-	if (!(f = fopen(path, "r")))
-		return;
-	while (fgets(line, sizeof line, f)) {
-		if (sscanf(line, " %63[A-Za-z0-9_-] = \"%15[#0-9A-Fa-f]\"", key, val) != 2)
-			continue;
-		if (!strcmp(key, "background"))
-			parsehex(val, bg);
-		else if (!strcmp(key, "foreground"))
-			parsehex(val, fg);
-		else if (!strcmp(key, "accent"))
-			parsehex(val, accent);
-	}
-	fclose(f);
+	dv_themedefaults(&theme);
+	dv_themeload(&theme);
 }
 
 static long *
@@ -243,23 +215,6 @@ windowtitle(Window w)
 	return strdup("");
 }
 
-static double
-ease(double x)
-{
-	/* Style.easeOut, the cubic bezier (0.23, 1, 0.32, 1) */
-	double lo = 0, hi = 1, s = x, bx;
-	int i;
-
-	for (i = 0; i < 30; i++) {
-		s = (lo + hi) / 2;
-		bx = 3 * 0.23 * (1 - s) * (1 - s) * s + 3 * 0.32 * (1 - s) * s * s + s * s * s;
-		if (bx < x)
-			lo = s;
-		else
-			hi = s;
-	}
-	return 3 * (1 - s) * (1 - s) * s + 3 * (1 - s) * s * s + s * s * s;
-}
 
 static Box
 lerp(Box a, Box b, double e)
@@ -273,36 +228,13 @@ inbox(Box b, double x, double y)
 	return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
 }
 
-static void
-roundrect(cairo_t *cr, double x, double y, double w, double h, double r)
-{
-	r = MIN(r, MIN(w, h) / 2);
-	cairo_new_sub_path(cr);
-	cairo_arc(cr, x + w - r, y + r, r, -M_PI / 2, 0);
-	cairo_arc(cr, x + w - r, y + h - r, r, 0, M_PI / 2);
-	cairo_arc(cr, x + r, y + h - r, r, M_PI / 2, M_PI);
-	cairo_arc(cr, x + r, y + r, r, M_PI, 3 * M_PI / 2);
-	cairo_close_path(cr);
-}
 
-static void
-rgba(cairo_t *cr, const double c[3], double a)
-{
-	cairo_set_source_rgba(cr, c[0], c[1], c[2], a);
-}
 
 static PangoLayout *
 text(cairo_t *cr, const char *s, int px, PangoWeight weight, int maxw)
 {
-	PangoLayout *l = pango_cairo_create_layout(cr);
-	PangoFontDescription *fd = pango_font_description_new();
+	PangoLayout *l = dv_text(cr, font, s, px, weight);
 
-	pango_font_description_set_family(fd, font);
-	pango_font_description_set_absolute_size(fd, px * PANGO_SCALE);
-	pango_font_description_set_weight(fd, weight);
-	pango_layout_set_font_description(l, fd);
-	pango_font_description_free(fd);
-	pango_layout_set_text(l, s, -1);
 	if (maxw > 0) {
 		pango_layout_set_width(l, maxw * PANGO_SCALE);
 		pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
@@ -312,34 +244,6 @@ text(cairo_t *cr, const char *s, int px, PangoWeight weight, int maxw)
 
 /* --------------------------------------------------------------- wallpaper */
 
-static void
-boxblur(unsigned char *data, int w, int h, int stride, int r)
-{
-	unsigned char *tmp = malloc((size_t)stride * h);
-	int x, y, i, c, n, sum[4];
-
-	if (!tmp)
-		return;
-	for (y = 0; y < h; y++)
-		for (x = 0; x < w; x++) {
-			sum[0] = sum[1] = sum[2] = sum[3] = n = 0;
-			for (i = x - r; i <= x + r; i++, n++)
-				for (c = 0; c < 4; c++)
-					sum[c] += data[y * stride + (i < 0 ? 0 : i >= w ? w - 1 : i) * 4 + c];
-			for (c = 0; c < 4; c++)
-				tmp[y * stride + x * 4 + c] = sum[c] / n;
-		}
-	for (y = 0; y < h; y++)
-		for (x = 0; x < w; x++) {
-			sum[0] = sum[1] = sum[2] = sum[3] = n = 0;
-			for (i = y - r; i <= y + r; i++, n++)
-				for (c = 0; c < 4; c++)
-					sum[c] += tmp[(i < 0 ? 0 : i >= h ? h - 1 : i) * stride + x * 4 + c];
-			for (c = 0; c < 4; c++)
-				data[y * stride + x * 4 + c] = sum[c] / n;
-		}
-	free(tmp);
-}
 
 /* The desktop's wallpaper is the root's pixmap (feh sets _XROOTPMAP_ID). A
  * small copy of it, blurred as the lock's is, lies behind the overview. */
@@ -376,7 +280,7 @@ loadwallpaper(void)
 	cairo_surface_destroy(mid);
 	cairo_surface_flush(small);
 	for (i = 0; i < blurpasses; i++)
-		boxblur(cairo_image_surface_get_data(small), cw, ch, cairo_image_surface_get_stride(small), 2);
+		dv_boxblur(cairo_image_surface_get_data(small), cw, ch, cairo_image_surface_get_stride(small), 2);
 	cairo_surface_mark_dirty(small);
 
 	/* Back on the server, to be scaled up there every frame. */
@@ -442,7 +346,7 @@ channel(unsigned long px, unsigned long mask)
 	return (double)((px >> shift) & mask) / mask;
 }
 
-/* The border's colour, as dwm painted it (the accent on the focused window):
+/* The border's colour, as dwm painted it (the theme.accent on the focused window):
  * one pixel from the middle of its top edge, read again after a change. */
 static void
 bordercolor(Win *w)
@@ -819,7 +723,7 @@ drawwin(cairo_t *cr, Win *w, Box b, double alpha)
 	ensurepix(w);
 	r = radiusof(w, b);
 	cairo_save(cr);
-	roundrect(cr, b.x, b.y, b.w, b.h, r);
+	dv_roundrect(cr, b.x, b.y, b.w, b.h, r);
 	cairo_clip(cr);
 	if (w->surf) {
 		cairo_translate(cr, b.x, b.y);
@@ -828,7 +732,7 @@ drawwin(cairo_t *cr, Win *w, Box b, double alpha)
 		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
 		cairo_paint_with_alpha(cr, alpha);
 	} else {
-		rgba(cr, bg, alpha);
+		dv_rgba(cr, theme.bg, alpha);
 		cairo_paint(cr);
 	}
 	cairo_restore(cr);
@@ -838,8 +742,8 @@ drawwin(cairo_t *cr, Win *w, Box b, double alpha)
 	if (w->surf && w->bw > 0) {
 		bordercolor(w);
 		lw = w->bw * b.w / w->pw;
-		roundrect(cr, b.x + lw / 2, b.y + lw / 2, b.w - lw, b.h - lw, MAX(0.5, r - lw / 2));
-		rgba(cr, w->bcolor, alpha);
+		dv_roundrect(cr, b.x + lw / 2, b.y + lw / 2, b.w - lw, b.h - lw, MAX(0.5, r - lw / 2));
+		dv_rgba(cr, w->bcolor, alpha);
 		cairo_set_line_width(cr, lw);
 		cairo_stroke(cr);
 	}
@@ -856,7 +760,7 @@ drawwallpaper(cairo_t *cr, Box b, double alpha)
 		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
 		cairo_paint_with_alpha(cr, alpha);
 	} else {
-		rgba(cr, bg, alpha);
+		dv_rgba(cr, theme.bg, alpha);
 		cairo_rectangle(cr, b.x, b.y, b.w, b.h);
 		cairo_fill(cr);
 	}
@@ -873,11 +777,11 @@ drawtile(cairo_t *cr, Tile *t, int target)
 	int i, tw, th, on = t->tag == cur && !t->plus, hot = hovertile == t - tiles;
 
 	cairo_save(cr);
-	roundrect(cr, b.x, b.y, b.w, b.h, tileradius);
+	dv_roundrect(cr, b.x, b.y, b.w, b.h, tileradius);
 	if (t->plus) {
-		rgba(cr, fg, hot || target ? 0.12 : 0.05);
+		dv_rgba(cr, theme.fg, hot || target ? 0.12 : 0.05);
 		cairo_fill(cr);
-		rgba(cr, fg, hot || target ? 0.9 : 0.5);
+		dv_rgba(cr, theme.fg, hot || target ? 0.9 : 0.5);
 		cairo_set_line_width(cr, 2);
 		cairo_move_to(cr, b.x + b.w / 2 - b.h * 0.13, b.y + b.h / 2);
 		cairo_line_to(cr, b.x + b.w / 2 + b.h * 0.13, b.y + b.h / 2);
@@ -897,19 +801,19 @@ drawtile(cairo_t *cr, Tile *t, int target)
 			drawwin(cr, w, h, 1);
 		}
 		if (target) {
-			rgba(cr, accent, 0.18);
+			dv_rgba(cr, theme.accent, 0.18);
 			cairo_paint(cr);
 		}
 	}
 	cairo_restore(cr);
 
 	if (on || target) {
-		roundrect(cr, b.x - 2, b.y - 2, b.w + 4, b.h + 4, tileradius + 2);
-		rgba(cr, accent, 1);
+		dv_roundrect(cr, b.x - 2, b.y - 2, b.w + 4, b.h + 4, tileradius + 2);
+		dv_rgba(cr, theme.accent, 1);
 		cairo_set_line_width(cr, border);
 	} else {
-		roundrect(cr, b.x - 0.5, b.y - 0.5, b.w + 1, b.h + 1, tileradius);
-		rgba(cr, fg, hot ? 0.5 : edgealpha);
+		dv_roundrect(cr, b.x - 0.5, b.y - 0.5, b.w + 1, b.h + 1, tileradius);
+		dv_rgba(cr, theme.fg, hot ? 0.5 : edgealpha);
 		cairo_set_line_width(cr, 1);
 	}
 	cairo_stroke(cr);
@@ -919,14 +823,14 @@ drawtile(cairo_t *cr, Tile *t, int target)
 
 		cairo_new_path(cr);
 		cairo_arc(cr, cx, cy, r, 0, 2 * M_PI);
-		rgba(cr, bg, 0.96);
+		dv_rgba(cr, theme.bg, 0.96);
 		cairo_fill_preserve(cr);
 		if (hovertileclose)
-			rgba(cr, accent, 1), cairo_set_line_width(cr, border);
+			dv_rgba(cr, theme.accent, 1), cairo_set_line_width(cr, border);
 		else
-			rgba(cr, fg, 0.3), cairo_set_line_width(cr, 1);
+			dv_rgba(cr, theme.fg, 0.3), cairo_set_line_width(cr, 1);
 		cairo_stroke(cr);
-		rgba(cr, fg, hovertileclose ? 1 : 0.8);
+		dv_rgba(cr, theme.fg, hovertileclose ? 1 : 0.8);
 		cairo_set_line_width(cr, 1.5);
 		cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
 		cairo_move_to(cr, cx - r * 0.36, cy - r * 0.36);
@@ -941,9 +845,9 @@ drawtile(cairo_t *cr, Tile *t, int target)
 		l = text(cr, num, labelsize, on ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL, 0);
 		pango_layout_get_pixel_size(l, &tw, &th);
 		if (on)
-			rgba(cr, accent, 1);
+			dv_rgba(cr, theme.accent, 1);
 		else
-			rgba(cr, fg, hot ? 0.9 : 0.55);
+			dv_rgba(cr, theme.fg, hot ? 0.9 : 0.55);
 		cairo_move_to(cr, b.x + (b.w - tw) / 2, b.y + b.h + labelgap);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
@@ -959,8 +863,8 @@ drawchrome(cairo_t *cr, Win *w, int withclose)
 	double px, py, pw, cx, cy;
 	int tw, th;
 
-	roundrect(cr, b.x - ringgap, b.y - ringgap, b.w + 2 * ringgap, b.h + 2 * ringgap, radiusof(w, b) + ringgap);
-	rgba(cr, accent, 1);
+	dv_roundrect(cr, b.x - ringgap, b.y - ringgap, b.w + 2 * ringgap, b.h + 2 * ringgap, radiusof(w, b) + ringgap);
+	dv_rgba(cr, theme.accent, 1);
 	cairo_set_line_width(cr, border);
 	cairo_stroke(cr);
 
@@ -973,13 +877,13 @@ drawchrome(cairo_t *cr, Win *w, int withclose)
 		if (py + pillh > winh - 4)
 			py = b.y + b.h - pillh - 10;
 		px = MAX(8, MIN(winw - pw - 8, px));
-		roundrect(cr, px, py, pw, pillh, pillh / 2.0);
-		rgba(cr, bg, 0.94);
+		dv_roundrect(cr, px, py, pw, pillh, pillh / 2.0);
+		dv_rgba(cr, theme.bg, 0.94);
 		cairo_fill_preserve(cr);
-		rgba(cr, fg, 0.16);
+		dv_rgba(cr, theme.fg, 0.16);
 		cairo_set_line_width(cr, 1);
 		cairo_stroke(cr);
-		rgba(cr, fg, 1);
+		dv_rgba(cr, theme.fg, 1);
 		cairo_move_to(cr, px + pillpad, py + (pillh - th) / 2.0);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
@@ -991,14 +895,14 @@ drawchrome(cairo_t *cr, Win *w, int withclose)
 	cy = b.y + closesize / 2.0 + 8;
 	cairo_new_path(cr);   /* the title left its current point behind */
 	cairo_arc(cr, cx, cy, closesize / 2.0, 0, 2 * M_PI);
-	rgba(cr, bg, 0.94);
+	dv_rgba(cr, theme.bg, 0.94);
 	cairo_fill_preserve(cr);
 	if (hoverclose)
-		rgba(cr, accent, 1), cairo_set_line_width(cr, border);
+		dv_rgba(cr, theme.accent, 1), cairo_set_line_width(cr, border);
 	else
-		rgba(cr, fg, 0.25), cairo_set_line_width(cr, 1);
+		dv_rgba(cr, theme.fg, 0.25), cairo_set_line_width(cr, 1);
 	cairo_stroke(cr);
-	rgba(cr, fg, hoverclose ? 1 : 0.75);
+	dv_rgba(cr, theme.fg, hoverclose ? 1 : 0.75);
 	cairo_set_line_width(cr, 1.6);
 	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
 	cairo_move_to(cr, cx - closesize * 0.17, cy - closesize * 0.17);
@@ -1057,7 +961,7 @@ draw(void)
 
 	if (animating) {
 		t = MIN(1.0, (now() - animstart) / (animms * 1000.0));
-		e = ease(t);
+		e = dv_easeout(t);
 		if (t >= 1)
 			animating = 0;
 	}
@@ -1075,7 +979,7 @@ draw(void)
 		cairo_paint_with_alpha(cr, shown);
 		cairo_restore(cr);
 	}
-	rgba(cr, bg, scrimalpha * shown);
+	dv_rgba(cr, theme.bg, scrimalpha * shown);
 	cairo_paint(cr);
 
 	/* The workspaces come down from the top. */
@@ -1102,8 +1006,8 @@ draw(void)
 		drawwin(cr, w, w->now, shown);
 		if (hover != i) {
 			cairo_save(cr);
-			roundrect(cr, w->now.x, w->now.y, w->now.w, w->now.h, radiusof(w, w->now));
-			rgba(cr, bg, dimalpha * shown);
+			dv_roundrect(cr, w->now.x, w->now.y, w->now.w, w->now.h, radiusof(w, w->now));
+			dv_rgba(cr, theme.bg, dimalpha * shown);
 			cairo_fill(cr);
 			cairo_restore(cr);
 		}
@@ -1127,7 +1031,7 @@ draw(void)
 		int tw, th;
 
 		pango_layout_get_pixel_size(l, &tw, &th);
-		rgba(cr, fg, 0.55 * shown);
+		dv_rgba(cr, theme.fg, 0.55 * shown);
 		cairo_move_to(cr, area_.x + (area_.w - tw) / 2, area_.y + (area_.h - th) / 2);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
@@ -1142,9 +1046,9 @@ draw(void)
 		Box b = dragbox(&wins[pressed]);
 
 		drawwin(cr, &wins[pressed], b, 1);
-		roundrect(cr, b.x - ringgap, b.y - ringgap, b.w + 2 * ringgap, b.h + 2 * ringgap,
+		dv_roundrect(cr, b.x - ringgap, b.y - ringgap, b.w + 2 * ringgap, b.h + 2 * ringgap,
 		          radiusof(&wins[pressed], b) + ringgap);
-		rgba(cr, accent, 1);
+		dv_rgba(cr, theme.accent, 1);
 		cairo_set_line_width(cr, border);
 		cairo_stroke(cr);
 	}
@@ -1475,18 +1379,8 @@ key(XKeyEvent *e)
 static int
 grab(void)
 {
-	int i, keyboard = 0, ptr = 0;
-
-	for (i = 0; i < 100 && !(keyboard && ptr); i++) {
-		if (!keyboard)
-			keyboard = XGrabKeyboard(dpy, win, True, GrabModeAsync, GrabModeAsync, CurrentTime) == GrabSuccess;
-		if (!ptr)
-			ptr = XGrabPointer(dpy, win, False, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
-			                   GrabModeAsync, GrabModeAsync, None, None, CurrentTime) == GrabSuccess;
-		if (!(keyboard && ptr))
-			usleep(10000);
-	}
-	return keyboard && ptr;
+	return dv_xgrab(dpy, win, ButtonPressMask | ButtonReleaseMask | PointerMotionMask, None)
+		== (DV_GRABKEYBOARD | DV_GRABPOINTER);
 }
 
 static void
@@ -1562,7 +1456,6 @@ main(int argc, char *argv[])
 	Atom sel, type, dialog;
 	Window owner;
 	struct pollfd pfd;
-	char name[64];
 	int n, i, timeout, composite, cerr;
 	long *bar;
 	unsigned long nbar;
@@ -1578,8 +1471,7 @@ main(int argc, char *argv[])
 	screen = DefaultScreen(dpy);
 	root = RootWindow(dpy, screen);
 	a_mission = XInternAtom(dpy, "_DEVOS_MISSION", False);
-	snprintf(name, sizeof name, "_DEVOS_MISSION_S%d", screen);
-	sel = XInternAtom(dpy, name, False);
+	sel = dv_xselection(dpy, screen, "_DEVOS_MISSION");
 
 	/* Open already: this asks it to close. */
 	if ((owner = XGetSelectionOwner(dpy, sel)) != None) {
