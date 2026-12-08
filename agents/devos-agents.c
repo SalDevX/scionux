@@ -26,8 +26,12 @@
  * keyboard only while the pointer is over it; closing it cancels the
  * sign-in.
  *
- * Left out for now: renaming in place, providers beyond Claude, Codex and
- * Grok on the add screen, balances and spend, local models, dragging lines
+ * An account's name is renamed in place, as in Omarchy's AccountHeader:
+ * clicking it puts a field in its place with the name selected; Enter
+ * renames, Escape or a click elsewhere leaves it as it was.
+ *
+ * Left out for now: providers beyond Claude, Codex and Grok on the add
+ * screen, balances and spend, local models, dragging lines
  * into order, and syncing between machines. */
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -107,7 +111,7 @@ static char defaultagent[32];
 /* ------------------------------------------------------------------- view */
 
 enum { H_MARK, H_STAR, H_LAUNCH, H_STARTER, H_LIMIT, H_NOTE, H_PLAN, H_ACCOUNT, H_USE, H_AUTO,
-       H_ADD, H_HEROLAUNCH, H_CHOICE, H_PASTELINK, H_REOPEN, H_FIELDOK };
+       H_ADD, H_HEROLAUNCH, H_CHOICE, H_PASTELINK, H_REOPEN, H_FIELDOK, H_RENAME };
 
 /* the add screen's subscriptions, the ones devos-agent-account signs in to */
 static const char *choices[][2] = { { "claude", "Claude Code" }, { "codex", "Codex" }, { "grok", "Grok" } };
@@ -126,6 +130,12 @@ static int addneedspaste, addchecking, addprivate;
 static int kbdheld;                         /* the keyboard, while signing in */
 static GSubprocess *addproc;
 static cairo_surface_t *setupmark;
+
+/* the account being renamed, by provider and id, since lines are re-read
+ * from the records while it's edited; its text, selected whole at first */
+static char renameprov[32], renameacct[48], renametext[64];
+static int renamesel;
+static Cursor ptrcursor, ibeam;
 
 typedef struct {
 	DvRect r;
@@ -866,6 +876,12 @@ textlink(cairo_t *cr, const char *text, double right, double y, int hot, int cur
 /* AccountHeader: the name (bold while sessions use it), its plan, and on
  * the right ACTIVE or the links: Use, and Autoswitch beside it while the
  * line is hovered or picked, in its place while it's on. */
+static int
+renaming(const Line *l, const Account *a)
+{
+	return *renameacct && !strcmp(renameprov, l->id) && !strcmp(renameacct, a->id);
+}
+
 static double
 accounthead(cairo_t *cr, int li, int ai, double y, int draw)
 {
@@ -878,6 +894,8 @@ accounthead(cairo_t *cr, int li, int ai, double y, int draw)
 	int hover = dv_in(row, px, py), useshown, autoshown;
 	char tip[96];
 
+	if (renaming(l, a))
+		h = fmax(h, dv_fieldheight(cr, font, 1));
 	if (!draw)
 		return h;
 	by = y + (h - nameh) / 2 + textbaseline(cr, DV_BODY, a->active ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL) -
@@ -905,11 +923,31 @@ accounthead(cairo_t *cr, int li, int ai, double y, int draw)
 	right -= 8;
 
 	x = ox;
+	if (renaming(l, a)) {
+		/* TextField at 4 by 1 padding, from the name to the links */
+		double fh = dv_fieldheight(cr, font, 1), tw;
+		DvRect f = { ox, round(y + (h - fh) / 2), right - ox, fh };
+
+		dv_fieldpad(cr, &theme, font, f, 4, 4, renametext, NULL, 0, renamesel ? DV_HOT : DV_FOCUS);
+		if (renamesel && *renametext) {
+			/* the selection over the whole name, as selectAll() shows it */
+			tw = fmin(dv_textwidth(cr, font, renametext, DV_BODY, PANGO_WEIGHT_NORMAL), f.w - 12);
+			dv_rgba(cr, theme.accent, 0.35);
+			cairo_rectangle(cr, f.x + 5, f.y + 2, tw, f.h - 4);
+			cairo_fill(cr);
+		}
+		addhit(f, H_RENAME, id, "");
+		return h;
+	}
 	dv_rgba(cr, picked ? theme.accent : theme.fg, 1);
 	w = dv_label(cr, font, a->label, DV_BODY, a->active ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL, x,
 	             y + (h - nameh) / 2, fmin(cw * 0.6, right - x), DV_LEFT);
-	if (*a->email)
-		addhit((DvRect){ x, y, w, h }, H_ACCOUNT, id, a->email);
+	if (dv_in((DvRect){ x, y, w, h }, px, py)) {
+		/* underlined under the pointer: a click edits it */
+		cairo_rectangle(cr, x, round(y + (h - nameh) / 2 + textbaseline(cr, DV_BODY, PANGO_WEIGHT_NORMAL)) + 1.5, w, 1);
+		cairo_fill(cr);
+	}
+	addhit((DvRect){ x, y, w, h }, H_ACCOUNT, id, a->email);
 	x += w;
 	if (*a->plan && x + 8 < right) {
 		char plan[96];
@@ -1854,11 +1892,62 @@ reopensignin(void)
 }
 
 static void
+startrename(int id)
+{
+	Line *l = &lines[id / MAXACCOUNTS];
+	Account *a = &l->accounts[id % MAXACCOUNTS];
+
+	snprintf(renameprov, sizeof renameprov, "%s", l->id);
+	snprintf(renameacct, sizeof renameacct, "%s", a->id);
+	snprintf(renametext, sizeof renametext, "%s", a->label);
+	renamesel = 1;
+	cursoron = 0;
+	tiphit = -1;
+	redraw();
+}
+
+/* Enter keeps a new, non-empty name, shown at once; the record catches up
+ * when devos-agent-account has renamed it and the limits are read again. */
+static void
+finishrename(int save)
+{
+	char label[sizeof renametext];
+	int i, j;
+
+	if (!*renameacct)
+		return;
+	snprintf(label, sizeof label, "%s", renametext);
+	g_strstrip(label);
+	for (i = 0; save && *label && i < nlines; i++) {
+		if (strcmp(lines[i].id, renameprov))
+			continue;
+		for (j = 0; j < lines[i].naccounts; j++) {
+			Account *a = &lines[i].accounts[j];
+			char *argv[] = { "devos-agent-account", "rename", renameprov, a->id, label, NULL };
+
+			if (strcmp(a->id, renameacct) || !strcmp(a->label, label))
+				continue;
+			snprintf(a->label, sizeof a->label, "%s", label);
+			spawn(argv);
+		}
+	}
+	*renameprov = *renameacct = *renametext = '\0';
+	redraw();
+}
+
+static void
 activate(int kind, int index)
 {
 	char *start[] = { "devos-agent", "launch", NULL };
 
 	switch (kind) {
+	case H_ACCOUNT:
+		startrename(index);
+		break;
+	case H_RENAME:
+		renamesel = 0;
+		redraw();
+		break;
 	case H_USE:
 		useaccount(index);
 		break;
@@ -2034,6 +2123,45 @@ fieldkey(KeySym sym, const char *text, int len, unsigned int mods)
 	redraw();
 }
 
+/* Keys while a name is edited: the field takes them all. */
+static void
+renamekey(KeySym sym, const char *text, int len, unsigned int mods)
+{
+	size_t n = strlen(renametext);
+
+	if (sym == XK_Escape) {
+		finishrename(0);
+		return;
+	} else if (sym == XK_Return || sym == XK_KP_Enter) {
+		finishrename(1);
+		return;
+	} else if ((mods & ControlMask) && (sym == XK_a || sym == XK_A)) {
+		renamesel = 1;
+	} else if (sym == XK_BackSpace) {
+		if (renamesel)
+			n = 0;
+		while (n > 0 && (renametext[n - 1] & 0xc0) == 0x80)
+			n--;
+		if (n > 0)
+			n--;
+		renametext[n] = '\0';
+		renamesel = 0;
+	} else if ((mods & ControlMask) && (sym == XK_u || sym == XK_U)) {
+		*renametext = '\0';
+		renamesel = 0;
+	} else if (sym == XK_Left || sym == XK_Right || sym == XK_Home || sym == XK_End) {
+		renamesel = 0;
+	} else if (len > 0 && !(mods & ControlMask) && (unsigned char)text[0] >= 0x20 && text[0] != 0x7f) {
+		if (renamesel)
+			n = 0, renamesel = 0;
+		if (n + len < sizeof renametext)
+			memcpy(renametext + n, text, len), renametext[n + len] = '\0';
+		else
+			renametext[n] = '\0';
+	}
+	redraw();
+}
+
 static void
 keypress(XKeyEvent *e)
 {
@@ -2044,6 +2172,10 @@ keypress(XKeyEvent *e)
 	text[len > 0 ? len : 0] = '\0';
 	if (adding && (addstage == ADD_NAME || (signingin() && addneedspaste))) {
 		fieldkey(sym, text, len, e->state);
+		return;
+	}
+	if (*renameacct) {
+		renamekey(sym, text, len, e->state);
 		return;
 	}
 	switch (sym) {
@@ -2160,6 +2292,7 @@ motion(double x, double y)
 	}
 	cursoron = 0;
 	engagedline = line;
+	XDefineCursor(dpy, win, i >= 0 && (hits[i].kind == H_ACCOUNT || hits[i].kind == H_RENAME) ? ibeam : ptrcursor);
 	if (i != was) {
 		tiphit = -1;
 		if (tipid)
@@ -2181,9 +2314,15 @@ press(XButtonEvent *e)
 		quit();
 		return;
 	}
+	i = hitat(e->x, e->y);
+	/* clicking away from the field leaves the name as it was */
+	if (*renameacct && (i < 0 || hits[i].kind != H_RENAME)) {
+		finishrename(0);
+		i = hitat(e->x, e->y);
+	}
 	if (e->button != Button1)
 		return;
-	if ((i = hitat(e->x, e->y)) >= 0)
+	if (i >= 0)
 		activate(hits[i].kind, hits[i].index);
 }
 
@@ -2359,7 +2498,9 @@ main(int argc, char *argv[])
 	win = dv_xpopup(dpy, screen, &vis, winx, winy, width, winh, "devos-agents", "DROPDOWN_MENU");
 	XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask | PointerMotionMask | EnterWindowMask |
 	                       LeaveWindowMask);
-	XDefineCursor(dpy, win, XCreateFontCursor(dpy, XC_left_ptr));
+	ptrcursor = XCreateFontCursor(dpy, XC_left_ptr);
+	ibeam = XCreateFontCursor(dpy, XC_xterm);
+	XDefineCursor(dpy, win, ptrcursor);
 	surface = cairo_xlib_surface_create(dpy, win, vis.visual, width, winh);
 	resize();
 	XMapRaised(dpy, win);
