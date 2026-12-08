@@ -38,7 +38,7 @@ static const char *clockaltformat = "%-d %B W%V %Y";
  * tray. Clicks on them, and on the menu button and clock, run
  * devos-bar-action <module> <button>. */
 static const char *centermodules[] = { "nightlight", "silence", "awake" };
-static const char *rightmodules[]  = { "agents", "bluetooth", "audio", "network", "battery" };
+static const char *rightmodules[]  = { "agents", "bluetooth", "audio", "network", "display", "battery" };
 
 /* The tray: icons stay tucked behind a chevron until the pointer comes to it,
  * as in Omarchy; 0 shows them all the time. */

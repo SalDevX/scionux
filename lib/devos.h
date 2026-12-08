@@ -144,6 +144,9 @@ void dv_glyphbutton(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, c
 #define DV_SLIDERH 22
 void dv_slider(cairo_t *cr, const DvTheme *t, DvRect r, double progress, int hot);
 double dv_sliderat(DvRect r, double x);
+/* dv_slider with ticks notches, evenly spaced from end to end, cut across
+ * the track (PanelSlider's tickCount, macOS's stops). */
+void dv_sliderticks(cairo_t *cr, const DvTheme *t, DvRect r, double progress, int hot, int ticks);
 
 /* PanelActionButton: a glyph at px in a square dv_iconbuttonsize(px) wide,
  * filled under the pointer; DV_OUTLINED lights it with an accent outline and

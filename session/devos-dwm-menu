@@ -46,6 +46,7 @@ setup.audio|\U0000f028|Audio|devos-panel audio|
 setup.network|\U000f05a9|Wi-Fi|devos-panel network|
 setup.bluetooth|\U000f00af|Bluetooth|devos-panel bluetooth|
 setup.power|\U000f0079|Power|devos-panel power|
+setup.display|\U000f0379|Display|devos-panel display|
 setup.agent|\U000f06a9|Default Agent|devos-agent pick|
 
 learn.keybindings|\U0000f11c|Keybindings|xdg-open "$root/docs/hotkeys.pdf"|

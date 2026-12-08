@@ -7,7 +7,7 @@
 #   make clean      remove what make built
 #   make install    add the sessions to the login screen (asks for sudo)
 
-PROGRAMS = bar dock menu notify picker polkit osd lock mission network agents power audio bluetooth calendar
+PROGRAMS = bar dock menu notify picker polkit osd lock mission network agents power audio bluetooth calendar display
 JOBS    ?= $(shell nproc)
 
 all: dwm $(PROGRAMS)

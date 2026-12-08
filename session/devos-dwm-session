@@ -17,13 +17,27 @@ export PATH="$root/session:$PATH"
 export PATH="${XDG_STATE_HOME:-$HOME/.local/state}/devos/agent-accounts/bin:$PATH"
 exec >"$state/dwm.log" 2>&1
 
-# The built-in screen at the size Xfce uses on it, rather than the panel's
-# native 2880x1800, so text is the size you're used to. The output is eDP-1
-# with the modesetting driver and eDP1 with xf86-video-intel.
-laptop_mode=1680x1050
-for output in eDP-1 eDP1; do
-  xrandr --output "$output" --mode "$laptop_mode" 2>/dev/null && break
-done
+# The displays as the display panel left them (display/devos-display saves
+# each one's mode, rate, rotation and place). Until it has, the built-in
+# screen at the size Xfce uses on it, rather than the panel's native
+# 2880x1800, so text is the size you're used to. The output is eDP-1 with the
+# modesetting driver and eDP1 with xf86-video-intel.
+if [[ -s $state/displays ]]; then
+  while read -r output mode rate rotate x y; do
+    xrandr --output "$output" --mode "$mode" --rate "$rate" --rotate "$rotate" --pos "${x}x${y}" 2>/dev/null
+  done <"$state/displays"
+else
+  laptop_mode=1680x1050
+  for output in eDP-1 eDP1; do
+    xrandr --output "$output" --mode "$laptop_mode" 2>/dev/null && break
+  done
+fi
+# The display panel's text size, as Xft.dpi (12px is 96 dpi): GTK, Qt,
+# Chromium, Electron and Alacritty read it as they start.
+textsize=$(cat "$state/text-size" 2>/dev/null)
+if [[ $textsize =~ ^[0-9]+$ ]] && (( textsize >= 9 && textsize <= 20 )); then
+  xrdb -merge <<<"Xft.dpi: $(( textsize * 8 ))"
+fi
 
 # Keyboard repeat and the trackpad, as in the dwl session. Xfce sets these
 # from its own settings, which don't apply here.

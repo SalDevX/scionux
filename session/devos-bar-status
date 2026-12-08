@@ -74,6 +74,17 @@ bluetooth() {
   fi
 }
 
+# Omarchy's display button: one screen, or two when another is connected.
+display() {
+  local n
+  n=$(xrandr --listactivemonitors 2>/dev/null | sed -n 's/^Monitors: //p')
+  if (( ${n:-1} > 1 )); then
+    emit display $'\U000f037a'
+  else
+    emit display $'\U000f0379'
+  fi
+}
+
 # The percentage shows beside it once the battery's right button turns it on.
 battery() {
   local bat=/sys/class/power_supply/BAT0 cap status i label=""
@@ -216,6 +227,7 @@ monitors() {
   nmcli monitor 2>/dev/null | sed -u 's/.*/network/' &
   gdbus monitor --system --dest org.bluez 2>/dev/null | sed -u 's/.*/bluetooth/' &
   upower --monitor 2>/dev/null | sed -u 's/.*/battery/' &
+  udevadm monitor --udev --subsystem-match=drm 2>/dev/null | grep --line-buffered change | sed -u 's/.*/display/' &
   agentsmonitor &
   wait
 }
@@ -253,13 +265,14 @@ while :; do
     audio
     network
     bluetooth
+    display
     battery
     agents
     toggles
   else
     for what in "${!due[@]}"; do
       case $what in
-        audio | network | bluetooth | battery | agents) "$what" ;;
+        audio | network | bluetooth | display | battery | agents) "$what" ;;
       esac
     done
   fi

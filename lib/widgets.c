@@ -191,7 +191,14 @@ dv_glyphbutton(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, const 
 void
 dv_slider(cairo_t *cr, const DvTheme *t, DvRect r, double progress, int hot)
 {
+	dv_sliderticks(cr, t, r, progress, hot, 0);
+}
+
+void
+dv_sliderticks(cairo_t *cr, const DvTheme *t, DvRect r, double progress, int hot, int ticks)
+{
 	double knob = 14, tx = r.x + knob / 2, tw = r.w - knob, cy = r.y + r.h / 2, k;
+	int i;
 
 	progress = fmax(0, fmin(1, progress));
 	dv_roundrect(cr, tx, cy - 2, tw, 4, 2);
@@ -200,6 +207,12 @@ dv_slider(cairo_t *cr, const DvTheme *t, DvRect r, double progress, int hot)
 	if (progress > 0) {
 		dv_roundrect(cr, tx, cy - 2, tw * progress, 4, fmin(2, tw * progress / 2));
 		dv_rgba(cr, t->fg, 1);
+		cairo_fill(cr);
+	}
+	/* notches cut across the track in the background, under the knob */
+	for (i = 0; ticks > 1 && i < ticks; i++) {
+		dv_roundrect(cr, tx + tw * i / (ticks - 1) - 1, cy - 4, 2, 8, 1);
+		dv_rgba(cr, t->bg, 1);
 		cairo_fill(cr);
 	}
 	k = hot ? knob * 1.15 : knob;

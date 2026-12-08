@@ -982,6 +982,7 @@ static const Key keys[] = {
 	{ MODKEY|CTRL,               XK_c,                     spawn,            SHCMD("devos-dwm-capture menu") },
 	{ MODKEY|CTRL,               XK_o,                     spawn,            SHCMD("devos-dwm-toggle menu") },
 	{ MODKEY|CTRL,               XK_e,                     spawn,            SHCMD("devos-emoji") },      /* Omarchy's emoji picker */
+	{ MODKEY|CTRL,               XK_d,                     spawn,            SHCMD("devos-panel display") }, /* Omarchy's display panel */
 	{ MODKEY|CTRL,               XK_i,                     spawn,            SHCMD("devos-dwm-toggle idle") },
 	{ MODKEY|CTRL,               XK_space,                 spawn,            SHCMD("devos-background menu") },
 	{ MODKEY|CTRL,               XK_t,                     spawn,            SHCMD("devos-theme menu") },

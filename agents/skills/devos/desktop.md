@@ -18,7 +18,7 @@ ones in step with what's beside them.
 | `polkit/` | the administrator password dialog |
 | `picker/` | the theme and background pickers |
 | `mission/` | Mission Control (F3) |
-| `network/`, `audio/`, `bluetooth/`, `power/`, `calendar/`, `agents/` | the bar's panels, one program each (`--demo` shows invented devices) |
+| `network/`, `audio/`, `bluetooth/`, `power/`, `calendar/`, `display/`, `agents/` | the bar's panels, one program each (`--demo` shows invented devices) |
 
 ## The bar
 

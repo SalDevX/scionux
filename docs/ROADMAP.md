@@ -67,7 +67,7 @@ The panels become C programs on the library, `devos-panel` keeping its command l
 
 1. **Wi-Fi**, the biggest gap: status and signal; ping, packet loss, live rates and totals; IP and gateway, click to copy; captive-portal detection and *Open Captive Portal* (NetworkManager's connectivity check); DNS provider buttons (systemd-resolved is running); QR code to share (`qrencode`); speed test (`speedtest`); known networks, forget, show password, hidden networks.
 2. **Battery** (done 2026-12-09, `power/devos-power`): percentage, state, time left or to full, size, health and cycles from `BAT0`, the history chart from UPower, screen-on time. Power profiles switch TLP's modes (this machine runs TLP, not power-profiles-daemon). No charge limit: the Mac's battery doesn't offer one to Linux.
-3. **Display**, new on the bar: brightness, resolution and refresh, rotation, mirror or extend with the layout diagram, through XRandR; text size through the X DPI setting. Not per-monitor scale, which X11 can't do sharply.
+3. **Display** (done 2026-12-09, `display/devos-display`), new on the bar: brightness, resolution and refresh, rotation, mirror or extend with the layout diagram, through XRandR; text size through the X DPI setting. Not per-monitor scale, which X11 can't do sharply.
 4. **Audio, Bluetooth, Calendar** (all three done 2026-12-09, `audio/devos-audio`, `bluetooth/devos-bluetooth`, `calendar/devos-calendar`) ported as they are, then the Python and GTK removed (done 2026-12-09: `devos-panel` is a bash script now).
 
 Testing as `CLAUDE.md` says: screenshots and mock data, never clicks on the real network, audio or Bluetooth.

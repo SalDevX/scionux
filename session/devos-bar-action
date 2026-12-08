@@ -11,7 +11,7 @@ button=$2
 # A plugin of the user's (~/.config/devos/bar/plugins/<name>/click), given the
 # button; the bar never names one after a module of its own.
 case $module in
-  menu | clock | audio | agents | network | bluetooth | battery | nightlight | silence | awake) ;;
+  menu | clock | audio | agents | network | bluetooth | display | battery | nightlight | silence | awake) ;;
   *)
     plugin="${XDG_CONFIG_HOME:-$HOME/.config}/devos/bar/plugins/$module"
     [[ $module =~ ^[A-Za-z0-9._-]+$ && -x $plugin/click ]] && cd "$plugin" && exec ./click "$button"
@@ -45,6 +45,10 @@ case $module:$button in
       exec bluetoothctl power on
     fi
     ;;
+
+  display:1) exec devos-panel display ;;
+  display:4) exec devos-brightness display 5%+ ;;  # Omarchy's wheel on its display button
+  display:5) exec devos-brightness display 5%- ;;
 
   battery:1) exec devos-panel power ;;
   battery:3)

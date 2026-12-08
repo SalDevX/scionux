@@ -7,7 +7,7 @@
  * steps through them. Middle: the toggles that are on (nightlight, silenced
  * notifications, staying awake), then the clock; its right button shows the
  * date. Right: the tray, behind a chevron until the pointer comes to it,
- * then Bluetooth, audio, network and battery.
+ * then Bluetooth, audio, network, display and battery.
  *
  * dwm's config.h hides dwm's own bar, keeps its space free, and publishes the
  * tags and layout on root window properties; this asks dwm to change them

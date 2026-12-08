@@ -1,7 +1,7 @@
 #!/bin/bash
 # devos-panel: the top bar's panels, Omarchy's, dropping under the button that
 # opened them.
-#   devos-panel audio|network|bluetooth|power|calendar|agents [x]
+#   devos-panel audio|network|bluetooth|power|calendar|display|agents [x]
 #
 # x is where along the bar to open, which devos-bar passes in DEVOS_BAR_X;
 # without either, the panel opens under the pointer. One panel is open at a
@@ -15,11 +15,12 @@ declare -A panels=(
   [bluetooth]=bluetooth/devos-bluetooth
   [power]=power/devos-power
   [calendar]=calendar/devos-calendar
+  [display]=display/devos-display
   [agents]=agents/devos-agents
 )
 kind=${1:-}
 if [[ -z $kind || -z ${panels[$kind]:-} ]]; then
-  echo "usage: devos-panel audio|network|bluetooth|power|calendar|agents [x]" >&2
+  echo "usage: devos-panel audio|network|bluetooth|power|calendar|display|agents [x]" >&2
   exit 1
 fi
 pidfile=${XDG_RUNTIME_DIR:-/tmp}/devos-panel.pid
