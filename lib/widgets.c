@@ -164,15 +164,82 @@ void
 dv_iconbutton(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, const char *glyph, int px, int state)
 {
 	double th = dv_textheight(cr, font, px);
+	int hot = (state & DV_HOT) && !(state & DV_DISABLED);
 
-	if ((state & DV_HOT) && !(state & DV_DISABLED))
+	if (hot && (state & DV_OUTLINED))
+		dv_box(cr, r, DV_RADIUS, t->accent, 0, DV_LINEHOT);
+	else if (hot)
 		dv_box(cr, r, DV_RADIUS, t->fg, DV_FILLHOT, 0);
 	if (state & DV_DISABLED)
 		dv_darker(cr, t->fg, 2.0, 1);
 	else
-		dv_rgba(cr, t->fg, 1);
+		dv_rgba(cr, hot && (state & DV_OUTLINED) ? t->accent : t->fg, 1);
 	dv_label(cr, font, glyph, px, PANGO_WEIGHT_NORMAL, round(r.x + r.w / 2), round(r.y + (r.h - th) / 2),
 	         0, DV_CENTER);
+}
+
+/* PanelHero.qml: the title is set past Style.heroTitleInset, so it lands at
+ * the same spot in every panel; the meta line is caps, letter-spaced 1.2. */
+double
+dv_hero(cairo_t *cr, const DvTheme *t, const char *font, double x, double y, double w,
+        const char *glyph, const double glyphc[3], double glyphalpha, const char *title,
+        const char *meta, const double metac[3], double metaalpha, double trailw, double trailh, int draw)
+{
+	double iconw = dv_textwidth(cr, font, glyph, DV_DISPLAY, PANGO_WEIGHT_NORMAL);
+	double iconh = dv_textheight(cr, font, DV_DISPLAY);
+	double titleh = dv_textheight(cr, font, DV_TITLE), metah = dv_textheight(cr, font, DV_CAPTION);
+	int hasmeta = meta && *meta;
+	double h = fmax(iconh, fmax(titleh + (hasmeta ? 2 + metah : 0), trailh)), labelx, labelw;
+	PangoLayout *l;
+	PangoAttrList *attrs;
+	char *caps;
+
+	if (!draw)
+		return h;
+	dv_rgba(cr, glyphc, glyphalpha);
+	dv_label(cr, font, glyph, DV_DISPLAY, PANGO_WEIGHT_NORMAL, x, y + (h - iconh) / 2, 0, DV_LEFT);
+
+	labelx = x + iconw + 14 + fmax(0, round(DV_DISPLAY * 7.0 / 6) - iconw);
+	labelw = x + w - (trailw > 0 ? trailw + 12 : 0) - labelx;
+	y += (h - (titleh + (hasmeta ? 2 + metah : 0))) / 2;
+	dv_rgba(cr, t->fg, 1);
+	dv_label(cr, font, title, DV_TITLE, PANGO_WEIGHT_BOLD, labelx, y, labelw, DV_LEFT);
+	if (hasmeta) {
+		caps = g_utf8_strup(meta, -1);
+		l = dv_text(cr, font, caps, DV_CAPTION, PANGO_WEIGHT_BOLD);
+		g_free(caps);
+		attrs = pango_attr_list_new();
+		pango_attr_list_insert(attrs, pango_attr_letter_spacing_new((int)(1.2 * PANGO_SCALE)));
+		pango_layout_set_attributes(l, attrs);
+		pango_attr_list_unref(attrs);
+		pango_layout_set_width(l, (int)(labelw * PANGO_SCALE));
+		pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
+		if (metac)
+			dv_rgba(cr, metac, metaalpha);
+		else
+			dv_darker(cr, t->fg, 1.4, metaalpha);
+		cairo_move_to(cr, labelx, y + titleh + 2);
+		pango_cairo_show_layout(cr, l);
+		g_object_unref(l);
+	}
+	return h;
+}
+
+/* The agents panel's Meter: the track in the selected fill, the fill in the
+ * foreground, a pill at both ends. */
+void
+dv_meter(cairo_t *cr, const DvTheme *t, double x, double y, double w, double h, double value, int alarming)
+{
+	double fill = w * fmin(1, fmax(0, value));
+
+	dv_roundrect(cr, x, y, w, h, h / 2);
+	dv_rgba(cr, t->fg, DV_FILLCHOSEN);
+	cairo_fill(cr);
+	if (fill <= 0)
+		return;
+	dv_roundrect(cr, x, y, fill, h, fmin(h / 2, fill / 2));
+	dv_rgba(cr, alarming ? t->urgent : t->fg, 1);
+	cairo_fill(cr);
 }
 
 /* ToggleSwitch.qml: a 22px track 1.9 times as wide, its knob inset to 72% of

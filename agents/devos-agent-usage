@@ -1,0 +1,66 @@
+#!/bin/bash
+# The agents panel's data: runs each usage collector beside this script
+# (Omarchy's, from shell/plugins/agents and bin/omarchy-agent-usage-*) and
+# keeps its record in ~/.local/state/omarchy/agents/usage/<agent>.json,
+# where Omarchy keeps them, so the panel and the bar's icon follow the files.
+#   devos-agent-usage [--force] [--limits-only] [agent...]
+#
+# As omarchy-agent-usage-update, less its account registry: two at a time, at
+# idle priority, a record replaced only by one that parses.
+
+here=$(dirname "$(realpath "$0")")/collectors
+usage=${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agents/usage
+mkdir -p "$usage"
+
+flags=()
+only=()
+for arg in "$@"; do
+  case $arg in
+    --force | --limits-only) flags+=("$arg") ;;
+    *) only+=("$arg") ;;
+  esac
+done
+
+wanted() {
+  local agent
+  (( ${#only[@]} == 0 )) && return 0
+  for agent in "${only[@]}"; do
+    [[ $agent == "$1" ]] && return 0
+  done
+  return 1
+}
+
+collect() {
+  local agent=$1 record tmp
+  chrt --idle -p 0 $BASHPID 2>/dev/null
+  ionice -c 3 -p $BASHPID 2>/dev/null
+  if ! record=$("$here/$agent" "${flags[@]}") || [[ -z $record ]] ||
+    ! python3 -Ic 'import json, sys; json.load(sys.stdin)' <<<"$record" 2>/dev/null; then
+    echo "devos-agent-usage: $agent collector failed" >&2
+    return 1
+  fi
+  tmp=$(mktemp "$usage/.$agent.XXXXXX")
+  printf '%s\n' "$record" >"$tmp"
+  mv "$tmp" "$usage/$agent.json"
+}
+
+# Collectors forced together read the Codex rollouts they share once.
+export OMARCHY_AGENT_USAGE_REFRESH_AT=${EPOCHREALTIME/,/.}
+
+pids=()
+for collector in "$here"/*; do
+  agent=${collector##*/}
+  [[ -x $collector && $agent != *.* ]] || continue
+  wanted "$agent" || continue
+  while (( $(jobs -pr | wc -l) >= 2 )); do
+    wait -n
+  done
+  collect "$agent" &
+  pids+=($!)
+done
+
+status=0
+for pid in "${pids[@]}"; do
+  wait "$pid" || status=1
+done
+exit $status

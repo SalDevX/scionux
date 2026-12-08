@@ -7,7 +7,7 @@
 #   make clean      remove what make built
 #   make install    add the sessions to the login screen (asks for sudo)
 
-PROGRAMS = bar dock menu notify picker polkit osd lock mission network
+PROGRAMS = bar dock menu notify picker polkit osd lock mission network agents
 JOBS    ?= $(shell nproc)
 
 all: dwm $(PROGRAMS)

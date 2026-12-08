@@ -29,9 +29,10 @@ Parts that come from elsewhere keep their own licences:
   (https://codeberg.org/dwl/dwl), GPL-3.0-only, as dwl is.
 - wm/dwm/config.h: derived from dwm's config.def.h
   (https://dwm.suckless.org), MIT/X Consortium License.
-- themes/*/colors.toml and preview.png, except themes/devos/, and
-  menu/emojis.tsv: from Omarchy (https://github.com/basecamp/omarchy),
-  MIT, see themes/NOTICE.
+- themes/*/colors.toml and preview.png, except themes/devos/,
+  menu/emojis.tsv, agents/collectors/ (one line each changed, where they
+  find collectors.py) and agents/marks/: from Omarchy
+  (https://github.com/basecamp/omarchy), MIT, see themes/NOTICE.
 
 dwm, dwl, dwlb, Folio, llama.cpp and whisper.cpp are not part of this
 repository: tools/fetch-upstream clones them under their own licences.

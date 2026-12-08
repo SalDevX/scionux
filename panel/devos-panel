@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """devos-panel: Omarchy's panels for the dwm session, dropping from the top
 bar (bar/devos-bar) under the button that opened them.
-  devos-panel audio|network|bluetooth|power|calendar [x]
+  devos-panel audio|network|bluetooth|power|calendar|agents [x]
 
 x is where along the bar to open, which devos-bar passes in DEVOS_BAR_X;
 without either, the panel opens under the pointer. One panel is open at a
@@ -18,8 +18,9 @@ import sys
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 PANELS = {"audio": "audio", "network": "network", "bluetooth": "bluetooth",
-          "power": "power", "calendar": "calendar_panel"}
-NATIVE = {"network": os.path.join(HERE, "..", "network", "devos-network")}
+          "power": "power", "calendar": "calendar_panel", "agents": None}
+NATIVE = {"network": os.path.join(HERE, "..", "network", "devos-network"),
+          "agents": os.path.join(HERE, "..", "agents", "devos-agents")}
 PIDFILE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "devos-panel.pid")
 
 
@@ -30,7 +31,7 @@ def running():
         pid = int(pid)
         with open(f"/proc/{pid}/cmdline", "rb") as f:
             cmdline = f.read()
-            if b"devos-panel" not in cmdline and b"devos-network" not in cmdline:
+            if not any(name in cmdline for name in (b"devos-panel", b"devos-network", b"devos-agents")):
                 return None
         return pid, kind
     except (OSError, ValueError):
@@ -68,6 +69,9 @@ def main():
     else:
         x = Gdk.Display.get_default().get_default_seat().get_pointer().get_position()[1]
 
+    if PANELS[kind] is None:
+        print(f"devos-panel: the {kind} panel isn't built (make in its folder)", file=sys.stderr)
+        return 1
     module = __import__(PANELS[kind])
     window = common.Popup(x, module.Panel())
     with open(PIDFILE, "w") as f:

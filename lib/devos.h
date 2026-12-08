@@ -94,7 +94,8 @@ enum { DV_RADIUS = 10, DV_SM = 4, DV_PADX = 10, DV_PADY = 6, DV_GAP = 8,
  * cursor, DV_CHOSEN the current or selected one (a button also bolds its
  * text), DV_ACTIVE a button's fill without the bold, DV_BORDERED a border
  * when idle, DV_FOCUS a text field taking keys. */
-enum { DV_HOT = 1, DV_CHOSEN = 2, DV_ACTIVE = 4, DV_BORDERED = 8, DV_DISABLED = 16, DV_FOCUS = 32 };
+enum { DV_HOT = 1, DV_CHOSEN = 2, DV_ACTIVE = 4, DV_BORDERED = 8, DV_DISABLED = 16, DV_FOCUS = 32,
+       DV_OUTLINED = 64 };
 enum { DV_LEFT, DV_CENTER, DV_RIGHT };
 
 typedef struct { double x, y, w, h; } DvRect;
@@ -132,9 +133,24 @@ double dv_buttonheight(cairo_t *cr, const char *font, int px, double padh);
 void dv_button(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, const char *text, int px, int state);
 
 /* PanelActionButton: a glyph at px in a square dv_iconbuttonsize(px) wide,
- * filled under the pointer. */
+ * filled under the pointer; DV_OUTLINED lights it with an accent outline and
+ * glyph instead, as the agents panel's are. */
 double dv_iconbuttonsize(int px);
 void dv_iconbutton(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, const char *glyph, int px, int state);
+
+/* PanelHero: the panel's glyph at display size, its title, and a line of
+ * small bold caps under it (meta, may be NULL or empty), beside trailing
+ * controls trailw by trailh that the caller draws at the right. The title
+ * starts at the same place in every panel, whatever the glyph's width.
+ * glyphc and metac are colours (metac NULL for the dimmed foreground), with
+ * their alphas. Returns its height; with draw 0 it only measures. */
+double dv_hero(cairo_t *cr, const DvTheme *t, const char *font, double x, double y, double w,
+               const char *glyph, const double glyphc[3], double glyphalpha, const char *title,
+               const char *meta, const double metac[3], double metaalpha, double trailw, double trailh, int draw);
+
+/* A meter: a rounded track w long and h thick (4 at Omarchy's sizes) filled
+ * to value (0 to 1), in the urgent colour when alarming. */
+void dv_meter(cairo_t *cr, const DvTheme *t, double x, double y, double w, double h, double value, int alarming);
 
 /* ToggleSwitch: the track trackh high (22 by default) with pad around it for
  * the cursor ring; on runs 0 (off) to 1 (on), so it can slide between. */

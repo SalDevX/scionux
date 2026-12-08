@@ -12,7 +12,9 @@
  * dwm's config.h hides dwm's own bar, keeps its space free, and publishes the
  * tags and layout on root window properties; this asks dwm to change them
  * with client messages. The modules come from devos-bar-status, one
- * "<module>\t<glyph>\t<label>" a line, as things change; clicking them runs
+ * "<module>\t<glyph>\t<label>[\turgent]" a line, as things change (urgent
+ * draws the glyph in the urgent colour, as Omarchy lights its icons);
+ * clicking them runs
  * devos-bar-action <module> <button>. Nothing is polled: it sleeps until X,
  * devos-bar-status or the next minute has something to say. */
 
@@ -59,7 +61,7 @@ static const char *atomnames[AtomLast] = {
 enum { BarOn, BarOccupied, BarUrgent, BarView, BarFullscreen, BarLast };
 enum { RegMenu, RegTag, RegModule, RegClock, RegTray };
 
-typedef struct { const char *name; char glyph[64]; char label[128]; } Module;
+typedef struct { const char *name; char glyph[64]; char label[128]; int urgent; } Module;
 typedef struct { int x0, x1, kind, arg; } Hit;
 typedef struct { Window icon, wrap; int mapped; } TrayIcon;
 
@@ -233,7 +235,7 @@ findmodule(const char *name)
 static void
 statusline(char *line)
 {
-	char *glyph, *label;
+	char *glyph, *label, *flags = NULL;
 	Module *m;
 
 	if (!(glyph = strchr(line, '\t')))
@@ -241,10 +243,13 @@ statusline(char *line)
 	*glyph++ = '\0';
 	if ((label = strchr(glyph, '\t')))
 		*label++ = '\0';
+	if (label && (flags = strchr(label, '\t')))
+		*flags++ = '\0';
 	if (!(m = findmodule(line)))
 		return;
 	snprintf(m->glyph, sizeof m->glyph, "%s", glyph);
 	snprintf(m->label, sizeof m->label, "%s", label ? label : "");
+	m->urgent = flags && !strcmp(flags, "urgent");
 	needdraw = 1;
 }
 
@@ -599,7 +604,7 @@ draw(void)
 			continue;
 		w = iconslot + (*m->label ? measure(cr, m->label, textfont) + 4 : 0);
 		x -= w;
-		text(cr, x, iconslot, m->glyph, glyphfont, theme.fg, 1);
+		text(cr, x, iconslot, m->glyph, glyphfont, m->urgent ? theme.urgent : theme.fg, 1);
 		if (*m->label)
 			text(cr, x + iconslot - 2, 0, m->label, textfont, theme.fg, 1);
 		addregion(x, j == LENGTH(rightmodules) - 1 ? sw : x + w, RegModule, m - modules);

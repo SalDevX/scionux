@@ -18,6 +18,7 @@ A tiling session for DevOS on the MacBook, modelled on Omarchy's hotkeys, themes
 | `polkit/` | The dwm session's password dialog for administrator actions, Omarchy's, in C, in place of polkit-gnome's; its sizes and text are in `polkit/config.h` |
 | `osd/` | The dwm session's on-screen display for volume and brightness, Omarchy's, in C; its sizes and glyphs are in `osd/config.h` |
 | `network/` | The bar's network panel, Omarchy's, in C on NetworkManager (libnm); the bar's network button opens it through `devos-panel network`. `devos-network --demo` shows it with invented networks. Its sizes are in `network/config.h` |
+| `agents/` | The bar's agents panel, Omarchy's, in C: each subscription's limits, the week's tokens, the default agent and starter tasks. `devos-agent-usage` runs Omarchy's usage collectors (`agents/collectors/`, MIT) into `~/.local/state/omarchy/agents/usage/` |
 | `panel/` | The bar's drop-down panels (audio, network, Bluetooth, power, calendar), Omarchy's, in Python and GTK 3 |
 | `dwlb/` | The dwl session's bar, built from source (cloned) |
 | `folio/` | Folio, Omarchy's file manager, built from source (cloned); `session/devos-files` runs it |

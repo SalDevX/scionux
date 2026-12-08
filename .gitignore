@@ -19,6 +19,8 @@
 /lock/devos-lock
 /mission/devos-mission
 /network/devos-network
+/agents/devos-agents
+/agents/collectors/__pycache__/
 *.o
 __pycache__/
 

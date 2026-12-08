@@ -397,14 +397,9 @@ static double
 hero(cairo_t *cr, double y, int draw)
 {
 	const char *glyph = heroglyph();
-	double iconw = dv_textwidth(cr, font, glyph, DV_DISPLAY, PANGO_WEIGHT_NORMAL);
-	double iconh = dv_textheight(cr, font, DV_DISPLAY);
-	double titleh = dv_textheight(cr, font, DV_TITLE), metah = dv_textheight(cr, font, DV_CAPTION);
-	double ab = dv_iconbuttonsize((int)(DV_SUBTITLE * 1.5)), sw, sh, aw = 0, h, x, labelx, labelw;
+	double ab = dv_iconbuttonsize((int)(DV_SUBTITLE * 1.5)), sw, sh, aw = 0, h, x;
 	char title[256], meta[64] = "";
-	PangoLayout *l;
-	PangoAttrList *attrs;
-	int n = 0, state;
+	int n = 0;
 
 	dv_switchsize(22, 6, &sw, &sh);
 	if (canshare())
@@ -441,12 +436,10 @@ hero(cairo_t *cr, double y, int draw)
 		snprintf(meta, sizeof meta, "NOT CONNECTED");
 	upper(meta);
 
-	h = fmax(iconh, fmax(titleh + (*meta ? 2 + metah : 0), aw > 0 ? sh : 0));
+	h = dv_hero(cr, &theme, font, ox, y, cw, glyph, restricted() ? theme.urgent : theme.fg, net.nm ? 1 : 0.5,
+	            title, meta, restricted() ? theme.urgent : NULL, 1, aw, aw > 0 ? sh : 0, draw);
 	if (!draw)
 		return h;
-
-	dv_rgba(cr, restricted() ? theme.urgent : theme.fg, net.nm ? 1 : 0.5);
-	dv_label(cr, font, glyph, DV_DISPLAY, PANGO_WEIGHT_NORMAL, ox, y + (h - iconh) / 2, 0, DV_LEFT);
 
 	x = ox + cw - aw;
 	if (canshare()) {
@@ -470,29 +463,6 @@ hero(cairo_t *cr, double y, int draw)
 		dv_switch(cr, &theme, r.x, r.y, 22, 6, on, headerhot(H_SWITCH) ? DV_HOT : 0);
 		addhit(r, H_SWITCH, 0, net.wifion ? "Turn Wi-Fi off" : "Turn Wi-Fi on");
 	}
-
-	labelx = ox + iconw + 14 + fmax(0, round(DV_DISPLAY * 7.0 / 6) - iconw);
-	labelw = ox + cw - (aw > 0 ? aw + 12 : 0) - labelx;
-	y += (h - (titleh + (*meta ? 2 + metah : 0))) / 2;
-	dv_rgba(cr, theme.fg, 1);
-	dv_label(cr, font, title, DV_TITLE, PANGO_WEIGHT_BOLD, labelx, y, labelw, DV_LEFT);
-	if (*meta) {
-		l = dv_text(cr, font, meta, DV_CAPTION, PANGO_WEIGHT_BOLD);
-		attrs = pango_attr_list_new();
-		pango_attr_list_insert(attrs, pango_attr_letter_spacing_new((int)(1.2 * PANGO_SCALE)));
-		pango_layout_set_attributes(l, attrs);
-		pango_attr_list_unref(attrs);
-		pango_layout_set_width(l, (int)(labelw * PANGO_SCALE));
-		pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
-		if (restricted())
-			dv_rgba(cr, theme.urgent, 1);
-		else
-			dv_darker(cr, theme.fg, 1.4, 1);
-		cairo_move_to(cr, labelx, y + titleh + 2);
-		pango_cairo_show_layout(cr, l);
-		g_object_unref(l);
-	}
-	(void)state;
 	return h;
 }
 

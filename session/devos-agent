@@ -1,10 +1,12 @@
 #!/bin/bash
 # The default coding agent, as in Omarchy: one hotkey opens it in a terminal,
 # another drops it down as a console, and a prompt can start it on a task.
-#   devos-agent [run|launch|pick|prompt <text>|default [name]]
+#   devos-agent [run|launch|open <agent>|pick|prompt <text>|default [name]]
 #
 # run      runs the agent here, in the current terminal (what the others start)
 # launch   opens it in a new terminal window (Super + Shift + Ctrl + A)
+# open     opens <agent> in a new terminal, whichever the default is (the
+#          agents panel's terminal buttons)
 # pick     chooses the default from the agents installed
 # prompt   opens it in a new terminal, starting on <text>
 # default  prints the default, or sets it
@@ -23,7 +25,7 @@ installed() {
 
 current() {
   local agent
-  agent="$(cat "$config" 2>/dev/null)"
+  agent="${DEVOS_AGENT:-$(cat "$config" 2>/dev/null)}"
   if [[ -n $agent ]] && command -v "$agent" >/dev/null; then
     echo "$agent"
   else
@@ -69,6 +71,10 @@ run() {
 case ${1:-launch} in
   run) run "$2" ;;
   launch) setsid -f devos-ui term devos-agent devos-agent run >/dev/null 2>&1 ;;
+  open)
+    [[ -n $2 ]] && command -v "$2" >/dev/null || { echo "devos-agent: no agent $2" >&2; exit 1; }
+    DEVOS_AGENT=$2 setsid -f devos-ui term devos-agent devos-agent run >/dev/null 2>&1
+    ;;
   prompt) setsid -f devos-ui term devos-agent devos-agent run "$2" >/dev/null 2>&1 ;;
   pick) pick >/dev/null ;;
   default)
