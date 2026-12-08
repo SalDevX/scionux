@@ -1,0 +1,19 @@
+#!/bin/bash
+# How many lines ~/todo.txt has, shown again each time the file changes:
+# gio monitor says when, so nothing polls. Hidden while the list is empty.
+file="$HOME/todo.txt"
+last=""
+{ echo start; gio monitor --file "$file" 2>/dev/null; } | while read -r _; do
+  n=0
+  [[ -f $file ]] && n=$(grep -c . "$file")
+  if (( n > 0 )); then
+    line=$'\U000f0e1e'$'\t'"$n"
+    (( n >= 10 )) && line+=$'\t'"urgent"
+  else
+    line=$'\t'
+  fi
+  if [[ $line != "$last" ]]; then
+    printf '%s\n' "$line"
+    last=$line
+  fi
+done

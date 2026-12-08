@@ -1,7 +1,20 @@
 #!/bin/bash
 # The dwm session's top bar (bar/devos-bar), Omarchy's: the menu button and
 # workspaces, the clock, and the tray, audio, network and battery.
-#   devos-dwm-bar
+#   devos-dwm-bar [reload]
+#
+# reload: the bar on this display reads ~/.config/devos/bar/plugins again and
+# restarts its status, its plugins' with it (SIGUSR1).
 
 root="$(dirname "$(readlink -f "$0")")/.."
+if [[ ${1:-} == "reload" ]]; then
+  found=1
+  for pid in $(pgrep -u "$USER" -x devos-bar); do
+    if tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | grep -qx "DISPLAY=${DISPLAY:-}"; then
+      kill -USR1 "$pid" && found=0
+    fi
+  done
+  (( found == 0 )) || echo "devos-dwm-bar: no bar on display ${DISPLAY:-}" >&2
+  exit $found
+fi
 exec "$root/bar/devos-bar"

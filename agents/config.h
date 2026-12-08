@@ -21,20 +21,12 @@ static const char *harnesses[][2] = {
 };
 
 /* Make something cool: Omarchy's starters (omarchy-agent-make), asked of the
- * default agent through devos-agent prompt. DevOS has no shell plugins, so
- * the plugin tile makes a bar module instead. */
-static const struct { const char *glyph, *label, *prompt; } starters[] = {
-	{ "\U000f03d8", "Theme",
-	  "Make me a new DevOS theme. Ask me what look or inspiration I have in mind, then write it as a "
-	  "colors.toml beside the other themes devos-theme lists, the way they are written, and switch to it "
-	  "with devos-theme." },
-	{ "\U000f0431", "Bar module",
-	  "Make me a new module for the DevOS top bar. Ask me what it should show, then add it to "
-	  "devos-bar-status, devos-bar-action and the bar's config.h the way the other modules are written." },
-	{ "\U000f08c6", "App",
-	  "Make me a new app for my DevOS desktop. Ask me what it should do, then build it and install a "
-	  ".desktop file for it in ~/.local/share/applications so it shows up in the app grid." },
-	{ "\U000f02b4", "Game",
-	  "Make me a new game for my DevOS desktop. Ask me what kind of game I'd like, then build it and "
-	  "install a .desktop file for it in ~/.local/share/applications so it shows up in the app grid." },
+ * default agent through devos-agent make <what>, whose prompt names the skill
+ * that says how it's done here (agents/skills/devos-make-*). DevOS has no
+ * shell plugins, so the plugin tile makes a bar plugin. */
+static const struct { const char *glyph, *label, *make; } starters[] = {
+	{ "\U000f03d8", "Theme",      "theme" },
+	{ "\U000f0431", "Bar module", "bar" },
+	{ "\U000f08c6", "App",        "app" },
+	{ "\U000f02b4", "Game",       "game" },
 };

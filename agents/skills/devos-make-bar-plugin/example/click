@@ -1,0 +1,13 @@
+#!/bin/bash
+# A click on the todo count: the left button opens the list in the editor,
+# the right one clears it after asking.
+#   click <button>   (DEVOS_BAR_X: where the plugin sits on the bar)
+
+file="$HOME/todo.txt"
+case $1 in
+  1) exec devos-ui term "" "${EDITOR:-nvim}" "$file" ;;
+  3)
+    answer=$(printf "Keep the list\nClear the list\n" | devos-ui menu "Todo…") || exit 0
+    [[ $answer == "Clear the list" ]] && : >"$file"
+    ;;
+esac

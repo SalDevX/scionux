@@ -8,6 +8,17 @@
 module=$1
 button=$2
 
+# A plugin of the user's (~/.config/devos/bar/plugins/<name>/click), given the
+# button; the bar never names one after a module of its own.
+case $module in
+  menu | clock | audio | agents | network | bluetooth | battery | nightlight | silence | awake) ;;
+  *)
+    plugin="${XDG_CONFIG_HOME:-$HOME/.config}/devos/bar/plugins/$module"
+    [[ $module =~ ^[A-Za-z0-9._-]+$ && -x $plugin/click ]] && cd "$plugin" && exec ./click "$button"
+    exit 0
+    ;;
+esac
+
 case $module:$button in
   menu:1) exec devos-dwm-menu ;;  # Omarchy's menu, as its logo opens it
   menu:3) exec devos-ui term ;;

@@ -2,6 +2,9 @@
 # The default coding agent, as in Omarchy: one hotkey opens it in a terminal,
 # another drops it down as a console, and a prompt can start it on a task.
 #   devos-agent [run|launch|open <agent>|provider <id>|pick|prompt <text>|default [name]]
+#   devos-agent make <theme|bar|app|game>
+#   devos-agent look <theme|bar|app|page> ...
+#   devos-agent skills | instructions [--edit] [harness...]
 #
 # run      runs the agent here, in the current terminal (what the others start)
 # launch   opens it in a new terminal window (Super + Shift + Ctrl + A)
@@ -12,6 +15,15 @@
 # pick     chooses the default from the agents installed
 # prompt   opens it in a new terminal, starting on <text>
 # default  prints the default, or sets it
+# make     starts the default agent on a new theme, bar plugin, app or game,
+#          following DevOS's skill for it (the agents panel's starters)
+# look     lets an agent see what it made without changing the desktop: a
+#          theme, a bar plugin, an app from the make-app scaffold, or a web
+#          page or game (agents/look/; each says more with no arguments)
+# skills   links DevOS's skills (agents/skills/) into every agent harness;
+#          the session runs it at login
+# instructions  links ~/.agents/AGENTS.md into every harness's global
+#          instructions, as Omarchy's omarchy agent instructions
 
 config="$HOME/.config/devos/agent"
 
@@ -134,6 +146,25 @@ case ${1:-launch} in
   run-provider) run_provider "$2" ;;
   prompt) setsid -f devos-ui term devos-agent devos-agent run "$2" >/dev/null 2>&1 ;;
   pick) pick >/dev/null ;;
+  make)
+    case ${2:-} in
+      theme) prompt="Make me a new DevOS theme. Ask me what look or inspiration I have in mind, then build it following the devos-make-theme skill and switch to it." ;;
+      bar) prompt="Make me a new plugin for my DevOS top bar. Ask me what I'd like it to show, then build it following the devos-make-bar-plugin skill and reload the bar." ;;
+      app) prompt="Make me a new app for my DevOS desktop. Ask me what it should do, then build it following the devos-make-app skill and install it so it shows up in the app grid." ;;
+      game) prompt="Make me a new game for my DevOS desktop. Ask me what kind of game I'd like, then build it following the devos-make-game skill and put it in the app grid." ;;
+      *) echo "usage: devos-agent make <theme|bar|app|game>" >&2; exit 2 ;;
+    esac
+    setsid -f devos-ui term devos-agent devos-agent run "$prompt" >/dev/null 2>&1
+    ;;
+  look)
+    agents="$(dirname "$(realpath "$0")")/../agents"
+    case ${2:-} in
+      theme | bar | app | page) kind=$2; shift 2; exec "$agents/look/$kind" "$@" ;;
+      *) echo "usage: devos-agent look <theme|bar|app|page> ..." >&2; exit 2 ;;
+    esac
+    ;;
+  skills) exec "$(dirname "$(realpath "$0")")/../agents/skills-link" ;;
+  instructions) shift; exec "$(dirname "$(realpath "$0")")/../agents/instructions" "$@" ;;
   default)
     if [[ -n $2 ]]; then
       set_default "$2"

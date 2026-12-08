@@ -1,0 +1,75 @@
+#!/bin/bash
+# devos-agent look app [--keys "space question"] [--theme <name|dir>] [--size WxH] [--out file.png] -- <command> [args...]
+#
+# Has an app from the devos-make-app scaffold draw itself offscreen and
+# prints the image's path and what the app printed. The scaffold's main()
+# does this when DEVOS_LOOK_SCREENSHOT names a file: it presses the keys in
+# DEVOS_LOOK_KEYS (X keysym names or single characters) through its own key
+# handling, draws at DEVOS_LOOK_SIZE, writes the PNG and exits. No display is
+# opened, so nothing shows on the user's screen and nothing takes the focus,
+# and the command always returns. Omarchy's omarchy-agent-look-app, for
+# DevOS's C apps.
+#
+# --theme shows it in another theme without changing the user's: it runs
+# with a throwaway HOME whose current-theme link points at that theme, which
+# is all libdevos's dv_themeload reads.
+
+set -uo pipefail
+
+usage='Usage: devos-agent look app [--keys "space question"] [--theme <name|dir>] [--size WxH] [--out file.png] -- <command> [args...]'
+keys="" size="" out="" theme=""
+while (( $# )) && [[ $1 != "--" ]]; do
+  case $1 in
+    --keys) keys=$2; shift 2 ;;
+    --theme) theme=$2; shift 2 ;;
+    --size) size=$2; shift 2 ;;
+    --out) out=$2; shift 2 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+shift
+if (( $# == 0 )); then
+  echo "$usage" >&2
+  exit 2
+fi
+if [[ -n $size && ! $size =~ ^[0-9]+x[0-9]+$ ]]; then
+  echo "--size takes a width and height, like 420x300" >&2
+  exit 2
+fi
+[[ -n $out ]] || out=$(mktemp --suffix=.png -p "${TMPDIR:-/tmp}" look-XXXXXX)
+# An image left from an earlier look must never pass for this one.
+rm -f "$out"
+out=$(realpath -m "$out")
+
+env=(DEVOS_LOOK_SCREENSHOT="$out" DEVOS_LOOK_KEYS="$keys" DEVOS_LOOK_SIZE="$size")
+home=""
+if [[ -n $theme ]]; then
+  dir=$("$(dirname "$(realpath "$0")")/themedir" "$theme") || exit 2
+  home=$(mktemp -d -p "${TMPDIR:-/tmp}" look-home-XXXXXX)
+  trap 'rm -rf "$home"' EXIT
+  mkdir -p "$home/.local/state/omarchy/current" "$home/.local/share" "$home/.config"
+  ln -s "$dir" "$home/.local/state/omarchy/current/theme"
+  # The user's own fonts, so text is set as it is for them.
+  [[ -d $HOME/.local/share/fonts ]] && ln -s "$HOME/.local/share/fonts" "$home/.local/share/fonts"
+  [[ -d $HOME/.config/fontconfig ]] && ln -s "$HOME/.config/fontconfig" "$home/.config/fontconfig"
+  env+=(HOME="$home")
+fi
+
+# No DISPLAY, so a program that doesn't know the look mode fails at once
+# instead of opening a window on the user's screen.
+log=$(env -u DISPLAY "${env[@]}" timeout 20 "$@" 2>&1)
+status=$?
+
+if [[ ! -s $out ]]; then
+  echo "$1 drew nothing (exit $status)." >&2
+  echo "Only apps from the devos-make-app scaffold draw themselves offscreen (DEVOS_LOOK_SCREENSHOT);" >&2
+  echo "look at any other program in a nested session (the devos skill's testing.md)." >&2
+  [[ -n $log ]] && head -20 <<<"$log" >&2
+  exit 1
+fi
+echo "screenshot: $out"
+if [[ -n $log ]]; then
+  echo "it printed:"
+  head -40 <<<"$log"
+fi
+exit $(( status != 0 ))

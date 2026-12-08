@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+# devos-agent look bar <plugin-dir> [--for seconds] [--theme <name|dir>] [--out file.png]
+#
+# Runs a bar plugin's status (~/.config/devos/bar/plugins/<name>/status, the
+# devos-make-bar-plugin skill) for a few seconds without touching the running
+# bar, checks every line it printed, and draws the bar's right end with the
+# plugin in place, once for each state it showed (the newest last), in the
+# bar's own font and sizes and the theme's colours. Prints the image's path,
+# the lines, and the problems, and exits 1 when there are any. Omarchy's
+# omarchy-agent-look-plugin, for this bar.
+
+import os
+import re
+import select
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+import gi
+
+gi.require_version("Pango", "1.0")
+gi.require_version("PangoCairo", "1.0")
+import cairo
+from gi.repository import Pango, PangoCairo
+
+USAGE = "Usage: devos-agent look bar <plugin-dir> [--for seconds] [--theme <name|dir>] [--out file.png]"
+here = os.path.dirname(os.path.realpath(__file__))
+root = os.path.realpath(os.path.join(here, "..", ".."))
+
+args = sys.argv[1:]
+if not args or args[0].startswith("-"):
+    sys.exit(USAGE)
+plugin = os.path.realpath(args.pop(0))
+seconds, theme, out = 3.0, None, None
+while args:
+    opt = args.pop(0)
+    if opt == "--for" and args:
+        seconds = float(args.pop(0))
+    elif opt == "--theme" and args:
+        theme = args.pop(0)
+    elif opt == "--out" and args:
+        out = args.pop(0)
+    else:
+        sys.exit(USAGE)
+if not out:
+    out = tempfile.mkstemp(suffix=".png", prefix="look-")[1]
+
+# The bar's settings (bar/config.h): font, sizes, and the modules it owns.
+config = open(os.path.join(root, "bar", "config.h"), encoding="utf-8").read()
+def setting(name, default):
+    m = re.search(r"\b%s\s*=\s*\"?([^\";]+)\"?;" % name, config)
+    return m.group(1) if m else default
+FONT = setting("font", "JetBrainsMono Nerd Font")
+TEXTSIZE, GLYPHSIZE = int(setting("textsize", 12)), int(setting("glyphsize", 13))
+ICONSLOT, HEIGHT = int(setting("iconslot", 27)), int(setting("barheight", 26))
+owned = {"menu", "clock"}
+for m in re.finditer(r"(?:center|right)modules\[\]\s*=\s*\{([^}]*)\}", config):
+    owned |= set(re.findall(r"\"([^\"]+)\"", m.group(1)))
+
+problems, notes = [], []
+name = os.path.basename(plugin)
+status = os.path.join(plugin, "status")
+if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+    problems.append(f"the folder's name {name!r} has characters other than letters, digits, '.', '_' and '-'; the bar skips it")
+if name in owned:
+    problems.append(f"{name!r} is one of the bar's own modules; the bar skips a plugin by that name")
+if not os.path.isfile(status):
+    sys.exit(f"{plugin} has no status")
+if not os.access(status, os.X_OK):
+    problems.append("status isn't executable (chmod +x status); the bar skips it")
+click = os.path.join(plugin, "click")
+if not os.path.exists(click):
+    notes.append("no click: clicks on it do nothing")
+elif not os.access(click, os.X_OK):
+    problems.append("click isn't executable (chmod +x click)")
+source = open(status, encoding="utf-8", errors="replace").read()
+if re.search(r"\bsleep\b|time\.sleep|setInterval|g_timeout", source):
+    notes.append("status polls on a timer; if what it shows has an event to follow (inotify, D-Bus, "
+                 "a monitor command, X properties), follow that instead, as devos-bar-status does")
+
+# Run it as devos-bar-status does: in its folder, its stdout read line by line.
+lines, err = [], b""
+started = time.monotonic()
+exited = None
+if os.access(status, os.X_OK):
+    proc = subprocess.Popen(["./status"], cwd=plugin, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, start_new_session=True)
+    buf = b""
+    open_ = [proc.stdout, proc.stderr]
+    while time.monotonic() - started < seconds:
+        ready, _, _ = select.select(open_, [], [], 0.05) if open_ else ([], [], time.sleep(0.05))
+        for f in ready:
+            chunk = os.read(f.fileno(), 65536)
+            if not chunk:
+                open_.remove(f)
+            elif f is proc.stdout:
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    lines.append((time.monotonic() - started, line.decode("utf-8", "replace")))
+            else:
+                err += chunk
+        if proc.poll() is not None and not open_:
+            exited = (time.monotonic() - started, proc.returncode)
+            break
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+    if buf:
+        problems.append("its last line has no newline; the bar shows nothing until a line ends "
+                        "(and a shell's printf needs '\\n')")
+
+if exited is not None:
+    when, code = exited
+    if code != 0:
+        problems.append(f"status exited with {code} after {when:.1f}s")
+    else:
+        notes.append(f"status exited after {when:.1f}s; the bar keeps its last line until "
+                     "devos-dwm-bar reload or the next login, so it must stay running to change")
+if err.strip():
+    problems.append("status wrote to stderr (the bar discards it):\n      "
+                    + "\n      ".join(err.decode("utf-8", "replace").strip().splitlines()[:5]))
+if not lines and not buf and os.access(status, os.X_OK):
+    problems.append(f"status printed nothing in {seconds:g}s; the bar shows a plugin only once it prints a line")
+
+states = []
+for _, line in lines:
+    fields = line.split("\t")
+    if len(fields) > 3:
+        problems.append(f"{line!r} has {len(fields)} fields; a line is glyph<TAB>label[<TAB>urgent]")
+        continue
+    glyph, label = fields[0], fields[1] if len(fields) > 1 else ""
+    urgent = len(fields) == 3 and fields[2] == "urgent"
+    if len(fields) == 3 and not urgent:
+        problems.append(f"{line!r}: the third field is {fields[2]!r}; only 'urgent' means anything")
+    if glyph and len(glyph) > 2:
+        problems.append(f"{line!r}: the glyph {glyph!r} is {len(glyph)} characters; it's one icon "
+                        "(a Nerd Font codepoint, written as an escape)")
+    if len(label) > 24:
+        problems.append(f"{line!r}: a label of {len(label)} characters crowds the bar; keep it short")
+    if not glyph:
+        notes.append(f"{line!r} has no glyph: the plugin is hidden while it shows that")
+    state = (glyph, label, urgent)
+    if state not in states:
+        states.append(state)
+if len(lines) > len(states) and len(lines) - len(states) >= 2:
+    notes.append(f"{len(lines)} lines for {len(states)} different states: printing a line only when "
+                 "it changes spares the bar redrawing")
+if lines and seconds >= 2 and len(lines) / seconds > 2:
+    notes.append(f"about {len(lines) / seconds:.0f} lines a second; once a second is plenty for a bar")
+
+# The theme's colours, as libdevos reads them: a named key wins over its colorN.
+themedir = None
+if theme:
+    found = subprocess.run([os.path.join(here, "themedir"), theme], capture_output=True, text=True)
+    if found.returncode != 0:
+        sys.exit(found.stderr.strip())
+    themedir = found.stdout.strip()
+else:
+    current = os.path.expanduser("~/.local/state/omarchy/current/theme")
+    themedir = current if os.path.isdir(current) else os.path.join(root, "themes", "devos")
+colors = {}
+path = os.path.join(themedir, "colors.toml")
+if os.path.exists(path):
+    for line in open(path, encoding="utf-8", errors="replace"):
+        m = re.match(r'\s*([a-z_0-9]+)\s*=\s*["\']#?([0-9A-Fa-f]{6})["\']', line)
+        if m:
+            colors[m.group(1)] = m.group(2)
+def rgb(key, fallback):
+    h = colors.get(key, fallback)
+    return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+bg, fg = rgb("background", "1a1b26"), rgb("foreground", "c0caf5")
+urgentcolor = rgb("red", colors.get("color1", "f7768e"))
+
+# The bar's right end: the plugin, then the modules it sits before, as
+# bar/devos-bar lays them out (plugins go left of its own modules).
+fixed = ["\U000f06a9", "\U000f00af", "\U000f057e", "\U000f05a9", "\U000f0079"]
+WIDTH, SCALE = 520, 2
+rows = states[-4:] or [("", "", False)]
+surface = cairo.ImageSurface(cairo.FORMAT_RGB24, WIDTH * SCALE, (HEIGHT + 1) * len(rows) * SCALE)
+cr = cairo.Context(surface)
+cr.scale(SCALE, SCALE)
+def font(size):
+    d = Pango.FontDescription.from_string(FONT)
+    d.set_absolute_size(size * Pango.SCALE)
+    return d
+textfont, glyphfont = font(TEXTSIZE), font(GLYPHSIZE)
+def measure(s, f):
+    layout = PangoCairo.create_layout(cr)
+    layout.set_font_description(f)
+    layout.set_text(s, -1)
+    return layout, layout.get_pixel_size()
+def text(x, y, w, s, f, color):
+    layout, (tw, th) = measure(s, f)
+    cr.set_source_rgb(*color)
+    cr.move_to(x + (w - tw) / 2 if w else x, y + (HEIGHT - th) / 2)
+    PangoCairo.show_layout(cr, layout)
+for i, (glyph, label, urgent) in enumerate(rows):
+    y = i * (HEIGHT + 1)
+    cr.set_source_rgb(*bg)
+    cr.rectangle(0, y, WIDTH, HEIGHT)
+    cr.fill()
+    x = WIDTH - 8
+    for g in reversed(fixed):
+        x -= ICONSLOT
+        text(x, y, ICONSLOT, g, glyphfont, fg)
+    if glyph:
+        w = ICONSLOT + (measure(label, textfont)[1][0] + 4 if label else 0)
+        x -= w
+        text(x, y, ICONSLOT, glyph, glyphfont, urgentcolor if urgent else fg)
+        if label:
+            text(x + ICONSLOT - 2, y, 0, label, textfont, fg)
+surface.write_to_png(out)
+
+print(f"screenshot: {out}")
+print(f"plugin: {name}, {len(lines)} lines in {seconds:g}s, {len(states)} states (one row each, the newest last)")
+for when, line in lines[:8]:
+    print(f"  {when:4.1f}s  {line!r}")
+if len(lines) > 8:
+    print(f"  ... {len(lines) - 8} more")
+for n in dict.fromkeys(notes):
+    print("note: " + n)
+print("problems:" if problems else "problems: none")
+for p in problems:
+    print("  - " + p)
+sys.exit(1 if problems else 0)

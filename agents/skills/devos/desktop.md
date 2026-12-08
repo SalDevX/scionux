@@ -1,0 +1,81 @@
+# The desktop's own programs
+
+Each is a small C program in its own folder of `$devos`, with its settings
+(sizes, fonts, timings, what it shows) in that folder's `config.h`, commented.
+Change the setting, `make -C "$devos/<folder>"`, and tell the user it shows
+after they log out and back in. Their sizes and colours copy Omarchy's
+(`~/dev/omarchy/shell/Commons/Style.qml` when that clone is there); keep new
+ones in step with what's beside them.
+
+| Folder | What it is |
+| --- | --- |
+| `bar/` | the top bar: menu button, workspaces, clock, toggles, tray, modules |
+| `dock/` | the dock and the app grid (Super + Alt + Space) |
+| `menu/` | every menu (`devos-menu`, dmenu's interface) |
+| `notify/` | notifications, in place of dunst |
+| `osd/` | the volume and brightness display |
+| `lock/` | the lock screen |
+| `polkit/` | the administrator password dialog |
+| `picker/` | the theme and background pickers |
+| `mission/` | Mission Control (F3) |
+| `network/`, `agents/` | the Wi-Fi and agents panels |
+| `panel/` | the other panels (audio, Bluetooth, power, calendar), Python and GTK 3 |
+
+## The bar
+
+- The modules on the right and beside the clock are named in `bar/config.h`
+  (`rightmodules`, `centermodules`); `session/devos-bar-status` prints what each
+  shows (`module<TAB>glyph<TAB>label[<TAB>urgent]`, a line each time it changes,
+  following events, never polling), and `session/devos-bar-action <module>
+  <button>` is what a click does.
+- **Something new on the bar is a plugin**, not a change to those files: the
+  `devos-make-bar-plugin` skill. A plugin lives in
+  `~/.config/devos/bar/plugins/<name>/` and needs no rebuild.
+- The clock's formats, the font and sizes, the see-through background
+  (`bgalpha`) and the tray drawer are in `bar/config.h`.
+
+## The dock and the app grid
+
+- Pins: `~/.config/devos/dock/pins`, one desktop file name a line, in order.
+  When it shows: `~/.config/devos/dock/visibility`, one of `always`,
+  `first-app` (the default: out on an empty workspace, hidden once a window is
+  there) or `hidden`. The dock picks up edits to either at once. The user can
+  also pin, unpin and reorder from the dock itself.
+- The app grid lists the desktop entries in `~/.local/share/applications` and
+  the system's; a new entry shows at once.
+- Icons come from the GTK icon theme; a one-colour drawing in
+  `dock/icons/<icon name>.svg` overrides one, tinted like the rest.
+
+## Menus
+
+- `session/devos-dwm-menu` is Omarchy's menu, as a table at the top of the
+  script: `id|glyph|label|action|when`. Dotted ids nest; a row without an action
+  is a submenu; `when` is a shell test that must pass for the row to show.
+  Glyphs are written as escapes (`\U000f03d8`).
+- Any script can ask with `devos-ui menu "Prompt…"` (options on stdin, the pick
+  on stdout, exit 1 on Escape) and `devos-ui ask "Prompt…"`.
+
+## Panels
+
+The bar's left clicks open them; `devos-panel <name>` opens one from anywhere.
+They act on the real machine: open them and look, never click a row, switch
+or slider to test.
+
+## Notifications
+
+`notify/config.h` for sizes and timings. `devos-notify quiet on|off|toggle`
+silences all but critical (the bar shows it); `devos-notify history` brings
+back the last few. Any program sends one with `notify-send`.
+
+## Lock and idle
+
+`session/devos-dwm-session` sets the idle time (`xset s 300 300`: lock after 5
+minutes) and starts xss-lock with `devos-dwm-lock`. `devos-dwm-toggle idle`
+stays awake until toggled again. Anything new that holds the keyboard must be
+added to the list `devos-dwm-lock` closes before locking, or the lock can't
+start.
+
+## Mission Control
+
+`mission/config.h`. It starts when asked and ends when it closes; workspaces
+are covered in `keys.md`.

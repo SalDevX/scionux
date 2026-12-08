@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=@DISPLAY@
+Comment=@DISPLAY@
+Exec=@NAME@
+Icon=application-x-executable
+Terminal=false
+Categories=Utility;
+StartupWMClass=@NAME@

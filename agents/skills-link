@@ -1,0 +1,58 @@
+#!/bin/bash
+# devos-agent skills
+#
+# Links DevOS's agent skills (agents/skills/<name>/SKILL.md) into the folder
+# each agent harness reads skills from, so whichever agent is asked to make a
+# theme or an app finds the way it's done here. Omarchy's
+# omarchy-agent-skills-link, with its rules: each skill is linked into every
+# harness's folder from this one tree; a link of ours to a skill that's gone
+# is removed, and one into another DevOS tree is moved to this one; a folder
+# or link of the user's own by the same name wins, and every other skill the
+# user has stays as it is. Run at login by devos-dwm-session.
+
+set -euo pipefail
+
+skills="$(realpath "$(dirname "$(realpath "$0")")/skills")"
+if [[ ! -d $skills ]]; then
+  echo "No agent skills in $skills" >&2
+  exit 1
+fi
+
+# Ours: a link named devos* into some tree's agents/skills/devos*.
+ours() {
+  [[ -L $1 && ${1##*/} == devos* && $(readlink "$1") == */agents/skills/devos* ]]
+}
+
+# ~/.agents/skills (read by several harnesses) and Claude Code's always; the
+# others only once that harness has its home, so no folders appear for agents
+# never installed. (Omarchy's makes them all.)
+dirs=(~/.agents/skills ~/.claude/skills)
+[[ -d ~/.codex ]] && dirs+=(~/.codex/skills)
+[[ -d ~/.pi ]] && dirs+=(~/.pi/agent/skills)
+[[ -d ~/.gemini ]] && dirs+=(~/.gemini/config/skills)
+[[ -d ~/.hermes ]] && dirs+=(~/.hermes/skills)
+for profile in ~/.hermes/profiles/*/; do
+  [[ -d $profile ]] && dirs+=("${profile%/}/skills")
+done
+
+for dir in "${dirs[@]}"; do
+  mkdir -p "$dir"
+  for link in "$dir"/devos*; do
+    if ours "$link" && [[ ! -d $skills/${link##*/} ]]; then
+      rm "$link"
+    fi
+  done
+  pending=()
+  for skill in "$skills"/*/; do
+    skill=${skill%/}
+    link="$dir/${skill##*/}"
+    if [[ -e $link || -L $link ]] && ! ours "$link"; then
+      continue
+    fi
+    [[ $(readlink "$link" 2>/dev/null) == "$skill" ]] && continue
+    pending+=("$skill")
+  done
+  if (( ${#pending[@]} > 0 )); then
+    ln -sfn -t "$dir" -- "${pending[@]}"
+  fi
+done

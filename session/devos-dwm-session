@@ -91,6 +91,9 @@ start devos-dwm-dock              # Omarchy's dock
 start devos-osd daemon            # Omarchy's OSD, for the volume and brightness keys
 start devos-dwm-gestures          # trackpad gestures (session/gestures.conf)
 start devos-dashboard daemon      # Mission Control, hidden until F3 or four fingers up
+# DevOS's agent skills (agents/skills) linked where each coding agent looks,
+# so an agent asked to make a theme or an app finds how it's done here.
+devos-agent skills >/dev/null 2>&1 &
 
 "$root/dwm/dwm"
 status=$?

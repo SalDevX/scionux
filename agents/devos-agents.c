@@ -1858,7 +1858,7 @@ makedefault(int li)
 static void
 startprompt(int i)
 {
-	char *argv[] = { "devos-agent", "prompt", (char *)starters[i].prompt, NULL };
+	char *argv[] = { "devos-agent", "make", (char *)starters[i].make, NULL };
 
 	spawn(argv);
 	quit();

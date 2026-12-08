@@ -1,0 +1,47 @@
+#!/bin/bash
+# Starts a DevOS app in the current folder, which should be empty: writes
+# the template (template/) with the name filled in, then git init, a build,
+# its checks and a look at it, so it starts green. The app is a counter, to
+# be changed into the real one a piece at a time.
+#   scaffold <name> "<Display Name>"
+
+set -euo pipefail
+
+name=${1:-}
+display=${2:-}
+if [[ ! $name =~ ^[a-z][a-z0-9-]*$ || -z $display ]]; then
+  echo 'usage: scaffold <name> "<Display Name>"   (name: lowercase letters, digits and -)' >&2
+  exit 2
+fi
+if [[ -n $(ls -A) ]]; then
+  echo "scaffold: $(pwd) isn't empty" >&2
+  exit 1
+fi
+if [[ $display == *[\"\\@\|]* ]]; then
+  echo 'scaffold: keep the display name to plain words (no ", \, @ or |)' >&2
+  exit 2
+fi
+
+here="$(dirname "$(realpath "$0")")"
+lib="$(realpath "$here/../../../lib")"
+if [[ ! -f $lib/lib.mk ]]; then
+  echo "scaffold: can't find libdevos at $lib" >&2
+  exit 1
+fi
+
+fill() {
+  sed -e "s|@NAME@|$name|g" -e "s|@DISPLAY@|$display|g" -e "s|@DEVOSLIB@|$lib|g" "$here/template/$1" >"$2"
+}
+fill Makefile Makefile
+fill app.c "$name.c"
+fill app.desktop "$name.desktop"
+fill README.md README.md
+fill gitignore .gitignore
+
+git init -q
+make -s
+./"$name" --check
+"$(realpath "$here/../../../session")/devos-agent" look app -- "./$name"
+git add -A
+git commit -qm "Start $display from the DevOS scaffold"
+echo "$display is in $(pwd): make, make check, devos-agent look app -- ./$name"

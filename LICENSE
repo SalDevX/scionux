@@ -32,9 +32,14 @@ Parts that come from elsewhere keep their own licences:
 - themes/*/colors.toml and preview.png, except themes/devos/,
   menu/emojis.tsv, agents/collectors/ (one line each changed, where they
   find collectors.py), agents/accounts/account-state (omarchy-agent-account-
-  state, its notifications and switch mode changed) and agents/marks/: from
-  Omarchy
+  state, its notifications and switch mode changed), agents/marks/,
+  agents/look/theme and agents/look/page (omarchy-agent-look-theme and
+  -page, adapted), agents/skills-link and agents/instructions (adapted),
+  agents/skills/devos-make-game/ (its SKILL.md and template.html adapted)
+  and agents/skills/devos-diagnose-crash/SKILL.md (adapted): from Omarchy
   (https://github.com/basecamp/omarchy), MIT, see themes/NOTICE.
+- agents/skills/devos-make-game/three.min.js: three.js 0.180
+  (https://threejs.org) with its bloom passes, as Omarchy bundles it, MIT.
 
 dwm, dwl, dwlb, Folio, llama.cpp and whisper.cpp are not part of this
 repository: tools/fetch-upstream clones them under their own licences.

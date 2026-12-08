@@ -19,6 +19,8 @@
  * devos-bar-status or the next minute has something to say. */
 
 #define _GNU_SOURCE
+#include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -44,6 +46,7 @@
 #define MAXTAGS    32
 #define MAXTRAY    32
 #define MAXREGIONS 64
+#define MAXPLUGINS 8
 
 enum { NetCurrentDesktop, NetNumberOfDesktops, NetActiveWindow, NetWMWindowType,
 	NetWMWindowTypeDock, DevosBarState, DevosLayout, DevosCycleLayout, DevosTheme,
@@ -80,8 +83,14 @@ static char layout[16];
 static int altclock;
 static char clocktext[128];
 
-static Module modules[LENGTH(centermodules) + LENGTH(rightmodules)];
+static Module modules[LENGTH(centermodules) + LENGTH(rightmodules) + MAXPLUGINS];
 static int nmodules;
+/* The user's own modules, ~/.config/devos/bar/plugins/<name>/, shown left of
+ * the right-hand ones; devos-bar-status runs each one's status, and
+ * devos-bar-action its click. SIGUSR1 (devos-dwm-bar reload) reads them again. */
+static char pluginnames[MAXPLUGINS][64];
+static int nplugins;
+static volatile sig_atomic_t reloadwanted;
 static Hit regions[MAXREGIONS];
 static int nregions;
 
@@ -251,6 +260,61 @@ statusline(char *line)
 	snprintf(m->label, sizeof m->label, "%s", label ? label : "");
 	m->urgent = flags && !strcmp(flags, "urgent");
 	needdraw = 1;
+}
+
+static int
+cmpname(const void *a, const void *b)
+{
+	return strcmp(a, b);
+}
+
+/* The plugins: each folder with an executable status, by name, at most
+ * MAXPLUGINS; a name the bar already uses, or one with odd characters, is
+ * left out. */
+static void
+loadplugins(void)
+{
+	char dir[PATH_MAX], path[PATH_MAX + 80];
+	const char *config = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+	struct dirent *e;
+	DIR *d;
+	unsigned int i;
+	int ok;
+
+	nmodules = LENGTH(centermodules) + LENGTH(rightmodules);
+	nplugins = 0;
+	if (config && *config)
+		snprintf(dir, sizeof dir, "%s/devos/bar/plugins", config);
+	else
+		snprintf(dir, sizeof dir, "%s/.config/devos/bar/plugins", home ? home : "");
+	if (!(d = opendir(dir)))
+		return;
+	while ((e = readdir(d)) && nplugins < MAXPLUGINS) {
+		ok = e->d_name[0] != '.' && strlen(e->d_name) < sizeof pluginnames[0];
+		for (i = 0; ok && e->d_name[i]; i++)
+			ok = isalnum((unsigned char)e->d_name[i]) || strchr("._-", e->d_name[i]);
+		for (i = 0; ok && i < LENGTH(centermodules); i++)
+			ok = strcmp(e->d_name, centermodules[i]) != 0;
+		for (i = 0; ok && i < LENGTH(rightmodules); i++)
+			ok = strcmp(e->d_name, rightmodules[i]) != 0;
+		ok = ok && strcmp(e->d_name, "menu") && strcmp(e->d_name, "clock");
+		snprintf(path, sizeof path, "%s/%s/status", dir, e->d_name);
+		if (ok && access(path, X_OK) == 0)
+			snprintf(pluginnames[nplugins++], sizeof pluginnames[0], "%s", e->d_name);
+	}
+	closedir(d);
+	qsort(pluginnames, nplugins, sizeof pluginnames[0], cmpname);
+	for (i = 0; i < (unsigned int)nplugins; i++) {
+		memset(&modules[nmodules], 0, sizeof modules[0]);
+		modules[nmodules++].name = pluginnames[i];
+	}
+}
+
+static void
+wantreload(int sig)
+{
+	(void)sig;
+	reloadwanted = 1;
 }
 
 /* devos-bar-status runs in a process group of its own, so its monitors all
@@ -609,6 +673,16 @@ draw(void)
 			text(cr, x + iconslot - 2, 0, m->label, textfont, theme.fg, 1);
 		addregion(x, j == LENGTH(rightmodules) - 1 ? sw : x + w, RegModule, m - modules);
 	}
+	for (j = nplugins; j-- > 0;) {
+		if (!(m = findmodule(pluginnames[j])) || !*m->glyph)
+			continue;
+		w = iconslot + (*m->label ? measure(cr, m->label, textfont) + 4 : 0);
+		x -= w;
+		text(cr, x, iconslot, m->glyph, glyphfont, m->urgent ? theme.urgent : theme.fg, 1);
+		if (*m->label)
+			text(cr, x + iconslot - 2, 0, m->label, textfont, theme.fg, 1);
+		addregion(x, x + w, RegModule, m - modules);
+	}
 	trayx1 = x;
 	n = trayshown();
 	if (n && traydrawer && !trayopen) {
@@ -869,6 +943,9 @@ setup(void)
 		modules[nmodules++].name = centermodules[i];
 	for (i = 0; i < LENGTH(rightmodules); i++)
 		modules[nmodules++].name = rightmodules[i];
+	loadplugins();
+	sa.sa_handler = wantreload;
+	sigaction(SIGUSR1, &sa, NULL);
 
 	XSelectInput(dpy, root, PropertyChangeMask | StructureNotifyMask);
 	loadcolors();
@@ -909,6 +986,21 @@ main(int argc, char *argv[])
 		if (trayclose && t >= trayclose) {
 			trayclose = 0;
 			settrayopen(0);
+		}
+		if (reloadwanted) {
+			/* new plugins: read them, and start the status (and theirs) again */
+			reloadwanted = 0;
+			loadplugins();
+			if (statuspid) {
+				kill(-statuspid, SIGTERM);
+				statuspid = 0;
+			}
+			if (statusfd >= 0) {
+				close(statusfd);
+				statusfd = -1;
+			}
+			startstatus();
+			needdraw = 1;
 		}
 		if (!statuspid && statusrestart && t >= statusrestart)
 			startstatus();

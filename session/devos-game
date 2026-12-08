@@ -1,0 +1,134 @@
+#!/bin/bash
+# The games agents make (the devos-make-game skill): one HTML file each, in
+# ~/Games/<name>/index.html beside the three.js they share. In place of
+# Omarchy's Game Vibes, a game opens in a browser window of its own, in the
+# current theme, and its entry in the app grid opens it again.
+#   devos-game [<name>]        plays it; without a name, picks one
+#   devos-game list            prints each game: name, title, description
+#   devos-game install <name>  puts it in the app grid (and three.js beside it)
+#   devos-game url <name>      prints the address it opens at
+#
+# The window is Chromium's (or Brave's), in a profile of its own
+# (~/.local/share/devos/games), so best scores stay between plays and the
+# game never shares the user's browsing. The URL carries the theme
+# (#devos&palette=<colors.toml as JSON>); `devos` tells the game Q and Esc
+# close its window.
+
+set -uo pipefail
+
+games="$HOME/Games"
+skill="$(dirname "$(realpath "$0")")/../agents/skills/devos-make-game"
+profile="$HOME/.local/share/devos/games"
+apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+
+title_of() {
+  local t
+  t=$(grep -o -m1 '<title>[^<]*</title>' "$games/$1/index.html" 2>/dev/null | sed 's/<[^>]*>//g')
+  echo "${t:-$1}"
+}
+
+description_of() {
+  grep -o -m1 '<meta name="description" content="[^"]*"' "$games/$1/index.html" 2>/dev/null \
+    | sed 's/.*content="//; s/"$//'
+}
+
+names() {
+  local dir
+  for dir in "$games"/*/; do
+    [[ -f $dir/index.html ]] && basename "$dir"
+  done
+}
+
+# three.js, where every game loads it: ../three.min.js.
+three() {
+  mkdir -p "$games"
+  if [[ ! -f $games/three.min.js ]] || ! cmp -s "$skill/three.min.js" "$games/three.min.js"; then
+    cp "$skill/three.min.js" "$games/three.min.js"
+  fi
+}
+
+url() {
+  local palette
+  palette=$(python3 -I - "$HOME/.local/state/omarchy/current/theme/colors.toml" <<'PY'
+import json, re, sys, urllib.parse
+colors = {}
+try:
+    for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+        m = re.match(r'\s*([a-z_]+)\s*=\s*["\']([^"\']*)["\']', line)
+        if m:
+            colors[m.group(1)] = m.group(2)
+except OSError:
+    pass
+print(urllib.parse.quote(json.dumps(colors, separators=(",", ":")), safe=""))
+PY
+)
+  echo "file://$games/$1/index.html#devos&palette=$palette"
+}
+
+valid() {
+  if [[ ! ${1:-} =~ ^[a-z0-9][a-z0-9-]*$ || ! -f $games/$1/index.html ]]; then
+    echo "devos-game: no game ${1:-} in $games" >&2
+    exit 1
+  fi
+}
+
+play() {
+  local browser
+  valid "$1"
+  three
+  # Chromium first: Brave opens a fresh profile with a bar about its
+  # analytics over the game. /usr/bin's, since PATH's may be a sandbox
+  # wrapper (firejail) that keeps it from ~/Games.
+  if [[ -x /usr/bin/chromium ]]; then
+    browser=/usr/bin/chromium
+  elif command -v brave >/dev/null; then
+    browser=brave
+  else
+    echo "devos-game: neither Brave nor Chromium is installed" >&2
+    exit 1
+  fi
+  mkdir -p "$profile"
+  setsid -f "$browser" --user-data-dir="$profile" --no-first-run --no-default-browser-check \
+    --class=devos-game --app="$(url "$1")" >/dev/null 2>&1
+}
+
+install_game() {
+  local icon=application-x-executable
+  valid "$1"
+  three
+  [[ -f $games/$1/icon.svg ]] && icon="$games/$1/icon.svg"
+  mkdir -p "$apps"
+  cat >"$apps/devos-game-$1.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=$(title_of "$1")
+Comment=$(description_of "$1")
+Exec=devos-game $1
+Icon=$icon
+Terminal=false
+Categories=Game;
+EOF
+  echo "$(title_of "$1") is in the app grid ($apps/devos-game-$1.desktop)"
+}
+
+case ${1:-} in
+  list)
+    for name in $(names); do
+      printf '%s\t%s\t%s\n' "$name" "$(title_of "$name")" "$(description_of "$name")"
+    done
+    ;;
+  install) install_game "${2:-}" ;;
+  url) valid "${2:-}"; url "$2" ;;
+  "")
+    list=$(for name in $(names); do printf '%s  (%s)\n' "$(title_of "$name")" "$name"; done)
+    if [[ -z $list ]]; then
+      notify-send "No games yet" "Ask an agent to make one: devos-agent make game" || true
+      exit 1
+    fi
+    pick=$(devos-ui menu "Game…" <<<"$list") || exit 1
+    name=${pick##*(}
+    play "${name%)}"
+    ;;
+  -*) echo "usage: devos-game [<name>|list|install <name>|url <name>]" >&2; exit 2 ;;
+  *) play "$1" ;;
+esac

@@ -113,6 +113,21 @@ The built-in screen runs at 1680x1050, as in Xfce; change `laptop_mode` in `sess
 
 The text model serves an OpenAI-compatible API on `http://127.0.0.1:11435/v1`, listening on this machine only. The model is the name from `devos-models list` and the key is in `~/.config/devos/models/key`, so any agent that takes a custom OpenAI provider can use it.
 
+## Making things with an agent
+
+As in Omarchy, the coding agents know how this desktop is made. `agents/skills/` holds DevOS's agent skills, which the session links at login into the folders Claude Code, Codex, Pi, Gemini and Hermes read skills from (`devos-agent skills`; a skill of your own by the same name wins): `devos` for changing the session (keys, the bar, themes, apps), `devos-make-theme`, `devos-make-bar-plugin`, `devos-make-app`, `devos-make-game` and `devos-diagnose-crash`. The agents panel's Make Something Cool tiles start your default agent on one (`devos-agent make theme|bar|app|game`).
+
+| What | Where it goes | How it shows |
+| --- | --- | --- |
+| a theme | `~/.config/devos/themes/<name>/` | the theme picker, `devos-theme set <name>` |
+| a bar plugin | `~/.config/devos/bar/plugins/<name>/` | on the bar, left of its own icons, after `devos-dwm-bar reload` |
+| an app | `~/Work/<name>`, a C program on `lib/` from a scaffold | the app grid, after `make install` |
+| a game | `~/Games/<name>/index.html`, three.js | the app grid and `devos-game`, in a window of its own |
+
+A bar plugin is a folder with an executable `status`, which runs all session and prints `glyph<TAB>label[<TAB>urgent]` each time what it shows changes, and an optional `click`, run with the button. Games open in Chromium's app mode with a profile of their own, so best scores stay, in the current theme; Q or Escape closes them.
+
+Agents look at what they make before saying it's done, without changing your desktop: `devos-agent look theme|bar|app|page` draws a theme as a desktop, runs a bar plugin and draws it on a strip of bar, has an app from the scaffold draw itself offscreen, or renders a page or game in headless Chromium, and each lists what's wrong. `devos-agent instructions` links one `~/.agents/AGENTS.md` into every agent's global instructions (it moves files you wrote there, so it only runs when you ask).
+
 ## Credits
 
 The palettes in `themes/` (except `devos`) and the hotkey layout come from [Omarchy](https://github.com/basecamp/omarchy), MIT licensed; see `themes/NOTICE`.

@@ -220,6 +220,20 @@ monitors() {
   wait
 }
 
+# The user's own modules (~/.config/devos/bar/plugins/<name>/status, the
+# devos-make-bar-plugin skill): each prints "<glyph>\t<label>[\turgent]"
+# when what it shows changes, straight to the bar with its name in front. They
+# run in this script's process group, so they end with it.
+plugins() {
+  local dir name
+  for dir in "${XDG_CONFIG_HOME:-$HOME/.config}"/devos/bar/plugins/*/; do
+    name=$(basename "$dir")
+    [[ -x $dir/status && $name =~ ^[A-Za-z0-9._-]+$ ]] || continue
+    (cd "$dir" && exec ./status 2>/dev/null) | sed -u "s/^/$name\t/" &
+  done
+}
+plugins
+
 trap toggles USR1
 
 while :; do
