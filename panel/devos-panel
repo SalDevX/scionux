@@ -22,7 +22,8 @@ PANELS = {"audio": "audio", "network": "network", "bluetooth": "bluetooth",
 NATIVE = {"network": os.path.join(HERE, "..", "network", "devos-network"),
           "agents": os.path.join(HERE, "..", "agents", "devos-agents"),
           "power": os.path.join(HERE, "..", "power", "devos-power"),
-          "audio": os.path.join(HERE, "..", "audio", "devos-audio")}
+          "audio": os.path.join(HERE, "..", "audio", "devos-audio"),
+          "bluetooth": os.path.join(HERE, "..", "bluetooth", "devos-bluetooth")}
 PIDFILE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "devos-panel.pid")
 
 
@@ -34,7 +35,8 @@ def running():
         with open(f"/proc/{pid}/cmdline", "rb") as f:
             cmdline = f.read()
             if not any(name in cmdline for name in (b"devos-panel", b"devos-network", b"devos-agents",
-                                                        b"devos-power", b"devos-audio")):
+                                                        b"devos-power", b"devos-audio",
+                                                        b"devos-bluetooth")):
                 return None
         return pid, kind
     except (OSError, ValueError):
