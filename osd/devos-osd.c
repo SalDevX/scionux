@@ -8,9 +8,12 @@
  *   devos-osd [-i icon] [-m message] [-p 0-100] [-d ms]
  *
  * The daemon runs all session long and sleeps until the second form writes
- * the root window's _DEVOS_OSD property: icon, message, progress and duration,
- * a line each. Only one daemon runs a display; it holds the _DEVOS_OSD_S<n>
- * selection. The card takes no input, so clicks go through to what's below.
+ * the request: icon, message, progress and duration, a line each. On X it's
+ * the root window's _DEVOS_OSD property, and the one daemon a display holds
+ * the _DEVOS_OSD_S<n> selection. On Wayland (WAYLAND_DISPLAY set) it's the
+ * file osd in libdevos's runtime folder, the daemon holds osd.lock there,
+ * and the card is a layer surface on the overlay layer. Either way the card
+ * takes no input, so clicks go through to what's below.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -41,6 +44,10 @@ static DvVisual vis;
 static Atom osdatom, utf8;
 static cairo_surface_t *surface;
 static int shown, winw, winh;
+
+/* On Wayland: the compositor and the card's surface while it's up. */
+static DvWl *wl;
+static DvWsurface *wsurf;
 
 static DvTheme theme;
 
@@ -141,9 +148,9 @@ measure(void)
 /* --------------------------------------------------------------- drawing */
 
 static void
-draw(void)
+paint(cairo_surface_t *out)
 {
-	cairo_t *cr = cairo_create(surface);
+	cairo_t *cr = cairo_create(out);
 	PangoLayout *l;
 	double x = border + pad, y = border + pad, p;
 	int tw, th;
@@ -212,8 +219,67 @@ draw(void)
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
 	cairo_paint(cr);
 	cairo_destroy(cr);
+}
+
+static void
+draw(void)
+{
+	cairo_surface_t *out;
+
+	if (wl) {
+		/* None free means both are on screen: the next frame comes soon. */
+		if (wsurf && (out = dv_wbuffer(wsurf))) {
+			paint(out);
+			dv_wpresent(wsurf);
+		}
+		return;
+	}
+	paint(surface);
 	cairo_surface_flush(surface);
 	XFlush(dpy);
+}
+
+/* ---------------------------------------------------------------- Wayland */
+
+static void
+wconfigure(DvWsurface *s, int w, int h, void *data)
+{
+	if (!w) {
+		/* Its output went away: the next request makes another. */
+		dv_wdestroy(wsurf);
+		wsurf = NULL;
+		shown = hiding = animating = 0;
+		return;
+	}
+	draw();
+}
+
+/* The card at the bottom of the focused output, against its edge whatever
+ * the bar keeps, as the X card is placed on the whole monitor. */
+static void
+wplace(void)
+{
+	if (!wsurf) {
+		wsurf = dv_wlayer(wl, DV_WOVERLAY, DV_WANCHORBOTTOM, cardw, cardh, "devos-osd", wconfigure, NULL);
+		dv_wmargin(wsurf, 0, 0, bottommargin, 0);
+		dv_wexclusive(wsurf, -1);
+		dv_wpassthrough(wsurf);
+		dv_wcommit(wsurf);
+	} else if (cardw != winw || cardh != winh) {
+		dv_wsize(wsurf, cardw, cardh);
+		dv_wcommit(wsurf);
+	} else {
+		draw();
+	}
+	winw = cardw;
+	winh = cardh;
+}
+
+static void
+whide(void)
+{
+	dv_wdestroy(wsurf);
+	wsurf = NULL;
 }
 
 /* ------------------------------------------------------------ the request */
@@ -254,7 +320,6 @@ show(char *request)
 
 	dv_themeload(&theme);
 	measure();
-	dv_xmonitor(dpy, screen, &mx, &my, &mw, &mh);
 
 	/* A fresh card starts at its value; one still up slides the bar there. */
 	if (hasprogress) {
@@ -269,6 +334,16 @@ show(char *request)
 		}
 	}
 
+	hiding = ms > 0;
+	if (hiding)
+		dv_later(&hideat, ms);
+	if (wl) {
+		wplace();
+		shown = 1;
+		return;
+	}
+
+	dv_xmonitor(dpy, screen, &mx, &my, &mw, &mh);
 	if (cardw != winw || cardh != winh) {
 		winw = cardw;
 		winh = cardh;
@@ -281,9 +356,6 @@ show(char *request)
 	} else {
 		XRaiseWindow(dpy, win);
 	}
-	hiding = ms > 0;
-	if (hiding)
-		dv_later(&hideat, ms);
 	draw();
 }
 
@@ -307,6 +379,50 @@ readrequest(void)
 }
 
 /* --------------------------------------------------------------- the daemon */
+
+/* Until the next frame or the card goes; -1 for nothing to wait for. */
+static int
+nextwait(void)
+{
+	int timeout = -1;
+
+	if (shown && animating)
+		timeout = 16;
+	else if (shown && hiding)
+		timeout = (int)ceil(-dv_since(&hideat));
+	return timeout == 0 ? 1 : timeout;
+}
+
+static int
+wdaemonmain(void)
+{
+	struct pollfd pfd;
+	char request[1024];
+
+	if (dv_runlock("osd") < 0) {
+		fputs("devos-osd: already running\n", stderr);
+		return 0;
+	}
+	if ((pfd.fd = dv_runwatch()) < 0)
+		return 1;
+	pfd.events = POLLIN;
+	dv_themedefaults(&theme);
+
+	for (;;) {
+		if (dv_wpoll(wl, &pfd, 1, nextwait()) < 0)
+			return 1;
+		if (pfd.revents & POLLIN && dv_runchanged(pfd.fd, "osd") &&
+		    dv_runread("osd", request, sizeof request) >= 0)
+			show(request);
+
+		if (shown && hiding && dv_since(&hideat) >= 0) {
+			whide();
+			shown = hiding = animating = 0;
+		}
+		if (shown && animating)
+			draw();
+	}
+}
 
 static int
 daemonmain(void)
@@ -353,13 +469,7 @@ daemonmain(void)
 		if (shown && animating)
 			draw();
 
-		timeout = -1;
-		if (shown && animating)
-			timeout = 16;
-		else if (shown && hiding)
-			timeout = (int)ceil(-dv_since(&hideat));
-		if (timeout == 0)
-			timeout = 1;
+		timeout = nextwait();
 		if (poll(&pfd, 1, timeout) < 0 && errno != EINTR)
 			return 1;
 	}
@@ -393,8 +503,12 @@ main(int argc, char *argv[])
 	char icon[64] = "", msg[256] = "", progress[16] = "", ms[16] = "", request[512];
 	int i;
 
+	const char *wayland = getenv("WAYLAND_DISPLAY");
+
 	setlocale(LC_CTYPE, "");
 	if (argc == 2 && !strcmp(argv[1], "daemon")) {
+		if (wayland && *wayland)
+			return (wl = dv_wopen()) ? wdaemonmain() : 1;
 		if (!(dpy = XOpenDisplay(NULL)))
 			return 1;
 		screen = DefaultScreen(dpy);
@@ -420,13 +534,15 @@ main(int argc, char *argv[])
 	}
 	if (!*icon && !*msg && !*progress)
 		return usage();
+	snprintf(request, sizeof request, "%s\n%s\n%s\n%s", icon, msg, progress, ms);
+	if (wayland && *wayland)
+		return dv_runwrite("osd", request, strlen(request)) < 0;
 
 	if (!(dpy = XOpenDisplay(NULL)))
 		return 1;
 	root = DefaultRootWindow(dpy);
 	osdatom = XInternAtom(dpy, "_DEVOS_OSD", False);
 	utf8 = XInternAtom(dpy, "UTF8_STRING", False);
-	snprintf(request, sizeof request, "%s\n%s\n%s\n%s", icon, msg, progress, ms);
 	/* Every write is a PropertyNotify, even of the same request again. */
 	XChangeProperty(dpy, root, osdatom, utf8, 8, PropModeReplace, (unsigned char *)request, strlen(request));
 	XCloseDisplay(dpy);
