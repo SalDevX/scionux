@@ -387,21 +387,76 @@ cyclelayout(const Arg *arg)
 	setlayout(&next);
 }
 
-/* Requests from the bar (bar/devos-bar), what dwm takes as client messages
- * to the root: a line each, "view <tag>" (from 0) or "layout <+1|-1>",
- * written to the FIFO "request" in the runtime folder,
+/* Requests from the bar (bar/devos-bar) and the dock (dock/devos-dock), what
+ * dwm takes as client messages to the root: a line each, "view <tag>" (from
+ * 0), "layout <+1|-1>", "cycle <window>..." or "close <window>" (windows by
+ * their ext-foreign-toplevel identifier), written to the FIFO "request" in
+ * the runtime folder,
  * $XDG_RUNTIME_DIR/devos-<WAYLAND_DISPLAY>/ (lib/run.c). A FIFO rather than
  * a file so that two clicks close together are both read. The folder's name
  * is known only once run() has named the socket, after setup(), so this is
  * an idle callback setuptheme() adds: it runs as the loop starts. */
-static char requestbuf[512];
+static char requestbuf[4096];   /* a cycle names up to 64 windows */
 static size_t requestlen;
+
+/* The window the dock names by its ext-foreign-toplevel identifier, which
+ * dwl gives every window it shows (the dock's list comes from there). */
+static Client *
+clientbyid(const char *id)
+{
+	Client *c;
+
+	wl_list_for_each(c, &clients, link)
+		if (c->foreign_toplevel_handle && c->foreign_toplevel_handle->identifier
+				&& !strcmp(c->foreign_toplevel_handle->identifier, id))
+			return c;
+	return NULL;
+}
+
+/* A click on an app in the dock, its windows named in the dock's order: the
+ * ones in view first, then the rest, and the one after the focused window,
+ * else the first; brought into view and focused, as dwm takes
+ * _NET_ACTIVE_WINDOW from a taskbar. */
+static void
+cycle(char *ids)
+{
+	Client *list[64], *order[64] = { 0 }, *sel = focustop(selmon), *pick;
+	char *id, *save;
+	int n = 0, k = 0, i;
+	Arg a;
+
+	for (id = strtok_r(ids, " ", &save); id && n < 64; id = strtok_r(NULL, " ", &save))
+		if ((list[n] = clientbyid(id)))
+			n++;
+	if (!n)
+		return;
+	for (i = 0; i < n; i++)
+		if (VISIBLEON(list[i], list[i]->mon))
+			order[k++] = list[i];
+	for (i = 0; i < n; i++)
+		if (!VISIBLEON(list[i], list[i]->mon))
+			order[k++] = list[i];
+	pick = order[0];
+	for (i = 0; i < k; i++)
+		if (order[i] == sel)
+			pick = order[(i + 1) % k];
+	if (!pick->mon)
+		return;
+	if (!VISIBLEON(pick, pick->mon)) {
+		selmon = pick->mon;
+		a.ui = pick->tags;
+		view(&a);
+	}
+	focusclient(pick, 1);
+}
 
 static void
 request(const char *line)
 {
 	unsigned int tag;
 	int dir;
+	char ids[sizeof(requestbuf)];
+	Client *c;
 	Arg a;
 
 	if (sscanf(line, "view %u", &tag) == 1 && tag < TAGCOUNT) {
@@ -410,6 +465,17 @@ request(const char *line)
 	} else if (sscanf(line, "layout %d", &dir) == 1) {
 		a.i = dir < 0 ? -1 : +1;
 		cyclelayout(&a);
+	} else if (!strncmp(line, "cycle ", 6)) {
+		snprintf(ids, sizeof(ids), "%s", line + 6);
+		cycle(ids);
+	} else if (!strncmp(line, "close ", 6) && (c = clientbyid(line + 6))) {
+		/* client.h's client_send_close, which comes after this file */
+#ifdef XWAYLAND
+		if (c->type != XDGShell)
+			wlr_xwayland_surface_close(c->surface.xwayland);
+		else
+#endif
+			wlr_xdg_toplevel_send_close(c->surface.xdg->toplevel);
 	}
 }
 
