@@ -74,6 +74,22 @@ static XIC xic;
 static cairo_surface_t *surface;
 static int shown, sw, sh, mx, my, mw, mh;
 
+/* Wayland: an overlay layer surface over the output while a request shows,
+ * holding the keyboard */
+static DvWl *wl;
+static DvWsurface *wsurf;
+static guint retrysrc;
+
+static void draw(void);
+
+static gboolean
+retrydraw(gpointer data)
+{
+	retrysrc = 0;
+	draw();
+	return G_SOURCE_REMOVE;
+}
+
 static DvTheme theme;
 
 static char password[512];
@@ -252,6 +268,12 @@ draw(void)
 
 	if (!shown)
 		return;
+	if (wl && !(surface = dv_wbuffer(wsurf))) {
+		/* before its configure (which draws), or both buffers on screen */
+		if (wsurf && dv_wconfigured(wsurf) && !retrysrc)
+			retrysrc = g_timeout_add(8, retrydraw, NULL);
+		return;
+	}
 	cr = cairo_create(surface);
 	cairo_push_group(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
@@ -351,7 +373,10 @@ draw(void)
 	cairo_paint(cr);
 	cairo_destroy(cr);
 	cairo_surface_flush(surface);
-	XFlush(dpy);
+	if (wl)
+		dv_wpresent(wsurf);
+	else
+		XFlush(dpy);
 }
 
 /* ------------------------------------------------------------ animations */
@@ -437,9 +462,13 @@ failed(void)
 /* ------------------------------------------------------------------ window */
 
 
+static void wconfigure(DvWsurface *s, int w, int h, void *data);
+
 static int
 grab(void)
 {
+	if (wl)
+		return 1; /* the surface holds the keyboard */
 	if (!(dv_xgrab(dpy, win, ButtonPressMask | PointerMotionMask, None) & DV_GRABKEYBOARD)) {
 		fputs("devos-polkit: couldn't take the keyboard\n", stderr);
 		return 0;
@@ -451,6 +480,12 @@ static void
 showwindow(void)
 {
 	dv_themeload(&theme);
+	if (wl) {
+		/* the size comes with its configure, which draws */
+		wsurf = dv_wpanel(wl, "devos-polkit", wconfigure, NULL);
+		shown = 1;
+		return;
+	}
 	sw = DisplayWidth(dpy, screen);
 	sh = DisplayHeight(dpy, screen);
 	dv_xmonitor(dpy, screen, &mx, &my, &mw, &mh);
@@ -469,6 +504,13 @@ hidewindow(void)
 {
 	if (!shown)
 		return;
+	if (wl) {
+		dv_wdestroy(wsurf);
+		wsurf = NULL;
+		dv_wflush(wl);
+		shown = 0;
+		return;
+	}
 	XUngrabKeyboard(dpy, CurrentTime);
 	XUngrabPointer(dpy, CurrentTime);
 	XUnmapWindow(dpy, win);
@@ -728,6 +770,38 @@ listener_class_init(ListenerClass *k)
 
 /* ------------------------------------------------------------------ events */
 
+/* A key, with its text (n bytes of UTF-8) and the modifiers as X's mask. */
+static void
+keyact(KeySym ks, const char *buf, int n, unsigned int state)
+{
+	if (ks == XK_Escape) {
+		cancel();
+		return;
+	}
+	if (ks == XK_Return || ks == XK_KP_Enter) {
+		submit();
+		return;
+	}
+	if (submitted || errorflash || !required)
+		return;
+	revealcancel(0);   /* typing hides Cancel again (hideCancel) */
+	if ((state & ControlMask) && (ks == XK_u || ks == XK_U)) {
+		explicit_bzero(password, sizeof password);
+		passlen = 0;
+	} else if (ks == XK_BackSpace) {
+		while (passlen > 0)
+			if (((unsigned char)password[--passlen] & 0xC0) != 0x80)
+				break;
+		password[passlen] = '\0';
+	} else if (n > 0 && !(state & ControlMask) && !iscntrl((unsigned char)buf[0]) &&
+	           passlen + n < sizeof password - 1) {
+		memcpy(password + passlen, buf, n);
+		passlen += n;
+		password[passlen] = '\0';
+	}
+	draw();
+}
+
 static void
 keypress(XKeyEvent *e)
 {
@@ -745,33 +819,8 @@ keypress(XKeyEvent *e)
 		n = XLookupString(e, buf, sizeof buf - 1, &ks, NULL);
 	n = MAX(n, 0);
 	buf[n] = '\0';
-
-	if (ks == XK_Escape) {
-		cancel();
-		return;
-	}
-	if (ks == XK_Return || ks == XK_KP_Enter) {
-		submit();
-		return;
-	}
-	if (submitted || errorflash || !required)
-		return;
-	revealcancel(0);   /* typing hides Cancel again (hideCancel) */
-	if ((e->state & ControlMask) && (ks == XK_u || ks == XK_U)) {
-		explicit_bzero(password, sizeof password);
-		passlen = 0;
-	} else if (ks == XK_BackSpace) {
-		while (passlen > 0)
-			if (((unsigned char)password[--passlen] & 0xC0) != 0x80)
-				break;
-		password[passlen] = '\0';
-	} else if (n > 0 && !(e->state & ControlMask) && !iscntrl((unsigned char)buf[0]) &&
-	           passlen + n < sizeof password - 1) {
-		memcpy(password + passlen, buf, n);
-		passlen += n;
-		password[passlen] = '\0';
-	}
-	draw();
+	keyact(ks, buf, n, e->state);
+	explicit_bzero(buf, sizeof buf);
 }
 
 static int
@@ -783,10 +832,14 @@ inbox(Box b, int x, int y)
 static Box
 cancelhit(void)
 {
-	cairo_t *cr = cairo_create(surface);
+	/* measured only: under Wayland there may be no buffer to hand */
+	cairo_surface_t *s = wl ? cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1) : surface;
+	cairo_t *cr = cairo_create(s);
 	Box b = cancelbox(cr, NULL);
 
 	cairo_destroy(cr);
+	if (wl)
+		cairo_surface_destroy(s);
 	return b;
 }
 
@@ -810,13 +863,13 @@ motion(int x, int y)
 }
 
 static void
-press(XButtonEvent *e)
+press(int x, int y, unsigned int button)
 {
-	if (e->button != Button1)
+	if (button != Button1)
 		return;
-	if (cancelrevealed && inbox(cancelhit(), e->x, e->y))
+	if (cancelrevealed && inbox(cancelhit(), x, y))
 		cancel();
-	else if (!inbox(cardbox(), e->x, e->y))
+	else if (!inbox(cardbox(), x, y))
 		revealcancel(1);
 }
 
@@ -837,7 +890,7 @@ xevents(gint fd, GIOCondition cond, gpointer data)
 			motion(ev.xmotion.x, ev.xmotion.y);
 			break;
 		case ButtonPress:
-			press(&ev.xbutton);
+			press(ev.xbutton.x, ev.xbutton.y, ev.xbutton.button);
 			break;
 		case Expose:
 			if (!ev.xexpose.count)
@@ -855,10 +908,56 @@ onusr1(gpointer data)
 	return G_SOURCE_CONTINUE;
 }
 
+/* ------------------------------------------------------------------ Wayland */
+
+static void
+wconfigure(DvWsurface *s, int w, int h, void *data)
+{
+	if (!w || !h) {
+		cancel(); /* its output went away: the request ends, as Escape */
+		return;
+	}
+	sw = mw = w;
+	sh = mh = h;
+	mx = my = 0;
+	draw();
+}
+
+static void
+winput(const DvWinput *e, void *data)
+{
+	/* keys name no surface; the pointer's must be the dialog's */
+	if (!shown || (e->type != DV_WKEY && e->surface != wsurf))
+		return;
+	switch (e->type) {
+	case DV_WKEY:
+		keyact(e->sym, e->text, strlen(e->text), e->mods);
+		break;
+	case DV_WPRESS:
+		press((int)e->x, (int)e->y, e->button);
+		break;
+	case DV_WENTER:
+	case DV_WMOTION:
+		motion((int)e->x, (int)e->y);
+		break;
+	}
+}
+
 static void
 setupx(void)
 {
 	XIM xim;
+
+	if (getenv("WAYLAND_DISPLAY")) {
+		if (!(wl = dv_wopen())) {
+			fputs("devos-polkit: can't open the Wayland display\n", stderr);
+			exit(1);
+		}
+		dv_themedefaults(&theme);
+		dv_winput(wl, winput, NULL);
+		dv_wwatch(wl);
+		return;
+	}
 
 	if (!(dpy = XOpenDisplay(NULL))) {
 		fputs("devos-polkit: can't open the display\n", stderr);
