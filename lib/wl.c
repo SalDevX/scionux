@@ -874,8 +874,8 @@ dv_wconfigured(DvWsurface *s)
 	return s->configured && !s->closed;
 }
 
-cairo_surface_t *
-dv_wbuffer(DvWsurface *s)
+static Buffer *
+nextbuffer(DvWsurface *s)
 {
 	Buffer *b = NULL;
 	int i;
@@ -894,6 +894,20 @@ dv_wbuffer(DvWsurface *s)
 		return NULL;
 	}
 	s->current = b;
+	return b;
+}
+
+cairo_surface_t *
+dv_wbuffer(DvWsurface *s)
+{
+	Buffer *b = nextbuffer(s);
+
+	if (!b)
+		return NULL;
+	/* drawn whole: a rectangle drawn in it later clears all of it first */
+	b->part[0] = b->part[1] = 0;
+	b->part[2] = b->w;
+	b->part[3] = b->h;
 	return b->cairo;
 }
 
@@ -903,9 +917,8 @@ dv_wbufferpart(DvWsurface *s, int x, int y, int w, int h)
 	Buffer *b;
 	cairo_t *cr;
 
-	if (!dv_wbuffer(s))
+	if (!(b = nextbuffer(s)))
 		return NULL;
-	b = s->current;
 	/* What this buffer last held elsewhere goes: the rest stays clear (a new
 	 * buffer starts so). */
 	if (b->part[2] && (b->part[0] != x || b->part[1] != y || b->part[2] != w || b->part[3] != h)) {
@@ -949,7 +962,9 @@ dv_wpresent(DvWsurface *s)
 		memcpy(s->shown, s->partrect, sizeof s->shown);
 	} else {
 		wl_surface_damage_buffer(s->surface, 0, 0, b->w, b->h);
-		memset(s->shown, 0, sizeof s->shown);
+		s->shown[0] = s->shown[1] = 0;
+		s->shown[2] = b->w;
+		s->shown[3] = b->h;
 	}
 	wl_surface_commit(s->surface);
 	b->busy = 1;
