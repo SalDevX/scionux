@@ -40,11 +40,19 @@ usage(void)
 static int
 sendrequest(const char *action, const char *key, const char *playerctl)
 {
-	Display *dpy = XOpenDisplay(NULL);
+	Display *dpy = NULL;
 	char *line;
 	Window root;
+	int wl = getenv("WAYLAND_DISPLAY") != NULL, sent = 0;
 
-	if (!dpy || !dv_xowned(dpy, dv_xselection(dpy, DefaultScreen(dpy), OWNER_PREFIX))) {
+	if (asprintf(&line, "%s\t%s\n", action, key ? key : "") < 0)
+		return 1;
+	/* under Wayland the daemon's FIFO, which fails when it isn't running */
+	if (wl)
+		sent = dv_runsend("media-request", line) == 0;
+	else if ((dpy = XOpenDisplay(NULL)) && dv_xowned(dpy, dv_xselection(dpy, DefaultScreen(dpy), OWNER_PREFIX)))
+		sent = 1;
+	if (!sent) {
 		if (playerctl) {
 			execlp("playerctl", "playerctl", playerctl, (char *)NULL);
 			perror("devos-media: playerctl");
@@ -53,9 +61,11 @@ sendrequest(const char *action, const char *key, const char *playerctl)
 		}
 		return 1;
 	}
+	if (wl) {
+		free(line);
+		return 0;
+	}
 	root = DefaultRootWindow(dpy);
-	if (asprintf(&line, "%s\t%s\n", action, key ? key : "") < 0)
-		return 1;
 	XChangeProperty(dpy, root, XInternAtom(dpy, REQUEST_ATOM, False), XInternAtom(dpy, "UTF8_STRING", False), 8,
 	                PropModeAppend, (unsigned char *)line, strlen(line));
 	XCloseDisplay(dpy);
@@ -66,13 +76,16 @@ sendrequest(const char *action, const char *key, const char *playerctl)
 static int
 status(void)
 {
-	Display *dpy = XOpenDisplay(NULL);
+	Display *dpy;
 	DvMedia m;
 	int i;
 
-	if (!dpy)
+	if (getenv("WAYLAND_DISPLAY"))
+		dv_runmedia(&m);
+	else if ((dpy = XOpenDisplay(NULL)))
+		dv_xmedia(dpy, DefaultRootWindow(dpy), &m);
+	else
 		return 1;
-	dv_xmedia(dpy, DefaultRootWindow(dpy), &m);
 	for (i = 0; i < m.n; i++)
 		printf("%s%s\t%s\t%s\t%s\t%s\n", i == m.active ? "* " : "  ", m.p[i].key,
 		       m.p[i].flags & DV_MPLAYING ? "playing" : "paused", m.p[i].identity, m.p[i].title, m.p[i].artist);

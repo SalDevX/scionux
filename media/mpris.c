@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 
 #include "devos.h"
 #include "media.h"
@@ -45,6 +46,7 @@ static GDBusConnection *bus;
 static Display *dpy;
 static Window root, owner;
 static Atom statea, requesta, utf8;
+static int runmode;     /* Wayland: the runtime folder's media and media-request */
 static Player *players[DV_MAXPLAYERS];
 static int nplayers, serial;
 static char preferred[128];
@@ -308,8 +310,12 @@ publish(void)
 	if (!published || strcmp(published, s->str)) {
 		g_free(published);
 		published = g_strdup(s->str);
-		XChangeProperty(dpy, root, statea, utf8, 8, PropModeReplace, (unsigned char *)s->str, s->len);
-		XFlush(dpy);
+		if (runmode) {
+			dv_runwrite("media", s->str, s->len);
+		} else {
+			XChangeProperty(dpy, root, statea, utf8, 8, PropModeReplace, (unsigned char *)s->str, s->len);
+			XFlush(dpy);
+		}
 	}
 	g_string_free(s, TRUE);
 }
@@ -552,19 +558,13 @@ request(const char *action, const char *key)
 	}
 }
 
+/* Each line action<TAB>key. */
 static void
-readrequests(void)
+requestlines(char *data)
 {
-	Atom type;
-	int format;
-	unsigned long len, after;
-	unsigned char *data = NULL;
 	char *line, *next, *key;
 
-	if (XGetWindowProperty(dpy, root, requesta, 0, 1 << 16, True, AnyPropertyType, &type, &format, &len, &after,
-	                       &data) != Success || !data)
-		return;
-	for (line = (char *)data; line && *line; line = next) {
+	for (line = data; line && *line; line = next) {
 		if ((next = strchr(line, '\n')))
 			*next++ = '\0';
 		key = strchr(line, '\t');
@@ -573,7 +573,46 @@ readrequests(void)
 		if (*line)
 			request(line, key ? key : "");
 	}
+}
+
+static void
+readrequests(void)
+{
+	Atom type;
+	int format;
+	unsigned long len, after;
+	unsigned char *data = NULL;
+
+	if (XGetWindowProperty(dpy, root, requesta, 0, 1 << 16, True, AnyPropertyType, &type, &format, &len, &after,
+	                       &data) != Success || !data)
+		return;
+	requestlines((char *)data);
 	XFree(data);
+}
+
+/* Under Wayland the requests are lines in the FIFO, each written whole. */
+static gboolean
+fiforead(int fd, GIOCondition cond, gpointer data)
+{
+	static char buf[8192];
+	static size_t have;
+	char *end;
+	ssize_t n;
+
+	while ((n = read(fd, buf + have, sizeof buf - 1 - have)) > 0) {
+		have += n;
+		buf[have] = '\0';
+		if (!(end = strrchr(buf, '\n'))) {
+			if (have == sizeof buf - 1)
+				have = 0; /* a line too long for anyone: dropped */
+			continue;
+		}
+		*end++ = '\0';
+		requestlines(buf);
+		have = strlen(end);
+		memmove(buf, end, have + 1);
+	}
+	return G_SOURCE_CONTINUE;
 }
 
 /* --------------------------------------------------------------- the bus */
@@ -838,6 +877,10 @@ xevent(XEvent *ev, void *data)
 static gboolean
 stop(gpointer data)
 {
+	if (runmode) {
+		dv_runwrite("media", "", 0);
+		exit(0);
+	}
 	XDeleteProperty(dpy, root, statea);
 	XCloseDisplay(dpy);
 	exit(0);
@@ -855,8 +898,22 @@ daemonmain(void)
 {
 	GError *err = NULL;
 	Atom sel;
-	int screen;
+	int screen, fifo;
 
+	if (getenv("WAYLAND_DISPLAY")) {
+		/* one a display, held while it runs; requests through a FIFO */
+		runmode = 1;
+		if (dv_runlock("media") < 0) {
+			fputs("devos-media: a daemon is already running on this display\n", stderr);
+			return 1;
+		}
+		if ((fifo = dv_runfifo("media-request")) < 0) {
+			perror("devos-media: media-request");
+			return 1;
+		}
+		g_unix_fd_add(fifo, G_IO_IN, fiforead, NULL);
+		goto bus;
+	}
 	if (!(dpy = XOpenDisplay(NULL))) {
 		fputs("devos-media: can't open the display\n", stderr);
 		return 1;
@@ -877,6 +934,7 @@ daemonmain(void)
 	XSelectInput(dpy, root, PropertyChangeMask);
 	XDeleteProperty(dpy, root, requesta);
 
+bus:
 	if (!(bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &err))) {
 		fprintf(stderr, "devos-media: no session bus: %s\n", err->message);
 		return 1;
@@ -887,7 +945,8 @@ daemonmain(void)
 	g_dbus_connection_call(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames",
 	                       NULL, G_VARIANT_TYPE("(as)"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, gotnames, NULL);
 	publish();
-	dv_xwatch(dpy, xevent, NULL);
+	if (!runmode)
+		dv_xwatch(dpy, xevent, NULL);
 	g_unix_signal_add(SIGTERM, stop, NULL);
 	g_unix_signal_add(SIGINT, stop, NULL);
 	g_unix_signal_add(SIGHUP, stop, NULL);
