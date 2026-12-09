@@ -11,7 +11,7 @@ button=$2
 # A plugin of the user's (~/.config/devos/bar/plugins/<name>/click), given the
 # button; the bar never names one after a module of its own.
 case $module in
-  menu | clock | media | audio | agents | network | bluetooth | display | battery | nightlight | silence | awake) ;;
+  menu | clock | media | elsewhen | audio | agents | network | bluetooth | display | battery | nightlight | silence | awake) ;;
   *)
     plugin="${XDG_CONFIG_HOME:-$HOME/.config}/devos/bar/plugins/$module"
     [[ $module =~ ^[A-Za-z0-9._-]+$ && -x $plugin/click ]] && cd "$plugin" && exec ./click "$button"
@@ -24,6 +24,10 @@ case $module:$button in
   menu:3) exec devos-ui term ;;
 
   clock:1) exec devos-panel calendar ;;
+  clock:2) exec devos-panel elsewhen ;;
+
+  # The world clock, Omarchy's Elsewhen.
+  elsewhen:1) exec devos-panel elsewhen ;;
 
   # What's playing, as Omarchy's media widget: play or pause, skip, the card.
   media:1) exec devos-media play-pause ;;

@@ -269,6 +269,7 @@ while :; do
     due[$what]=1
   done
   if [[ -n ${due[all]-} ]]; then
+    emit elsewhen $'\U000f01e7' # the world clock (Omarchy's Elsewhen): always there
     audio
     network
     bluetooth

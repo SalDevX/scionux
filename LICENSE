@@ -36,7 +36,9 @@ Parts that come from elsewhere keep their own licences:
   agents/look/theme and agents/look/page (omarchy-agent-look-theme and
   -page, adapted), agents/skills-link and agents/instructions (adapted),
   agents/skills/devos-make-game/ (its SKILL.md and template.html adapted)
-  and agents/skills/devos-diagnose-crash/SKILL.md (adapted): from Omarchy
+  agents/skills/devos-diagnose-crash/SKILL.md (adapted), elsewhen/world.json
+  and elsewhen/greetings.h (generated from Greetings.js; Elsewhen is by
+  Jason Fried): from Omarchy
   (https://github.com/basecamp/omarchy), MIT, see themes/NOTICE.
 - agents/skills/devos-make-game/three.min.js: three.js 0.180
   (https://threejs.org) with its bloom passes, as Omarchy bundles it, MIT.

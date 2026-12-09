@@ -925,7 +925,7 @@ click(int x, unsigned int button)
 		if (button == 3) {
 			altclock = !altclock;
 			needdraw = 1;
-		} else if (button == 1) {
+		} else if (button == 1 || button == 2) {
 			action("clock", button, (r->x0 + r->x1) / 2);
 		}
 		break;

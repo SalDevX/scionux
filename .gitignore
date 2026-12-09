@@ -24,6 +24,7 @@
 /audio/devos-audio
 /bluetooth/devos-bluetooth
 /calendar/devos-calendar
+/elsewhen/devos-elsewhen
 /display/devos-display
 /media/devos-media
 /agents/collectors/__pycache__/

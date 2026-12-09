@@ -19,7 +19,7 @@ ones in step with what's beside them.
 | `picker/` | the theme and background pickers |
 | `mission/` | Mission Control (F3) |
 | `media/` | what's playing: the daemon behind the bar's now-playing button and the media keys, and its card |
-| `network/`, `audio/`, `bluetooth/`, `power/`, `calendar/`, `display/`, `agents/` | the bar's panels, one program each (`--demo` shows invented devices) |
+| `network/`, `audio/`, `bluetooth/`, `power/`, `calendar/`, `display/`, `agents/`, `elsewhen/` | the bar's panels, one program each (`--demo` shows invented devices; `elsewhen` is the world clock, its cities in `~/.config/devos/elsewhen.json`) |
 
 ## The bar
 

@@ -29,7 +29,8 @@ static const struct { const char *symbol, *glyph; } layoutglyphs[] = {
 	{ "><>", "\U000f0536" }, /* floating */
 };
 
-/* The clock: strftime(3) formats; the right button swaps them. */
+/* The clock: strftime(3) formats; the right button swaps them. The left
+ * opens the calendar, the middle the world clock (devos-bar-action). */
 static const char *clockformat    = "%A %H:%M";
 static const char *clockaltformat = "%-d %B W%V %Y";
 
@@ -38,7 +39,7 @@ static const char *clockaltformat = "%-d %B W%V %Y";
  * tray. Clicks on them, and on the menu button and clock, run
  * devos-bar-action <module> <button>. */
 static const char *centermodules[] = { "nightlight", "silence", "awake" };
-static const char *rightmodules[]  = { "agents", "bluetooth", "audio", "network", "display", "battery" };
+static const char *rightmodules[]  = { "elsewhen", "agents", "bluetooth", "audio", "network", "display", "battery" };
 
 /* What's playing (Omarchy's omarchy.media widget, from devos-media's daemon):
  * the play or pause glyph and "title · artist", left of the middle modules.
