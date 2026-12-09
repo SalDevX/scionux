@@ -56,6 +56,12 @@ static double ox, oy, cw;             /* the content's corner and width */
 static double px = -1, py = -1;       /* the pointer, in the window */
 static guint redrawid;
 
+/* Wayland: a surface over the output, the card drawn in its rectangle at
+ * winx, winy, so that a click outside it is seen and closes it */
+static DvWl *wl;
+static DvWsurface *wsurf;
+static int anchorset;
+
 /* what can be pointed at, as drawn last */
 static DvRect profilebox[NPROFILES], chartbox;
 static int cursoron, profileindex = PROFILE_BALANCED, hovered = -1;
@@ -468,10 +474,14 @@ resize(void)
 	cairo_surface_destroy(tmp);
 	if (h != winh) {
 		winh = h;
-		XResizeWindow(dpy, win, width, winh);
-		cairo_xlib_surface_set_size(surface, width, winh);
+		if (!wl) {
+			XResizeWindow(dpy, win, width, winh);
+			cairo_xlib_surface_set_size(surface, width, winh);
+		}
 	}
 }
+
+static gboolean redrawnow(gpointer data);
 
 static void
 draw(void)
@@ -479,6 +489,11 @@ draw(void)
 	cairo_t *cr;
 
 	resize();
+	if (wl && !(surface = dv_wbufferpart(wsurf, winx, winy, width, winh))) {
+		if (!redrawid) /* both buffers on screen: soon */
+			redrawid = g_timeout_add(8, redrawnow, NULL);
+		return;
+	}
 	cr = context(surface);
 	cairo_push_group(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
@@ -508,7 +523,10 @@ draw(void)
 	cairo_paint(cr);
 	cairo_destroy(cr);
 	cairo_surface_flush(surface);
-	XFlush(dpy);
+	if (wl)
+		dv_wpresent(wsurf);
+	else
+		XFlush(dpy);
 }
 
 static gboolean
@@ -597,6 +615,11 @@ refreshtick(gpointer data)
 static void
 quit(void)
 {
+	if (wl) {
+		dv_wdestroy(wsurf);
+		dv_wroundtrip(wl);
+		exit(0);
+	}
 	XUngrabKeyboard(dpy, CurrentTime);
 	XUngrabPointer(dpy, CurrentTime);
 	XFlush(dpy);
@@ -619,13 +642,16 @@ powerchanged(void)
 	}
 	if (!cursoron && pw.profile >= 0)
 		profileindex = pw.profile;
-	if (charging() && !pulseid && win) {
+	if (charging() && !pulseid && (win || wsurf)) {
 		dv_later(&pulsefrom, 0);
 		pulseid = g_timeout_add(50, pulseframe, NULL);
 	}
 	/* pkexec's password dialog takes the keyboard and pointer: let go of
 	 * them while a switch runs, and take them back after */
-	if (win && pw.profilebusy && grabbed) {
+	if (wsurf && pw.profilebusy != !grabbed) {
+		grabbed = !pw.profilebusy;
+		dv_wpanelhold(wsurf, grabbed);
+	} else if (win && pw.profilebusy && grabbed) {
 		XUngrabKeyboard(dpy, CurrentTime);
 		XUngrabPointer(dpy, CurrentTime);
 		XFlush(dpy);
@@ -646,13 +672,9 @@ choose(int i)
 }
 
 static void
-keypress(XKeyEvent *e)
+keyact(KeySym sym)
 {
-	KeySym sym = XLookupKeysym(e, 0);
 	int dx = 0;
-
-	if (dv_xlevelkey(e))
-		return;
 
 	switch (sym) {
 	case XK_Escape:
@@ -681,6 +703,14 @@ keypress(XKeyEvent *e)
 }
 
 static void
+keypress(XKeyEvent *e)
+{
+	if (dv_xlevelkey(e))
+		return;
+	keyact(XLookupKeysym(e, 0));
+}
+
+static void
 motion(double x, double y)
 {
 	int i, was = hovered;
@@ -697,18 +727,18 @@ motion(double x, double y)
 }
 
 static void
-press(XButtonEvent *e)
+press(int x, int y, unsigned int button)
 {
 	int i;
 
-	if (e->x < 0 || e->y < 0 || e->x >= width || e->y >= winh) {
+	if (x < 0 || y < 0 || x >= width || y >= winh) {
 		quit();
 		return;
 	}
-	if (e->button != Button1)
+	if (button != Button1)
 		return;
 	for (i = 0; i < NPROFILES; i++)
-		if (dv_in(profilebox[i], e->x, e->y))
+		if (dv_in(profilebox[i], x, y))
 			choose(i);
 	redraw();
 }
@@ -725,7 +755,7 @@ xevent(XEvent *ev, void *data)
 		keypress(&ev->xkey);
 		break;
 	case ButtonPress:
-		press(&ev->xbutton);
+		press(ev->xbutton.x, ev->xbutton.y, ev->xbutton.button);
 		break;
 	case MotionNotify:
 		motion(ev->xmotion.x, ev->xmotion.y);
@@ -762,6 +792,75 @@ place(void)
 	winy = my + barheight + bargap;
 }
 
+/* ------------------------------------------------------------------ Wayland */
+
+static void
+wconfigure(DvWsurface *s, int w, int h, void *data)
+{
+	int x;
+
+	if (!w || !h)
+		quit(); /* its output went away */
+	if (!anchorset)
+		anchor = w / 2;
+	x = anchor - width / 2;
+	if (x > w - width - edge)
+		x = w - width - edge;
+	if (x < edge)
+		x = edge;
+	winx = x;
+	winy = barheight + bargap;
+	redraw();
+}
+
+static void
+winput(const DvWinput *e, void *data)
+{
+	switch (e->type) {
+	case DV_WKEY:
+		/* the key's own symbol, as XLookupKeysym(e, 0): h and H alike */
+		keyact(e->sym >= 'A' && e->sym <= 'Z' ? e->sym + 32 : e->sym);
+		break;
+	case DV_WPRESS:
+		press((int)floor(e->x) - winx, (int)floor(e->y) - winy, e->button);
+		break;
+	case DV_WENTER:
+	case DV_WMOTION:
+		motion(floor(e->x) - winx, floor(e->y) - winy);
+		break;
+	case DV_WLEAVE:
+		px = py = -1;
+		if (hovered >= 0)
+			hovered = -1, redraw();
+		break;
+	}
+}
+
+static int
+wmain(void)
+{
+	cairo_surface_t *tmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
+	cairo_t *cr;
+
+	ox = oy = DV_POPUPBORDER + DV_POPUPPAD;
+	cw = width - 2 * ox;
+	cr = context(tmp);
+	winh = (int)ceil(layout(cr, 0)) + 2 * (DV_POPUPPAD + DV_POPUPBORDER);
+	cairo_destroy(cr);
+	cairo_surface_destroy(tmp);
+	dv_winput(wl, winput, NULL);
+	dv_wwatch(wl);
+	wsurf = dv_wpanel(wl, "devos-power", wconfigure, NULL);
+	grabbed = 1;
+	g_timeout_add(phrasems, nextphrase, NULL);
+	g_timeout_add(refreshms, refreshtick, NULL);
+	g_unix_signal_add(SIGTERM, stop, NULL);
+	g_unix_signal_add(SIGINT, stop, NULL);
+	powerchanged();
+	g_main_loop_run(g_main_loop_new(NULL, FALSE));
+	return 0;
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -782,6 +881,21 @@ main(int argc, char *argv[])
 			fputs("usage: devos-power [--demo] [x]\n", stderr);
 			return 2;
 		}
+	}
+	if (getenv("WAYLAND_DISPLAY")) {
+		if (!(wl = dv_wopen())) {
+			fputs("devos-power: can't open the Wayland display\n", stderr);
+			return 1;
+		}
+		dv_themedefaults(&theme);
+		dv_themeload(&theme);
+		if (!backend->start()) {
+			fputs("devos-power: UPower isn't answering\n", stderr);
+			return 1;
+		}
+		anchorset = xarg >= 0 || barx;
+		anchor = xarg >= 0 ? xarg : barx ? atoi(barx) : 0;
+		return wmain();
 	}
 	if (!(dpy = XOpenDisplay(NULL))) {
 		fputs("devos-power: can't open the display\n", stderr);
