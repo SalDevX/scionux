@@ -2,7 +2,8 @@
  * wl-pointer: a pointer for testing in a headless dwl, which has none. One
  * virtual pointer (wlr-virtual-pointer) for the whole test, fed lines on
  * stdin, positions on a 1280x720 output (WLR_HEADLESS_OUTPUTS=1's size):
- *   move x y | click x y [button] | scroll x y steps
+ *   move x y | click x y [button] | press x y [button] | release x y [button]
+ *   | scroll x y steps (press, moves and release make a drag)
  * tools/wl-test sets it up behind a FIFO. Never point it at a real session.
  */
 #include <stdio.h>
@@ -59,6 +60,11 @@ int main(int argc, char **argv)
 			zwlr_virtual_pointer_v1_button(p, t + 30, b, 1);
 			zwlr_virtual_pointer_v1_frame(p);
 			zwlr_virtual_pointer_v1_button(p, t + 40, b, 0);
+			zwlr_virtual_pointer_v1_frame(p);
+		} else if (!strcmp(cmd, "press") || !strcmp(cmd, "release")) {
+			b = a == 3 ? BTN_RIGHT : a == 2 ? BTN_MIDDLE : BTN_LEFT;
+			usleep(30000);
+			zwlr_virtual_pointer_v1_button(p, t + 30, b, !strcmp(cmd, "press"));
 			zwlr_virtual_pointer_v1_frame(p);
 		} else if (!strcmp(cmd, "scroll")) {
 			zwlr_virtual_pointer_v1_axis_discrete(p, t + 10, 0, wl_fixed_from_int(15 * a), a);
