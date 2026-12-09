@@ -1,5 +1,7 @@
+#include <fcntl.h>
 #include <limits.h>
 #include <sys/inotify.h>
+#include <sys/stat.h>
 
 /* Taken from https://github.com/djpohly/dwl/issues/466 */
 #define COLOR(hex)    { ((hex >> 24) & 0xFF) / 255.0f, \
@@ -217,6 +219,8 @@ themechanged(int fd, uint32_t mask, void *data)
 	return 0;
 }
 
+static void setuprequests(void *data);
+
 static void
 setuptheme(struct wl_event_loop *loop)
 {
@@ -224,6 +228,8 @@ setuptheme(struct wl_event_loop *loop)
 	char path[PATH_MAX];
 	int fd;
 
+	/* The bar's requests, once the loop runs (see setuprequests below). */
+	wl_event_loop_add_idle(loop, setuprequests, loop);
 	loadtheme();
 	if (!home)
 		return;
@@ -379,6 +385,72 @@ cyclelayout(const Arg *arg)
 	for (i = 0; i < n && &layouts[i] != selmon->lt[selmon->sellt]; i++);
 	next.v = &layouts[(i + n + arg->i) % n];
 	setlayout(&next);
+}
+
+/* Requests from the bar (bar/devos-bar), what dwm takes as client messages
+ * to the root: a line each, "view <tag>" (from 0) or "layout <+1|-1>",
+ * written to the FIFO "request" in the runtime folder,
+ * $XDG_RUNTIME_DIR/devos-<WAYLAND_DISPLAY>/ (lib/run.c). A FIFO rather than
+ * a file so that two clicks close together are both read. The folder's name
+ * is known only once run() has named the socket, after setup(), so this is
+ * an idle callback setuptheme() adds: it runs as the loop starts. */
+static char requestbuf[512];
+static size_t requestlen;
+
+static void
+request(const char *line)
+{
+	unsigned int tag;
+	int dir;
+	Arg a;
+
+	if (sscanf(line, "view %u", &tag) == 1 && tag < TAGCOUNT) {
+		a.ui = 1u << tag;
+		view(&a);
+	} else if (sscanf(line, "layout %d", &dir) == 1) {
+		a.i = dir < 0 ? -1 : +1;
+		cyclelayout(&a);
+	}
+}
+
+static int
+requestread(int fd, uint32_t mask, void *data)
+{
+	ssize_t n;
+	char *nl;
+
+	while ((n = read(fd, requestbuf + requestlen, sizeof(requestbuf) - 1 - requestlen)) > 0) {
+		requestlen += n;
+		requestbuf[requestlen] = '\0';
+		while ((nl = strchr(requestbuf, '\n'))) {
+			*nl = '\0';
+			request(requestbuf);
+			requestlen -= nl + 1 - requestbuf;
+			memmove(requestbuf, nl + 1, requestlen + 1);
+		}
+		if (requestlen == sizeof(requestbuf) - 1)
+			requestlen = 0; /* too long to be a request */
+	}
+	return 0;
+}
+
+static void
+setuprequests(void *data)
+{
+	const char *run = getenv("XDG_RUNTIME_DIR"), *display = getenv("WAYLAND_DISPLAY");
+	char path[PATH_MAX];
+	int fd;
+
+	if (!run || !display || strchr(display, '/'))
+		return;
+	snprintf(path, sizeof(path), "%s/devos-%s", run, display);
+	mkdir(path, 0700);
+	snprintf(path, sizeof(path), "%s/devos-%s/request", run, display);
+	unlink(path);
+	/* Held open for writing too, so it never reads as ended. */
+	if (mkfifo(path, 0600) < 0 || (fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC)) < 0)
+		return;
+	wl_event_loop_add_fd(data, fd, WL_EVENT_READABLE, requestread, NULL);
 }
 
 /* The drop-down console (Omarchy's Quake console): Super + ` brings it down

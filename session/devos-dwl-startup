@@ -25,19 +25,50 @@ setsid -f devos-dwl-idle >/dev/null 2>&1
 setsid -f "$root/lock/devos-lock" --cache "$(devos-background current)" >/dev/null 2>&1
 setsid -f wl-paste --watch cliphist store >/dev/null 2>&1
 setsid -f /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 >/dev/null 2>&1
-setsid -f devos-dwl-status >/dev/null 2>&1
 
-# The bar runs as a coprocess fed with dwl's status. A theme change sends this
-# script USR1 (devos-theme), and the bar restarts in the new colours with
-# the last status replayed.
+# The bar: our own (bar/devos-bar, a layer surface) reading dwl's state from
+# the runtime folder's "bar", which this script writes from dwl's status;
+# without it, dwlb as a coprocess fed with the status itself, a theme change
+# (USR1, from devos-theme) restarting it in the new colours with the last
+# status replayed, and devos-dwl-status writing its text.
 echo $$ >"$XDG_RUNTIME_DIR/devos-dwl-startup.pid"
 declare -A last appid
 outputs=()
 fields=(title appid fullscreen floating selmon tags layout)
 focused="$XDG_RUNTIME_DIR/devos-dwl-focused"
+rundir="$XDG_RUNTIME_DIR/devos-$WAYLAND_DISPLAY"
+mkdir -p -m 700 "$rundir"
+ourbar=0
+[[ -x $root/bar/devos-bar ]] && ourbar=1
+
+# The selected output's tags as _DEVOS_BAR_STATE's five numbers (bar on,
+# occupied, urgent, in view, fullscreen), then the layout's symbol (the
+# monocle's window count read as monocle), replaced whole when it changes.
+laststate=""
+write_state() {
+  local output sel="" occ view _sel urg text layout
+  for output in "${outputs[@]}"; do
+    [[ ${last[$output.selmon]-} == 1 ]] && sel=$output
+  done
+  [[ -n $sel ]] || sel=${outputs[0]-}
+  [[ -n $sel ]] || return
+  read -r occ view _sel urg <<<"${last[$sel.tags]:-0 1 0 0}"
+  layout=${last[$sel.layout]-}
+  [[ $layout =~ ^\[[0-9]+\]$ ]] && layout='[M]'
+  text="1 $occ $urg $view ${last[$sel.fullscreen]:-0}"$'\n'"$layout"
+  [[ $text == "$laststate" ]] && return
+  laststate=$text
+  printf '%s\n' "$text" >"$rundir/.bar.tmp" && mv -f "$rundir/.bar.tmp" "$rundir/bar"
+}
 
 start_bar() {
   local args output field
+  if (( ourbar )); then
+    [[ -n ${BAR_PID:-} ]] && return # it follows the theme itself
+    "$root/bar/devos-bar" </dev/null >/dev/null 2>&1 &
+    BAR_PID=$!
+    return
+  fi
   mapfile -t args <"$theme/dwlb.args"
   if [[ -n ${BAR_PID:-} ]]; then
     eval "exec ${BAR[1]}>&-"
@@ -52,6 +83,7 @@ start_bar() {
   done
   (sleep 1; devos-dwl-status refresh) &
 }
+(( ourbar )) || setsid -f devos-dwl-status >/dev/null 2>&1
 
 restart=0
 trap 'restart=1' USR1
@@ -75,5 +107,11 @@ while true; do
     appid) appid[$output]=$value ;;
     selmon) [[ $value == "1" ]] && printf '%s' "${appid[$output]}" >"$focused" ;;
   esac
-  printf '%s\n' "$line" >&"${BAR[1]}" 2>/dev/null
+  if (( ourbar )); then
+    # dwl prints its status in a burst: write once it has all come.
+    read -t 0 || write_state
+  else
+    printf '%s\n' "$line" >&"${BAR[1]}" 2>/dev/null
+  fi
 done
+[[ -n ${BAR_PID:-} ]] && (( ourbar )) && kill "$BAR_PID" 2>/dev/null

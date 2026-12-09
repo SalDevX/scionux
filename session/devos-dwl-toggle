@@ -48,3 +48,6 @@ case ${1:-menu} in
     esac
     ;;
 esac
+
+# The bar shows which toggles are on.
+devos-bar-status refresh

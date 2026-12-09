@@ -6,11 +6,13 @@
 # send USR1 (devos-bar-status refresh). The glyphs are Omarchy's.
 #   devos-bar-status [refresh]
 
+# One a display: under Wayland the pid file is named after it.
+pidname=devos-bar-status${WAYLAND_DISPLAY:+-$WAYLAND_DISPLAY}
 if [[ $1 == "refresh" ]]; then
-  exec devos-signal devos-bar-status
+  exec devos-signal devos-bar-status "$pidname"
 fi
 
-echo $$ >"$XDG_RUNTIME_DIR/devos-bar-status.pid"
+echo $$ >"$XDG_RUNTIME_DIR/$pidname.pid"
 
 declare -A shown
 emit() {
@@ -84,7 +86,11 @@ bluetooth() {
 # Omarchy's display button: one screen, or two when another is connected.
 display() {
   local n
-  n=$(xrandr --listactivemonitors 2>/dev/null | sed -n 's/^Monitors: //p')
+  if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+    n=$(grep -lx connected /sys/class/drm/card*-*/status 2>/dev/null | wc -l)
+  else
+    n=$(xrandr --listactivemonitors 2>/dev/null | sed -n 's/^Monitors: //p')
+  fi
   if (( ${n:-1} > 1 )); then
     emit display $'\U000f037a'
   else
@@ -130,7 +136,8 @@ toggles() {
   else
     emit silence ""
   fi
-  if pgrep -u "$USER" -x xss-lock >/dev/null; then
+  # What locks on idle: xss-lock on X, swayidle under dwl.
+  if pgrep -u "$USER" -x "$([[ -n ${WAYLAND_DISPLAY:-} ]] && echo swayidle || echo xss-lock)" >/dev/null; then
     emit awake ""
   else
     emit awake $''
