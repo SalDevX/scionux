@@ -22,6 +22,6 @@ case $1 in
   cut) send x ;;
   all) send a ;;
   history)
-    choice="$(cliphist list | fuzzel --dmenu -p "Clipboard: ")" && cliphist decode <<<"$choice" | wl-copy
+    choice="$(cliphist list | devos-ui menu "Clipboard:" --plain)" && cliphist decode <<<"$choice" | wl-copy
     ;;
 esac

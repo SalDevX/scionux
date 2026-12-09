@@ -508,7 +508,7 @@ toggleconsole(const Arg *arg)
 
 /* commands */
 static const char *termcmd[]    = { "foot", NULL };
-static const char *menucmd[]    = { "fuzzel", NULL };
+static const char *menucmd[]    = { "devos-ui", "run", NULL }; /* devos-menu, or fuzzel */
 static const char *browsercmd[] = { "brave", NULL };
 static const char *privatecmd[] = { "brave", "--incognito", NULL };
 static const char *filescmd[]   = { "thunar", NULL };

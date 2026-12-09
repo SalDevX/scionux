@@ -61,7 +61,7 @@ case ${1:-menu} in
   text) text ;;
   menu)
     choice="$(printf '%s\n' "Screenshot region" "Screenshot screen" "Screenshot and edit" \
-      "Record region" "Record region without audio" "Stop recording" "Pick a colour" "Copy text from region" | fuzzel --dmenu -p "Capture: ")"
+      "Record region" "Record region without audio" "Stop recording" "Pick a colour" "Copy text from region" | devos-ui menu "Capture:")"
     case $choice in
       "Screenshot region") screenshot region ;;
       "Screenshot screen") screenshot screen ;;

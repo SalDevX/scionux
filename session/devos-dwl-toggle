@@ -40,7 +40,7 @@ case ${1:-menu} in
   silence) silence ;;
   menu)
     choice="$(printf '%s\n' "Nightlight ($(state gammastep))" "Locking on idle ($(state swayidle))" \
-      "Silence notifications" | fuzzel --dmenu -p "Toggle: ")"
+      "Silence notifications" | devos-ui menu "Toggle:")"
     case $choice in
       Nightlight*) nightlight ;;
       "Locking on idle"*) idle ;;
