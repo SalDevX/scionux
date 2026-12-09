@@ -31,7 +31,13 @@ setsid -f wl-paste --watch cliphist store >/dev/null 2>&1
 # as the dwm session does.
 { devos-background list; find "$root/themes" "$HOME/.config/devos/themes" -name preview.png 2>/dev/null; } \
   | setsid -f nice -n 19 "$root/picker/devos-picker" --cache >/dev/null 2>&1
-setsid -f /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 >/dev/null 2>&1
+# The polkit dialog: our own (polkit/, a layer surface), polkit-gnome's if it
+# isn't built.
+if [[ -x $root/polkit/devos-polkit ]]; then
+  setsid -f "$root/polkit/devos-polkit" >/dev/null 2>&1
+else
+  setsid -f /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 >/dev/null 2>&1
+fi
 
 # The bar: our own (bar/devos-bar, a layer surface) reading dwl's state from
 # the runtime folder's "bar", which this script writes from dwl's status;
