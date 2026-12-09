@@ -283,7 +283,8 @@ enum { DV_WKEYNONE, DV_WKEYEXCLUSIVE, DV_WKEYONDEMAND };
 /* What the seat sends, for the surface it's on (keys for whichever has the
  * keyboard). Buttons are numbered as X's: 1 left, 2 middle, 3 right, 4 and 5
  * the wheel up and down, 6 and 7 sideways; keys come with X's keysym values
- * (XKB_KEY_* are XK_*) and their text. No key repeat yet. */
+ * (XKB_KEY_* are XK_*) and their text. A key held repeats, at the
+ * compositor's rate and delay. */
 enum { DV_WENTER, DV_WLEAVE, DV_WMOTION, DV_WPRESS, DV_WRELEASE, DV_WKEY };
 enum { DV_WSHIFT = 1, DV_WCTRL = 4, DV_WALT = 8, DV_WSUPER = 64 };   /* X's masks */
 enum { DV_WCURSORDEFAULT, DV_WCURSORHAND, DV_WCURSORTEXT, DV_WCURSORMOVE };

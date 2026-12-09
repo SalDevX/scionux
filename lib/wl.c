@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/timerfd.h>
 #include <unistd.h>
 
 #include <glib.h>
@@ -51,6 +52,10 @@ struct DvWl {
 	struct xkb_keymap *keymap;
 	struct xkb_state *xkbstate;
 	DvWsurface *pointerin;          /* the surface under the pointer */
+	/* Key repeat, which a Wayland client does itself: the key held, and a
+	 * timer at the compositor's delay and rate. */
+	int repeatfd, rate, delay;
+	uint32_t repeatcode;
 	double px, py;
 	void (*input)(const DvWinput *e, void *data);
 	void *inputdata;
@@ -342,20 +347,75 @@ keymap(void *data, struct wl_keyboard *k, uint32_t format, int fd, uint32_t size
 }
 
 static void keyenter(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *keys) {}
-static void keyleave(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) {}
+static void setrepeat(DvWl *wl, int ms, int every);
+
+static void
+keyleave(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s)
+{
+	DvWl *wl = data;
+
+	wl->repeatcode = 0;
+	setrepeat(wl, 0, 0);
+}
+
+static void
+sendkey(DvWl *wl, uint32_t code)
+{
+	DvWinput e = { .type = DV_WKEY };
+
+	e.sym = xkb_state_key_get_one_sym(wl->xkbstate, code + 8);
+	xkb_state_key_get_utf8(wl->xkbstate, code + 8, e.text, sizeof e.text);
+	e.mods = mods(wl);
+	emit(wl, &e);
+}
+
+static void
+setrepeat(DvWl *wl, int ms, int every)
+{
+	struct itimerspec t = { 0 };
+
+	if (wl->repeatfd < 0)
+		return;
+	t.it_value.tv_sec = ms / 1000;
+	t.it_value.tv_nsec = ms % 1000 * 1000000L;
+	t.it_interval.tv_sec = every / 1000;
+	t.it_interval.tv_nsec = every % 1000 * 1000000L;
+	timerfd_settime(wl->repeatfd, 0, &t, NULL);
+}
 
 static void
 key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t time, uint32_t code, uint32_t state)
 {
 	DvWl *wl = data;
-	DvWinput e = { .type = DV_WKEY };
 
-	if (!wl->xkbstate || state != WL_KEYBOARD_KEY_STATE_PRESSED)
+	if (!wl->xkbstate)
 		return;
-	e.sym = xkb_state_key_get_one_sym(wl->xkbstate, code + 8);
-	xkb_state_key_get_utf8(wl->xkbstate, code + 8, e.text, sizeof e.text);
-	e.mods = mods(wl);
-	emit(wl, &e);
+	if (state != WL_KEYBOARD_KEY_STATE_PRESSED) {
+		if (code == wl->repeatcode) {
+			wl->repeatcode = 0;
+			setrepeat(wl, 0, 0);
+		}
+		return;
+	}
+	if (wl->rate > 0 && xkb_keymap_key_repeats(wl->keymap, code + 8)) {
+		wl->repeatcode = code;
+		setrepeat(wl, wl->delay, 1000 / wl->rate > 0 ? 1000 / wl->rate : 1);
+	} else if (wl->repeatcode) {
+		wl->repeatcode = 0;
+		setrepeat(wl, 0, 0);
+	}
+	sendkey(wl, code);
+}
+
+/* The repeat timer has run out: the key held, once more (however many
+ * times it ran out meanwhile: a slow client doesn't catch up in a rush). */
+static void
+repeatfire(DvWl *wl)
+{
+	uint64_t n;
+
+	if (read(wl->repeatfd, &n, sizeof n) == sizeof n && wl->repeatcode && wl->xkbstate)
+		sendkey(wl, wl->repeatcode);
 }
 
 static void
@@ -368,7 +428,14 @@ keymods(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t depressed, 
 		xkb_state_update_mask(wl->xkbstate, depressed, latched, locked, 0, 0, group);
 }
 
-static void keyrepeat(void *data, struct wl_keyboard *k, int32_t rate, int32_t delay) {}
+static void
+keyrepeat(void *data, struct wl_keyboard *k, int32_t rate, int32_t delay)
+{
+	DvWl *wl = data;
+
+	wl->rate = rate;
+	wl->delay = delay;
+}
 
 static const struct wl_keyboard_listener keyboardlistener = { keymap, keyenter, keyleave, key, keymods, keyrepeat };
 
@@ -421,6 +488,9 @@ dv_wopen(void)
 		return NULL;
 	}
 	wl->xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	wl->repeatfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+	wl->rate = 25;          /* until the compositor says */
+	wl->delay = 600;
 	wl->registry = wl_display_get_registry(wl->display);
 	wl_registry_add_listener(wl->registry, &registrylistener, wl);
 	/* The globals, then the seat's capabilities and keymap. */
@@ -439,6 +509,8 @@ dv_wclose(DvWl *wl)
 {
 	if (!wl)
 		return;
+	if (wl->repeatfd >= 0)
+		close(wl->repeatfd);
 	if (wl->shapedevice)
 		wp_cursor_shape_device_v1_destroy(wl->shapedevice);
 	if (wl->pointer)
@@ -473,7 +545,7 @@ dv_wclose(DvWl *wl)
 int
 dv_wpoll(DvWl *wl, struct pollfd *more, int nmore, int timeout)
 {
-	struct pollfd pfd[9];
+	struct pollfd pfd[10];
 	int i, n;
 
 	if (nmore > 8)
@@ -491,7 +563,8 @@ dv_wpoll(DvWl *wl, struct pollfd *more, int nmore, int timeout)
 		pfd[i + 1] = more[i];
 		pfd[i + 1].revents = 0;
 	}
-	n = poll(pfd, nmore + 1, timeout);
+	pfd[nmore + 1] = (struct pollfd){ .fd = wl->repeatfd, .events = POLLIN };
+	n = poll(pfd, nmore + 2, timeout);
 	if (n > 0 && pfd[0].revents & POLLIN) {
 		if (wl_display_read_events(wl->display) < 0)
 			return -1;
@@ -504,6 +577,8 @@ dv_wpoll(DvWl *wl, struct pollfd *more, int nmore, int timeout)
 		return -1;
 	if (n > 0 && pfd[0].revents & (POLLERR | POLLHUP))
 		return -1;
+	if (n > 0 && pfd[nmore + 1].revents & POLLIN)
+		repeatfire(wl);
 	for (i = 0; i < nmore; i++)
 		more[i].revents = n > 0 ? pfd[i + 1].revents : 0;
 	return n < 0 ? 0 : n;
@@ -514,7 +589,7 @@ dv_wpoll(DvWl *wl, struct pollfd *more, int nmore, int timeout)
  * compositor gone ends the program, as Xlib's default does. */
 typedef struct {
 	GSource source;
-	GPollFD fd;
+	GPollFD fd, repeat;
 	DvWl *wl;
 	int reading;
 } Watch;
@@ -543,6 +618,8 @@ watchcheck(GSource *source)
 {
 	Watch *w = (Watch *)source;
 
+	if (w->repeat.revents & G_IO_IN)
+		return TRUE; /* a key held, whatever the connection says */
 	if (!w->reading)
 		return FALSE;
 	w->reading = 0;
@@ -559,10 +636,16 @@ watchdispatch(GSource *source, GSourceFunc cb, gpointer data)
 {
 	Watch *w = (Watch *)source;
 
+	if (w->reading) { /* here only for the repeat: the read stays prepared */
+		wl_display_cancel_read(w->wl->display);
+		w->reading = 0;
+	}
 	if (wl_display_dispatch_pending(w->wl->display) < 0 || w->fd.revents & (G_IO_ERR | G_IO_HUP)) {
 		fputs("libdevos: lost the compositor\n", stderr);
 		exit(1);
 	}
+	if (w->repeat.revents & G_IO_IN)
+		repeatfire(w->wl);
 	wl_display_flush(w->wl->display);
 	return G_SOURCE_CONTINUE;
 }
@@ -579,6 +662,11 @@ dv_wwatch(DvWl *wl)
 	w->fd.fd = wl_display_get_fd(wl->display);
 	w->fd.events = G_IO_IN | G_IO_ERR | G_IO_HUP;
 	g_source_add_poll(&w->source, &w->fd);
+	if (wl->repeatfd >= 0) {
+		w->repeat.fd = wl->repeatfd;
+		w->repeat.events = G_IO_IN;
+		g_source_add_poll(&w->source, &w->repeat);
+	}
 	id = g_source_attach(&w->source, NULL);
 	g_source_unref(&w->source);
 	return id;
