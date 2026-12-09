@@ -5,7 +5,7 @@
 DEVOSDIR := $(dir $(lastword $(MAKEFILE_LIST)))
 DEVOS    := $(DEVOSDIR)libdevos.a $(DEVOSDIR)devos.h
 CFLAGS   += -I$(DEVOSDIR)
-LDLIBS   := $(DEVOSDIR)libdevos.a $(LDLIBS) $(shell pkg-config --libs x11 xext xinerama pangocairo wayland-client) -lm
+LDLIBS   := $(DEVOSDIR)libdevos.a $(LDLIBS) $(shell pkg-config --libs x11 xext xinerama pangocairo wayland-client xkbcommon) -lm
 
 $(DEVOSDIR)libdevos.a: FORCE
 	$(MAKE) -C $(DEVOSDIR)

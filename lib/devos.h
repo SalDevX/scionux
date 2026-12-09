@@ -280,9 +280,33 @@ enum { DV_WBACKGROUND, DV_WBOTTOM, DV_WTOP, DV_WOVERLAY };
 enum { DV_WANCHORTOP = 1, DV_WANCHORBOTTOM = 2, DV_WANCHORLEFT = 4, DV_WANCHORRIGHT = 8 };
 enum { DV_WKEYNONE, DV_WKEYEXCLUSIVE, DV_WKEYONDEMAND };
 
+/* What the seat sends, for the surface it's on (keys for whichever has the
+ * keyboard). Buttons are numbered as X's: 1 left, 2 middle, 3 right, 4 and 5
+ * the wheel up and down, 6 and 7 sideways; keys come with X's keysym values
+ * (XKB_KEY_* are XK_*) and their text. No key repeat yet. */
+enum { DV_WENTER, DV_WLEAVE, DV_WMOTION, DV_WPRESS, DV_WRELEASE, DV_WKEY };
+enum { DV_WSHIFT = 1, DV_WCTRL = 4, DV_WALT = 8, DV_WSUPER = 64 };   /* X's masks */
+enum { DV_WCURSORDEFAULT, DV_WCURSORHAND, DV_WCURSORTEXT, DV_WCURSORMOVE };
+typedef struct {
+	int type;
+	DvWsurface *surface;
+	double x, y;
+	int button;
+	unsigned int sym;
+	char text[16];
+	unsigned int mods;
+} DvWinput;
+
 /* Connects to the compositor; NULL without one or without a layer shell. */
 DvWl *dv_wopen(void);
 void dv_wclose(DvWl *wl);
+
+/* Runs the connection from GLib's main loop (dv_xwatch's counterpart);
+ * input goes to fn. Returns the source's id. dv_wflush sends what's pending
+ * at once, for a program about to block. */
+unsigned int dv_wwatch(DvWl *wl);
+void dv_winput(DvWl *wl, void (*fn)(const DvWinput *e, void *data), void *data);
+void dv_wflush(DvWl *wl);
 
 /* Sends what's pending, waits up to timeout ms (-1 for ever) for the
  * compositor or one of more's descriptors, and runs what came. more's
@@ -306,6 +330,10 @@ void dv_wexclusive(DvWsurface *s, int zone);
 void dv_wkeyboard(DvWsurface *s, int mode);
 /* Takes the surface out of input: clicks go through to what's below. */
 void dv_wpassthrough(DvWsurface *s);
+/* Only the n rectangles (x, y, w, h each) take input; on the next commit. */
+void dv_wregion(DvWsurface *s, const int *rects, int n);
+/* The pointer's shape over the surface (cursor-shape-v1), from its next entry. */
+void dv_wcursor(DvWsurface *s, int shape);
 void dv_wcommit(DvWsurface *s);
 int dv_wconfigured(DvWsurface *s);
 

@@ -14,8 +14,12 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include <glib.h>
+#include <linux/input-event-codes.h>
 #include <wayland-client.h>
+#include <xkbcommon/xkbcommon.h>
 
+#include "cursor-shape-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "devos.h"
 
@@ -25,6 +29,20 @@ struct DvWl {
 	struct wl_compositor *compositor;
 	struct wl_shm *shm;
 	struct zwlr_layer_shell_v1 *layershell;
+	struct wp_cursor_shape_manager_v1 *shapes;
+
+	/* The seat: one pointer and one keyboard, as dwl has. */
+	struct wl_seat *seat;
+	struct wl_pointer *pointer;
+	struct wl_keyboard *keyboard;
+	struct wp_cursor_shape_device_v1 *shapedevice;
+	struct xkb_context *xkb;
+	struct xkb_keymap *keymap;
+	struct xkb_state *xkbstate;
+	DvWsurface *pointerin;          /* the surface under the pointer */
+	double px, py;
+	void (*input)(const DvWinput *e, void *data);
+	void *inputdata;
 };
 
 typedef struct {
@@ -41,12 +59,15 @@ struct DvWsurface {
 	struct zwlr_layer_surface_v1 *layer;
 	int w, h, configured, closed;
 	int reqw, reqh;         /* asked for; w and h are what was configured */
+	int cursor;             /* a DV_WCURSOR* shape */
 	Buffer buf[2], *current;
 	void (*configure)(DvWsurface *s, int w, int h, void *data);
 	void *data;
 };
 
 /* ----------------------------------------------------------- the globals */
+
+static const struct wl_seat_listener seatlistener;
 
 static void
 global(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
@@ -59,6 +80,12 @@ global(void *data, struct wl_registry *registry, uint32_t name, const char *inte
 		wl->shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
 	else if (!strcmp(interface, zwlr_layer_shell_v1_interface.name))
 		wl->layershell = wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, version < 4 ? version : 4);
+	else if (!strcmp(interface, wp_cursor_shape_manager_v1_interface.name))
+		wl->shapes = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
+	else if (!strcmp(interface, wl_seat_interface.name) && !wl->seat) {
+		wl->seat = wl_registry_bind(registry, name, &wl_seat_interface, version < 7 ? version : 7);
+		wl_seat_add_listener(wl->seat, &seatlistener, wl);
+	}
 }
 
 static void
@@ -67,6 +94,248 @@ globalremove(void *data, struct wl_registry *registry, uint32_t name)
 }
 
 static const struct wl_registry_listener registrylistener = { global, globalremove };
+
+/* ----------------------------------------------------------------- input */
+
+static void
+emit(DvWl *wl, DvWinput *e)
+{
+	if (wl->input)
+		wl->input(e, wl->inputdata);
+}
+
+static unsigned int
+mods(DvWl *wl)
+{
+	unsigned int m = 0;
+
+	if (!wl->xkbstate)
+		return 0;
+	if (xkb_state_mod_name_is_active(wl->xkbstate, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0)
+		m |= DV_WSHIFT;
+	if (xkb_state_mod_name_is_active(wl->xkbstate, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0)
+		m |= DV_WCTRL;
+	if (xkb_state_mod_name_is_active(wl->xkbstate, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0)
+		m |= DV_WALT;
+	if (xkb_state_mod_name_is_active(wl->xkbstate, XKB_MOD_NAME_LOGO, XKB_STATE_MODS_EFFECTIVE) > 0)
+		m |= DV_WSUPER;
+	return m;
+}
+
+static const int shapes[] = {
+	[DV_WCURSORDEFAULT] = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT,
+	[DV_WCURSORHAND]    = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER,
+	[DV_WCURSORTEXT]    = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT,
+	[DV_WCURSORMOVE]    = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_MOVE,
+};
+
+static void
+pointerenter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y)
+{
+	DvWl *wl = data;
+	DvWsurface *s = surface ? wl_surface_get_user_data(surface) : NULL;
+
+	if (!s)
+		return;
+	wl->pointerin = s;
+	wl->px = wl_fixed_to_double(x);
+	wl->py = wl_fixed_to_double(y);
+	if (wl->shapedevice)
+		wp_cursor_shape_device_v1_set_shape(wl->shapedevice, serial, shapes[s->cursor]);
+	emit(wl, &(DvWinput){ .type = DV_WENTER, .surface = s, .x = wl->px, .y = wl->py, .mods = mods(wl) });
+}
+
+static void
+pointerleave(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *surface)
+{
+	DvWl *wl = data;
+	DvWsurface *s = wl->pointerin;
+
+	wl->pointerin = NULL;
+	if (s)
+		emit(wl, &(DvWinput){ .type = DV_WLEAVE, .surface = s, .x = wl->px, .y = wl->py });
+}
+
+static void
+pointermotion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x, wl_fixed_t y)
+{
+	DvWl *wl = data;
+
+	wl->px = wl_fixed_to_double(x);
+	wl->py = wl_fixed_to_double(y);
+	if (wl->pointerin)
+		emit(wl, &(DvWinput){ .type = DV_WMOTION, .surface = wl->pointerin, .x = wl->px, .y = wl->py,
+		                      .mods = mods(wl) });
+}
+
+/* Buttons numbered as X numbers them, so a program's handling carries over. */
+static void
+pointerbutton(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button, uint32_t state)
+{
+	DvWl *wl = data;
+	int b;
+
+	switch (button) {
+	case BTN_LEFT:   b = 1; break;
+	case BTN_MIDDLE: b = 2; break;
+	case BTN_RIGHT:  b = 3; break;
+	case BTN_SIDE:   b = 8; break;
+	case BTN_EXTRA:  b = 9; break;
+	default: return;
+	}
+	if (wl->pointerin)
+		emit(wl, &(DvWinput){ .type = state == WL_POINTER_BUTTON_STATE_PRESSED ? DV_WPRESS : DV_WRELEASE,
+		                      .surface = wl->pointerin, .x = wl->px, .y = wl->py, .button = b, .mods = mods(wl) });
+}
+
+/* The wheel as X's buttons 4 to 7: a press per notch (axis_discrete), or
+ * per 10 units of a smooth scroll that sends none. */
+static void
+wheel(DvWl *wl, uint32_t axis, int steps)
+{
+	int b = axis == WL_POINTER_AXIS_VERTICAL_SCROLL ? (steps < 0 ? 4 : 5) : (steps < 0 ? 6 : 7), i;
+
+	for (i = 0; i < abs(steps) && wl->pointerin; i++)
+		emit(wl, &(DvWinput){ .type = DV_WPRESS, .surface = wl->pointerin, .x = wl->px, .y = wl->py,
+		                      .button = b, .mods = mods(wl) });
+}
+
+static double axisrest[2];
+static int axisdiscrete;
+
+static void
+pointeraxis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value)
+{
+	DvWl *wl = data;
+	int steps;
+
+	if (axis > 1 || axisdiscrete)
+		return;
+	axisrest[axis] += wl_fixed_to_double(value);
+	steps = (int)(axisrest[axis] / 10);
+	axisrest[axis] -= steps * 10;
+	if (steps)
+		wheel(wl, axis, steps);
+}
+
+static void
+pointerframe(void *data, struct wl_pointer *p)
+{
+	axisdiscrete = 0;
+}
+
+static void pointersource(void *data, struct wl_pointer *p, uint32_t source) {}
+static void pointerstop(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis)
+{
+	if (axis <= 1)
+		axisrest[axis] = 0;
+}
+
+static void
+pointerdiscrete(void *data, struct wl_pointer *p, uint32_t axis, int32_t discrete)
+{
+	axisdiscrete = 1;
+	if (discrete)
+		wheel(data, axis, discrete);
+}
+
+/* Bound at version 7 at most: none of the later events come. */
+static const struct wl_pointer_listener pointerlistener = {
+	.enter = pointerenter, .leave = pointerleave, .motion = pointermotion, .button = pointerbutton,
+	.axis = pointeraxis, .frame = pointerframe, .axis_source = pointersource, .axis_stop = pointerstop,
+	.axis_discrete = pointerdiscrete,
+};
+
+static void
+keymap(void *data, struct wl_keyboard *k, uint32_t format, int fd, uint32_t size)
+{
+	DvWl *wl = data;
+	char *map;
+
+	if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 ||
+	    (map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0)) == MAP_FAILED) {
+		close(fd);
+		return;
+	}
+	if (wl->xkbstate)
+		xkb_state_unref(wl->xkbstate);
+	if (wl->keymap)
+		xkb_keymap_unref(wl->keymap);
+	wl->keymap = xkb_keymap_new_from_string(wl->xkb, map, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+	wl->xkbstate = wl->keymap ? xkb_state_new(wl->keymap) : NULL;
+	munmap(map, size);
+	close(fd);
+}
+
+static void keyenter(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *keys) {}
+static void keyleave(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) {}
+
+static void
+key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t time, uint32_t code, uint32_t state)
+{
+	DvWl *wl = data;
+	DvWinput e = { .type = DV_WKEY };
+
+	if (!wl->xkbstate || state != WL_KEYBOARD_KEY_STATE_PRESSED)
+		return;
+	e.sym = xkb_state_key_get_one_sym(wl->xkbstate, code + 8);
+	xkb_state_key_get_utf8(wl->xkbstate, code + 8, e.text, sizeof e.text);
+	e.mods = mods(wl);
+	emit(wl, &e);
+}
+
+static void
+keymods(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t depressed, uint32_t latched,
+        uint32_t locked, uint32_t group)
+{
+	DvWl *wl = data;
+
+	if (wl->xkbstate)
+		xkb_state_update_mask(wl->xkbstate, depressed, latched, locked, 0, 0, group);
+}
+
+static void keyrepeat(void *data, struct wl_keyboard *k, int32_t rate, int32_t delay) {}
+
+static const struct wl_keyboard_listener keyboardlistener = { keymap, keyenter, keyleave, key, keymods, keyrepeat };
+
+static void
+seatcaps(void *data, struct wl_seat *seat, uint32_t caps)
+{
+	DvWl *wl = data;
+
+	if (caps & WL_SEAT_CAPABILITY_POINTER && !wl->pointer) {
+		wl->pointer = wl_seat_get_pointer(seat);
+		wl_pointer_add_listener(wl->pointer, &pointerlistener, wl);
+		if (wl->shapes)
+			wl->shapedevice = wp_cursor_shape_manager_v1_get_pointer(wl->shapes, wl->pointer);
+	} else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && wl->pointer) {
+		if (wl->shapedevice)
+			wp_cursor_shape_device_v1_destroy(wl->shapedevice);
+		wl->shapedevice = NULL;
+		wl_pointer_release(wl->pointer);
+		wl->pointer = NULL;
+		wl->pointerin = NULL;
+	}
+	if (caps & WL_SEAT_CAPABILITY_KEYBOARD && !wl->keyboard) {
+		wl->keyboard = wl_seat_get_keyboard(seat);
+		wl_keyboard_add_listener(wl->keyboard, &keyboardlistener, wl);
+	} else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && wl->keyboard) {
+		wl_keyboard_release(wl->keyboard);
+		wl->keyboard = NULL;
+	}
+}
+
+static void seatname(void *data, struct wl_seat *seat, const char *name) {}
+
+static const struct wl_seat_listener seatlistener = { seatcaps, seatname };
+
+void
+dv_winput(DvWl *wl, void (*fn)(const DvWinput *e, void *data), void *data)
+{
+	wl->input = fn;
+	wl->inputdata = data;
+}
+
 
 DvWl *
 dv_wopen(void)
@@ -77,8 +346,11 @@ dv_wopen(void)
 		free(wl);
 		return NULL;
 	}
+	wl->xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	wl->registry = wl_display_get_registry(wl->display);
 	wl_registry_add_listener(wl->registry, &registrylistener, wl);
+	/* The globals, then the seat's capabilities and keymap. */
+	wl_display_roundtrip(wl->display);
 	wl_display_roundtrip(wl->display);
 	if (!wl->compositor || !wl->shm || !wl->layershell) {
 		fputs("libdevos: the compositor has no layer shell\n", stderr);
@@ -93,6 +365,22 @@ dv_wclose(DvWl *wl)
 {
 	if (!wl)
 		return;
+	if (wl->shapedevice)
+		wp_cursor_shape_device_v1_destroy(wl->shapedevice);
+	if (wl->pointer)
+		wl_pointer_release(wl->pointer);
+	if (wl->keyboard)
+		wl_keyboard_release(wl->keyboard);
+	if (wl->seat)
+		wl_seat_release(wl->seat);
+	if (wl->xkbstate)
+		xkb_state_unref(wl->xkbstate);
+	if (wl->keymap)
+		xkb_keymap_unref(wl->keymap);
+	if (wl->xkb)
+		xkb_context_unref(wl->xkb);
+	if (wl->shapes)
+		wp_cursor_shape_manager_v1_destroy(wl->shapes);
 	if (wl->layershell)
 		zwlr_layer_shell_v1_destroy(wl->layershell);
 	if (wl->shm)
@@ -141,6 +429,87 @@ dv_wpoll(DvWl *wl, struct pollfd *more, int nmore, int timeout)
 	for (i = 0; i < nmore; i++)
 		more[i].revents = n > 0 ? pfd[i + 1].revents : 0;
 	return n < 0 ? 0 : n;
+}
+
+/* A GLib source for the connection, as GDK's Wayland one: before each wait
+ * it runs what's queued and flushes, and reads only once poll says so. The
+ * compositor gone ends the program, as Xlib's default does. */
+typedef struct {
+	GSource source;
+	GPollFD fd;
+	DvWl *wl;
+	int reading;
+} Watch;
+
+static gboolean
+watchprepare(GSource *source, gint *timeout)
+{
+	Watch *w = (Watch *)source;
+
+	*timeout = -1;
+	if (w->reading)
+		return FALSE;
+	if (wl_display_prepare_read(w->wl->display) != 0)
+		return TRUE;
+	w->reading = 1;
+	if (wl_display_flush(w->wl->display) < 0 && errno != EAGAIN) {
+		wl_display_cancel_read(w->wl->display);
+		w->reading = 0;
+		return TRUE;
+	}
+	return FALSE;
+}
+
+static gboolean
+watchcheck(GSource *source)
+{
+	Watch *w = (Watch *)source;
+
+	if (!w->reading)
+		return FALSE;
+	w->reading = 0;
+	if (w->fd.revents & G_IO_IN) {
+		wl_display_read_events(w->wl->display);   /* an error shows in dispatch */
+		return TRUE;
+	}
+	wl_display_cancel_read(w->wl->display);
+	return (w->fd.revents & (G_IO_ERR | G_IO_HUP)) != 0;
+}
+
+static gboolean
+watchdispatch(GSource *source, GSourceFunc cb, gpointer data)
+{
+	Watch *w = (Watch *)source;
+
+	if (wl_display_dispatch_pending(w->wl->display) < 0 || w->fd.revents & (G_IO_ERR | G_IO_HUP)) {
+		fputs("libdevos: lost the compositor\n", stderr);
+		exit(1);
+	}
+	wl_display_flush(w->wl->display);
+	return G_SOURCE_CONTINUE;
+}
+
+static GSourceFuncs watchfuncs = { watchprepare, watchcheck, watchdispatch, NULL, NULL, NULL };
+
+unsigned int
+dv_wwatch(DvWl *wl)
+{
+	Watch *w = (Watch *)g_source_new(&watchfuncs, sizeof *w);
+	unsigned int id;
+
+	w->wl = wl;
+	w->fd.fd = wl_display_get_fd(wl->display);
+	w->fd.events = G_IO_IN | G_IO_ERR | G_IO_HUP;
+	g_source_add_poll(&w->source, &w->fd);
+	id = g_source_attach(&w->source, NULL);
+	g_source_unref(&w->source);
+	return id;
+}
+
+void
+dv_wflush(DvWl *wl)
+{
+	wl_display_flush(wl->display);
 }
 
 /* ------------------------------------------------------------- buffers */
@@ -234,6 +603,7 @@ dv_wlayer(DvWl *wl, int layer, int anchor, int w, int h, const char *name,
 	s->configure = configure;
 	s->data = data;
 	s->surface = wl_compositor_create_surface(wl->compositor);
+	wl_surface_set_user_data(s->surface, s);
 	/* NULL output: the compositor's choice, the focused one in dwl. */
 	s->layer = zwlr_layer_shell_v1_get_layer_surface(wl->layershell, s->surface, NULL, layer, name);
 	zwlr_layer_surface_v1_add_listener(s->layer, &layerlistener, s);
@@ -275,6 +645,24 @@ dv_wpassthrough(DvWsurface *s)
 
 	wl_surface_set_input_region(s->surface, none);
 	wl_region_destroy(none);
+}
+
+void
+dv_wregion(DvWsurface *s, const int *rects, int n)
+{
+	struct wl_region *r = wl_compositor_create_region(s->wl->compositor);
+	int i;
+
+	for (i = 0; i < n; i++)
+		wl_region_add(r, rects[4 * i], rects[4 * i + 1], rects[4 * i + 2], rects[4 * i + 3]);
+	wl_surface_set_input_region(s->surface, r);
+	wl_region_destroy(r);
+}
+
+void
+dv_wcursor(DvWsurface *s, int shape)
+{
+	s->cursor = shape;
 }
 
 void
@@ -332,6 +720,8 @@ dv_wdestroy(DvWsurface *s)
 {
 	if (!s)
 		return;
+	if (s->wl->pointerin == s)
+		s->wl->pointerin = NULL;
 	zwlr_layer_surface_v1_destroy(s->layer);
 	wl_surface_destroy(s->surface);
 	bufferfree(&s->buf[0]);

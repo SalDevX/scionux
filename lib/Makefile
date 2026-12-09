@@ -1,11 +1,11 @@
 # libdevos: linked statically into each of the session's programs.
 
-PKGS    = x11 xext xinerama cairo pangocairo librsvg-2.0 libjpeg libwebp wayland-client
+PKGS    = x11 xext xinerama cairo pangocairo librsvg-2.0 libjpeg libwebp wayland-client xkbcommon
 CFLAGS  ?= -O2
 CFLAGS  += -std=c99 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-unused-parameter $(shell pkg-config --cflags $(PKGS)) -I.
 
 # The Wayland protocols beyond the core one, generated from protocols/.
-PROTO   = wlr-layer-shell-unstable-v1 xdg-shell
+PROTO   = wlr-layer-shell-unstable-v1 xdg-shell cursor-shape-v1 tablet-unstable-v2
 PROTOH  = $(PROTO:%=%-client-protocol.h)
 PROTOO  = $(PROTO:%=%-protocol.o)
 

@@ -13,3 +13,8 @@ its own copyright notice and licence.
   Copyright Kristian Høgsberg, Intel, Samsung, Red Hat and others; MIT
   (Expat), in the file. Needed because layer shell's get_popup refers to
   xdg_popup.
+- cursor-shape-v1.xml: staging/cursor-shape from wayland-protocols 1.50, as
+  above. Copyright 2018 The Chromium Authors, 2023 Simon Ser; MIT (Expat).
+- tablet-unstable-v2.xml: unstable/tablet from wayland-protocols 1.50, as
+  above. Copyright 2014 Stephen "Lyude" Chandler Paul, 2015-2016 Red Hat;
+  MIT (Expat). Needed because cursor-shape refers to the tablet tool.
