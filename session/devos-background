@@ -41,10 +41,11 @@ remember() {
   mkdir -p "$(dirname "$saved")"
   echo "$1" >"$saved"
   show "$1"
-  # The dwm lock's blurred copy, made now so locking never waits for it.
+  # The lock's blurred copy, made now so locking never waits for it (on X
+  # or Wayland: the lock knows which).
   local lock
   lock="$(dirname "$(readlink -f "$0")")/../lock/devos-lock"
-  [[ -z ${WAYLAND_DISPLAY:-} && -x $lock ]] && { "$lock" --cache "$1" >/dev/null 2>&1 & }
+  [[ -x $lock ]] && { "$lock" --cache "$1" >/dev/null 2>&1 & }
 }
 
 case ${1:-menu} in

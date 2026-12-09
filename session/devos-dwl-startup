@@ -8,12 +8,12 @@
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
 
 theme="$HOME/.local/state/devos/theme"
+root="$(dirname "$(readlink -f "$0")")/.."
 devos-theme restore
 devos-background restore
 # Notifications: our own (notify/), mako if it isn't built. A mako left from
 # a session killed from a console would still hold the bus name.
 pkill -u "$USER" -x mako
-root="$(dirname "$(readlink -f "$0")")/.."
 if [[ -x $root/notify/devos-notify ]]; then
   setsid -f "$root/notify/devos-notify" daemon >/dev/null 2>&1
 else
@@ -21,6 +21,8 @@ else
 fi
 setsid -f devos-osd daemon >/dev/null 2>&1     # Omarchy's OSD, a layer surface (osd/)
 setsid -f devos-dwl-idle >/dev/null 2>&1
+# The lock's blurred wallpaper, ahead of the first lock.
+setsid -f "$root/lock/devos-lock" --cache "$(devos-background current)" >/dev/null 2>&1
 setsid -f wl-paste --watch cliphist store >/dev/null 2>&1
 setsid -f /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 >/dev/null 2>&1
 setsid -f devos-dwl-status >/dev/null 2>&1
