@@ -334,7 +334,8 @@ void dv_wkeyboard(DvWsurface *s, int mode);
 void dv_wpassthrough(DvWsurface *s);
 /* Only the n rectangles (x, y, w, h each) take input; on the next commit. */
 void dv_wregion(DvWsurface *s, const int *rects, int n);
-/* The pointer's shape over the surface (cursor-shape-v1), from its next entry. */
+/* The pointer's shape over the surface (cursor-shape-v1): at once while the
+ * pointer is over it, else from its next entry. */
 void dv_wcursor(DvWsurface *s, int shape);
 void dv_wcommit(DvWsurface *s);
 int dv_wconfigured(DvWsurface *s);

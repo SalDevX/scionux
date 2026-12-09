@@ -48,6 +48,7 @@ struct DvWl {
 	struct wl_pointer *pointer;
 	struct wl_keyboard *keyboard;
 	struct wp_cursor_shape_device_v1 *shapedevice;
+	uint32_t enterserial;           /* the pointer's last enter, for a new shape */
 	struct xkb_context *xkb;
 	struct xkb_keymap *keymap;
 	struct xkb_state *xkbstate;
@@ -221,6 +222,7 @@ pointerenter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surfac
 	if (!s)
 		return;
 	wl->pointerin = s;
+	wl->enterserial = serial;
 	wl->px = wl_fixed_to_double(x);
 	wl->py = wl_fixed_to_double(y);
 	if (wl->shapedevice)
@@ -859,6 +861,11 @@ dv_wpanelhold(DvWsurface *s, int hold)
 void
 dv_wcursor(DvWsurface *s, int shape)
 {
+	DvWl *wl = s->wl;
+
+	/* the pointer over it now: the new shape at once, as XDefineCursor */
+	if (shape != s->cursor && wl->pointerin == s && wl->shapedevice)
+		wp_cursor_shape_device_v1_set_shape(wl->shapedevice, wl->enterserial, shapes[shape]);
 	s->cursor = shape;
 }
 
