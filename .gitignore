@@ -9,6 +9,8 @@
 
 # What make builds
 /lib/libdevos.a
+/lib/*-protocol.c
+/lib/*-client-protocol.h
 /bar/devos-bar
 /dock/devos-dock
 /menu/devos-menu

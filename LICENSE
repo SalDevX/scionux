@@ -40,6 +40,10 @@ Parts that come from elsewhere keep their own licences:
   and elsewhen/greetings.h (generated from Greetings.js; Elsewhen is by
   Jason Fried): from Omarchy
   (https://github.com/basecamp/omarchy), MIT, see themes/NOTICE.
+- lib/protocols/: Wayland protocol descriptions, each under the licence
+  in its own copyright block: wlr-layer-shell-unstable-v1.xml (from dwl's
+  copy of wlr-protocols, Drew DeVault, MIT/X11-style) and xdg-shell.xml
+  (wayland-protocols 1.50, MIT). See lib/protocols/NOTICE.
 - agents/skills/devos-make-game/three.min.js: three.js 0.180
   (https://threejs.org) with its bloom passes, as Omarchy bundles it, MIT.
 

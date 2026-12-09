@@ -5,7 +5,8 @@
  * Two halves, kept apart on purpose:
  *   - theme, time and drawing know nothing of X: they work on numbers and on
  *     a cairo context, so a Wayland backend could use them as they are;
- *   - the X11 part (dv_x*) is the only one that includes Xlib.
+ *   - the X11 part (dv_x*) is the only one that includes Xlib, and the
+ *     Wayland part (dv_w*, wl.c) the only one that includes Wayland's headers.
  * The X11 half is declared only when the program has included Xlib first.
  */
 #ifndef DEVOS_H
@@ -240,6 +241,80 @@ typedef struct {
 } DvMedia;
 int dv_mediaparse(const char *text, DvMedia *m);
 void dv_medialine(const DvPlayer *p, char *out, size_t size, const char *fallback);
+
+/* ------------------------------------------------------ the runtime folder */
+
+/* What the root window's properties are on X, for a Wayland session, which
+ * has no root window: small files in $XDG_RUNTIME_DIR/devos-<display>/
+ * (WAYLAND_DISPLAY's name), so a nested compositor has its own. (run.c) */
+
+/* The folder, made if missing; NULL without XDG_RUNTIME_DIR. */
+const char *dv_rundir(void);
+
+/* Replaces the file name with data whole: a reader never sees half. */
+int dv_runwrite(const char *name, const char *data, size_t len);
+
+/* Reads it into buf, NUL-terminated; its length, or -1. */
+int dv_runread(const char *name, char *buf, size_t size);
+
+/* An inotify descriptor (non-blocking) following the folder, and, once it
+ * is readable, whether name is among what changed (it reads them all). */
+int dv_runwatch(void);
+int dv_runchanged(int fd, const char *name);
+
+/* The one copy running on a display, as dv_xselection is on X: a lock held
+ * on <name>.lock while the descriptor returned stays open; -1 if another
+ * copy holds it. */
+int dv_runlock(const char *name);
+
+/* ---------------------------------------------------------------- Wayland */
+
+/* The Wayland half (wl.c), declared without Wayland's types: layer-shell
+ * surfaces drawn with cairo into shared memory. */
+
+typedef struct DvWl DvWl;
+typedef struct DvWsurface DvWsurface;
+
+/* zwlr_layer_shell_v1's layers and anchors, and its keyboard modes. */
+enum { DV_WBACKGROUND, DV_WBOTTOM, DV_WTOP, DV_WOVERLAY };
+enum { DV_WANCHORTOP = 1, DV_WANCHORBOTTOM = 2, DV_WANCHORLEFT = 4, DV_WANCHORRIGHT = 8 };
+enum { DV_WKEYNONE, DV_WKEYEXCLUSIVE, DV_WKEYONDEMAND };
+
+/* Connects to the compositor; NULL without one or without a layer shell. */
+DvWl *dv_wopen(void);
+void dv_wclose(DvWl *wl);
+
+/* Sends what's pending, waits up to timeout ms (-1 for ever) for the
+ * compositor or one of more's descriptors, and runs what came. more's
+ * revents are set (at most 8). Returns -1 once the compositor is gone. */
+struct pollfd;
+int dv_wpoll(DvWl *wl, struct pollfd *more, int nmore, int timeout);
+
+/* A layer surface w by h (0 stretches between opposite anchors), on the
+ * focused output. Nothing shows until it's committed (dv_wcommit), the
+ * compositor answers with a configure, and a buffer is presented.
+ * configure runs on each answer with the size to draw at, and with 0 by 0
+ * when the compositor closed the surface (its output went away). */
+DvWsurface *dv_wlayer(DvWl *wl, int layer, int anchor, int w, int h, const char *name,
+                      void (*configure)(DvWsurface *s, int w, int h, void *data), void *data);
+/* Asks for another size: it's drawn at once the compositor's configure
+ * comes (after a dv_wcommit), not before. */
+void dv_wsize(DvWsurface *s, int w, int h);
+void dv_wmargin(DvWsurface *s, int top, int right, int bottom, int left);
+/* -1: placed against the output's edge, ignoring the bar's zone. */
+void dv_wexclusive(DvWsurface *s, int zone);
+void dv_wkeyboard(DvWsurface *s, int mode);
+/* Takes the surface out of input: clicks go through to what's below. */
+void dv_wpassthrough(DvWsurface *s);
+void dv_wcommit(DvWsurface *s);
+int dv_wconfigured(DvWsurface *s);
+
+/* A buffer of the configured size to draw the next frame into (its old
+ * contents undefined), or NULL while there's none free; dv_wpresent puts it
+ * on screen. */
+cairo_surface_t *dv_wbuffer(DvWsurface *s);
+void dv_wpresent(DvWsurface *s);
+void dv_wdestroy(DvWsurface *s);
 
 /* ------------------------------------------------------------------- X11 */
 

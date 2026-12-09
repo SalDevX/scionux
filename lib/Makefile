@@ -1,20 +1,35 @@
 # libdevos: linked statically into each of the session's programs.
 
-PKGS    = x11 xext xinerama cairo pangocairo librsvg-2.0 libjpeg libwebp
+PKGS    = x11 xext xinerama cairo pangocairo librsvg-2.0 libjpeg libwebp wayland-client
 CFLAGS  ?= -O2
-CFLAGS  += -std=c99 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-unused-parameter $(shell pkg-config --cflags $(PKGS))
+CFLAGS  += -std=c99 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-unused-parameter $(shell pkg-config --cflags $(PKGS)) -I.
 
-OBJ = theme.o draw.o x11.o icons.o widgets.o image.o media.o
+# The Wayland protocols beyond the core one, generated from protocols/.
+PROTO   = wlr-layer-shell-unstable-v1 xdg-shell
+PROTOH  = $(PROTO:%=%-client-protocol.h)
+PROTOO  = $(PROTO:%=%-protocol.o)
+
+OBJ = theme.o draw.o x11.o icons.o widgets.o image.o media.o run.o wl.o $(PROTOO)
 
 libdevos.a: $(OBJ)
 	$(AR) rcs $@ $(OBJ)
 
 $(OBJ): devos.h
+wl.o: $(PROTOH)
+
+%-client-protocol.h: protocols/%.xml
+	wayland-scanner client-header $< $@
+
+%-protocol.c: protocols/%.xml
+	wayland-scanner private-code $< $@
+
+# Kept, so the library isn't rebuilt each time.
+.SECONDARY: $(PROTO:%=%-protocol.c)
 
 # For a program's Makefile: CFLAGS += $(DEVOS_CFLAGS), LDLIBS += $(DEVOS_LIBS).
 # The library's own pkg-config packages go in the program's PKGS.
 
 clean:
-	rm -f libdevos.a $(OBJ)
+	rm -f libdevos.a $(OBJ) $(PROTOH) $(PROTO:%=%-protocol.c)
 
 .PHONY: clean
