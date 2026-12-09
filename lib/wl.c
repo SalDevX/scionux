@@ -22,6 +22,8 @@
 
 #include "cursor-shape-v1-client-protocol.h"
 #include "ext-foreign-toplevel-list-v1-client-protocol.h"
+#include "ext-image-capture-source-v1-client-protocol.h"
+#include "ext-image-copy-capture-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "devos.h"
@@ -56,6 +58,11 @@ struct DvWl {
 	DvWtoplevel *toplevelview;      /* the done ones, for dv_wtoplevellist */
 	void (*toplevelchanged)(void *data);
 	void *topleveldata;
+
+	/* Window pictures, bound at the first dv_wcapture. */
+	uint32_t sourcesname, copyname;
+	struct ext_foreign_toplevel_image_capture_source_manager_v1 *sources;
+	struct ext_image_copy_capture_manager_v1 *copier;
 
 	/* The seat: one pointer and one keyboard, as dwl has. */
 	struct wl_seat *seat;
@@ -158,6 +165,10 @@ global(void *data, struct wl_registry *registry, uint32_t name, const char *inte
 		wl->shapes = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
 	else if (!strcmp(interface, ext_foreign_toplevel_list_v1_interface.name))
 		wl->toplevelname = name;
+	else if (!strcmp(interface, ext_foreign_toplevel_image_capture_source_manager_v1_interface.name))
+		wl->sourcesname = name;
+	else if (!strcmp(interface, ext_image_copy_capture_manager_v1_interface.name))
+		wl->copyname = name;
 	else if (!strcmp(interface, ext_session_lock_manager_v1_interface.name))
 		wl->lockmanager = wl_registry_bind(registry, name, &ext_session_lock_manager_v1_interface, 1);
 	else if (!strcmp(interface, wl_output_interface.name) && wl->noutputs < 16) {
@@ -551,6 +562,10 @@ dv_wclose(DvWl *wl)
 		wp_cursor_shape_manager_v1_destroy(wl->shapes);
 	if (wl->lockmanager)
 		ext_session_lock_manager_v1_destroy(wl->lockmanager);
+	if (wl->sources)
+		ext_foreign_toplevel_image_capture_source_manager_v1_destroy(wl->sources);
+	if (wl->copier)
+		ext_image_copy_capture_manager_v1_destroy(wl->copier);
 	while (wl->ntoplevels > 0)
 		ext_foreign_toplevel_handle_v1_destroy(wl->toplevels[--wl->ntoplevels].handle);
 	if (wl->toplevellist)
@@ -728,9 +743,10 @@ bufferfree(Buffer *b)
 	*b = (Buffer){ 0 };
 }
 
-/* A w by h ARGB buffer in a memfd: premultiplied, as cairo's ARGB32. */
+/* A w by h buffer in a memfd, ARGB8888 (premultiplied, as cairo's ARGB32)
+ * or XRGB8888 (cairo's RGB24). */
 static int
-buffernew(DvWl *wl, Buffer *b, int w, int h)
+buffernewformat(DvWl *wl, Buffer *b, int w, int h, uint32_t format)
 {
 	struct wl_shm_pool *pool;
 	int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, w), fd;
@@ -745,14 +761,21 @@ buffernew(DvWl *wl, Buffer *b, int w, int h)
 		return -1;
 	}
 	pool = wl_shm_create_pool(wl->shm, fd, b->size);
-	b->buffer = wl_shm_pool_create_buffer(pool, 0, w, h, stride, WL_SHM_FORMAT_ARGB8888);
+	b->buffer = wl_shm_pool_create_buffer(pool, 0, w, h, stride, format);
 	wl_shm_pool_destroy(pool);
 	close(fd);
 	wl_buffer_add_listener(b->buffer, &bufferlistener, b);
-	b->cairo = cairo_image_surface_create_for_data(b->data, CAIRO_FORMAT_ARGB32, w, h, stride);
+	b->cairo = cairo_image_surface_create_for_data(b->data,
+		format == WL_SHM_FORMAT_XRGB8888 ? CAIRO_FORMAT_RGB24 : CAIRO_FORMAT_ARGB32, w, h, stride);
 	b->w = w;
 	b->h = h;
 	return 0;
+}
+
+static int
+buffernew(DvWl *wl, Buffer *b, int w, int h)
+{
+	return buffernewformat(wl, b, w, h, WL_SHM_FORMAT_ARGB8888);
 }
 
 /* ------------------------------------------------------------- surfaces */
@@ -1297,4 +1320,189 @@ dv_wtoplevellist(DvWl *wl, const DvWtoplevel **list)
 			view[n++] = wl->toplevels[i].now;
 	*list = view;
 	return n;
+}
+
+/* ---------------------------------------------------------- window pictures */
+
+struct DvWcapture {
+	DvWl *wl;
+	struct ext_image_capture_source_v1 *source;
+	struct ext_image_copy_capture_session_v1 *session;
+	struct ext_image_copy_capture_frame_v1 *frame;
+	Buffer buf;
+	int w, h;                       /* the size the compositor last asked for */
+	uint32_t format;                /* ARGB8888 if offered, else XRGB8888; 0 neither */
+	int argb, xrgb;                 /* offered in this round of constraints */
+	cairo_surface_t *pic;           /* the last picture, kept */
+	void (*ready)(cairo_surface_t *pic, void *data);
+	void *data;
+};
+
+static void capturenext(DvWcapture *c);
+
+static void
+csize(void *data, struct ext_image_copy_capture_session_v1 *s, uint32_t w, uint32_t h)
+{
+	DvWcapture *c = data;
+
+	c->w = w, c->h = h;
+}
+
+static void
+cformat(void *data, struct ext_image_copy_capture_session_v1 *s, uint32_t format)
+{
+	DvWcapture *c = data;
+
+	if (format == WL_SHM_FORMAT_ARGB8888)
+		c->argb = 1;
+	else if (format == WL_SHM_FORMAT_XRGB8888)
+		c->xrgb = 1;
+}
+
+static void cdmabufdevice(void *data, struct ext_image_copy_capture_session_v1 *s, struct wl_array *dev) {}
+static void cdmabufformat(void *data, struct ext_image_copy_capture_session_v1 *s, uint32_t f, struct wl_array *m) {}
+
+/* The constraints are in (again, after a resize): a buffer to suit them, and
+ * a frame if none is under way. */
+static void
+cdone(void *data, struct ext_image_copy_capture_session_v1 *s)
+{
+	DvWcapture *c = data;
+	uint32_t format = c->argb ? WL_SHM_FORMAT_ARGB8888 : c->xrgb ? WL_SHM_FORMAT_XRGB8888 : 0;
+
+	c->argb = c->xrgb = 0;
+	if (!format || c->w <= 0 || c->h <= 0)
+		return;
+	if (c->buf.buffer && (c->buf.w != c->w || c->buf.h != c->h || format != c->format))
+		bufferfree(&c->buf);
+	c->format = format;
+	if (!c->buf.buffer && buffernewformat(c->wl, &c->buf, c->w, c->h, format) < 0) {
+		bufferfree(&c->buf);
+		return;
+	}
+	if (!c->frame)
+		capturenext(c);
+}
+
+static void
+cstopped(void *data, struct ext_image_copy_capture_session_v1 *s)
+{
+	DvWcapture *c = data;
+
+	/* the window went: the last picture stays until it's stopped */
+	if (c->frame)
+		ext_image_copy_capture_frame_v1_destroy(c->frame);
+	c->frame = NULL;
+	ext_image_copy_capture_session_v1_destroy(c->session);
+	c->session = NULL;
+}
+
+static const struct ext_image_copy_capture_session_v1_listener sessionlistener = {
+	csize, cformat, cdmabufdevice, cdmabufformat, cdone, cstopped,
+};
+
+static void ftransform(void *data, struct ext_image_copy_capture_frame_v1 *f, uint32_t t) {}
+static void fdamage(void *data, struct ext_image_copy_capture_frame_v1 *f, int32_t x, int32_t y, int32_t w, int32_t h) {}
+static void fpresented(void *data, struct ext_image_copy_capture_frame_v1 *f, uint32_t hi, uint32_t lo, uint32_t ns) {}
+
+/* A picture: copied out of the buffer, handed over, and the next asked for
+ * (the compositor sends it once the window has changed). */
+static void
+fready(void *data, struct ext_image_copy_capture_frame_v1 *f)
+{
+	DvWcapture *c = data;
+	cairo_format_t cf = c->format == WL_SHM_FORMAT_XRGB8888 ? CAIRO_FORMAT_RGB24 : CAIRO_FORMAT_ARGB32;
+	cairo_t *cr;
+
+	ext_image_copy_capture_frame_v1_destroy(f);
+	c->frame = NULL;
+	if (!c->pic || cairo_image_surface_get_width(c->pic) != c->buf.w ||
+	    cairo_image_surface_get_height(c->pic) != c->buf.h || cairo_image_surface_get_format(c->pic) != cf) {
+		if (c->pic)
+			cairo_surface_destroy(c->pic);
+		c->pic = cairo_image_surface_create(cf, c->buf.w, c->buf.h);
+	}
+	cairo_surface_mark_dirty(c->buf.cairo);
+	cr = cairo_create(c->pic);
+	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_surface(cr, c->buf.cairo, 0, 0);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	cairo_surface_flush(c->pic);
+	capturenext(c);
+	if (c->ready)
+		c->ready(c->pic, c->data);
+}
+
+static void
+ffailed(void *data, struct ext_image_copy_capture_frame_v1 *f, uint32_t reason)
+{
+	DvWcapture *c = data;
+
+	ext_image_copy_capture_frame_v1_destroy(f);
+	c->frame = NULL;
+	/* new constraints come with a done, which starts the next; stopped is
+	 * the session's own event; anything else, try once more */
+	if (reason == EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN)
+		capturenext(c);
+}
+
+static const struct ext_image_copy_capture_frame_v1_listener framelistener = {
+	ftransform, fdamage, fpresented, fready, ffailed,
+};
+
+static void
+capturenext(DvWcapture *c)
+{
+	if (!c->session || !c->buf.buffer || c->frame)
+		return;
+	c->frame = ext_image_copy_capture_session_v1_create_frame(c->session);
+	ext_image_copy_capture_frame_v1_add_listener(c->frame, &framelistener, c);
+	ext_image_copy_capture_frame_v1_attach_buffer(c->frame, c->buf.buffer);
+	ext_image_copy_capture_frame_v1_damage_buffer(c->frame, 0, 0, c->buf.w, c->buf.h);
+	ext_image_copy_capture_frame_v1_capture(c->frame);
+}
+
+DvWcapture *
+dv_wcapture(DvWl *wl, const char *id, void (*ready)(cairo_surface_t *pic, void *data), void *data)
+{
+	struct Toplevel *t = NULL;
+	DvWcapture *c;
+	int i;
+
+	if (!wl->sourcesname || !wl->copyname)
+		return NULL;
+	for (i = 0; i < wl->ntoplevels && !t; i++)
+		if (!strcmp(wl->toplevels[i].now.id, id))
+			t = &wl->toplevels[i];
+	if (!t || !(c = calloc(1, sizeof *c)))
+		return NULL;
+	if (!wl->sources)
+		wl->sources = wl_registry_bind(wl->registry, wl->sourcesname,
+			&ext_foreign_toplevel_image_capture_source_manager_v1_interface, 1);
+	if (!wl->copier)
+		wl->copier = wl_registry_bind(wl->registry, wl->copyname, &ext_image_copy_capture_manager_v1_interface, 1);
+	c->wl = wl;
+	c->ready = ready;
+	c->data = data;
+	c->source = ext_foreign_toplevel_image_capture_source_manager_v1_create_source(wl->sources, t->handle);
+	c->session = ext_image_copy_capture_manager_v1_create_session(wl->copier, c->source, 0);
+	ext_image_copy_capture_session_v1_add_listener(c->session, &sessionlistener, c);
+	return c;
+}
+
+void
+dv_wcapturestop(DvWcapture *c)
+{
+	if (!c)
+		return;
+	if (c->frame)
+		ext_image_copy_capture_frame_v1_destroy(c->frame);
+	if (c->session)
+		ext_image_copy_capture_session_v1_destroy(c->session);
+	ext_image_capture_source_v1_destroy(c->source);
+	bufferfree(&c->buf);
+	if (c->pic)
+		cairo_surface_destroy(c->pic);
+	free(c);
 }

@@ -25,3 +25,8 @@ its own copyright notice and licence.
   Freund, 2022 wb9688, 2023 i509VCB; the historical permission notice (an
   MIT/X11-style licence) in the file. The compositor's list of windows, for
   the dock.
+- ext-image-capture-source-v1.xml and ext-image-copy-capture-v1.xml:
+  staging/ext-image-capture-source and staging/ext-image-copy-capture from
+  wayland-protocols 1.50, as above. Copyright 2021-2023 Andri Yngvason, 2024
+  Simon Ser; MIT (Expat), in the files. Windows' pictures, for Mission
+  Control.

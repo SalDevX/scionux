@@ -389,6 +389,15 @@ typedef struct {
 int dv_wtoplevels(DvWl *wl, void (*changed)(void *data), void *data);
 int dv_wtoplevellist(DvWl *wl, const DvWtoplevel **list);
 
+/* A window's picture, kept up to date (ext-image-copy-capture of a toplevel,
+ * named by its identifier from dv_wtoplevels): ready runs with each new
+ * picture, the window's content at its own size, which stays valid until the
+ * next one or dv_wcapturestop. NULL when the compositor can't, or doesn't
+ * know the window. */
+typedef struct DvWcapture DvWcapture;
+DvWcapture *dv_wcapture(DvWl *wl, const char *id, void (*ready)(cairo_surface_t *pic, void *data), void *data);
+void dv_wcapturestop(DvWcapture *c);
+
 /* The session lock (ext-session-lock): dv_wlock asks for it and waits for
  * the answer; NULL if refused (another locker holds it) or not offered.
  * Locked, every output has a lock surface (and one plugged in later gets
