@@ -649,11 +649,11 @@ static const Key keys[] = {
 	{ CTRL,                      XKB_KEY_XF86MonBrightnessUp,   spawn, SHCMD(KBD_LIGHT "10%+") },
 	{ CTRL,                      XKB_KEY_XF86MonBrightnessDown, spawn, SHCMD(KBD_LIGHT "10%-") },
 
-	/* Media */
-	{ 0,                         XKB_KEY_XF86AudioPlay,         spawn, SHCMD("playerctl play-pause") },
-	{ 0,                         XKB_KEY_XF86AudioPause,        spawn, SHCMD("playerctl play-pause") },
-	{ 0,                         XKB_KEY_XF86AudioNext,         spawn, SHCMD("playerctl next") },
-	{ 0,                         XKB_KEY_XF86AudioPrev,         spawn, SHCMD("playerctl previous") },
+	/* Media: through devos-media's daemon, with the OSD (playerctl without it) */
+	{ 0,                         XKB_KEY_XF86AudioPlay,         spawn, SHCMD("devos-media play-pause") },
+	{ 0,                         XKB_KEY_XF86AudioPause,        spawn, SHCMD("devos-media play-pause") },
+	{ 0,                         XKB_KEY_XF86AudioNext,         spawn, SHCMD("devos-media next") },
+	{ 0,                         XKB_KEY_XF86AudioPrev,         spawn, SHCMD("devos-media previous") },
 	{ 0,                         XKB_KEY_XF86Eject,             spawn, SHCMD("eject") },
 
 	/* Leaving: Ctrl + Alt + Backspace quits dwl at once, as X used to */

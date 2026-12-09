@@ -20,6 +20,9 @@ else
   setsid -f mako -c "$theme/mako.ini" >/dev/null 2>&1
 fi
 setsid -f devos-osd daemon >/dev/null 2>&1     # Omarchy's OSD, a layer surface (osd/)
+# What's playing, for the bar, the media card, the audio panel and the media
+# keys: the runtime folder's media (media/)
+[[ -x $root/media/devos-media ]] && setsid -f "$root/media/devos-media" daemon >/dev/null 2>&1
 setsid -f devos-dwl-idle >/dev/null 2>&1
 # The lock's blurred wallpaper, ahead of the first lock.
 setsid -f "$root/lock/devos-lock" --cache "$(devos-background current)" >/dev/null 2>&1
