@@ -48,6 +48,12 @@ static double ox, oy, cw;
 static double px = -1, py = -1;
 static guint redrawid;
 
+/* Wayland: a surface over the output, the card drawn in its rectangle at
+ * winx, winy, so that a click outside it is seen and closes it */
+static DvWl *wl;
+static DvWsurface *wsurf;
+static int anchorset;
+
 /* today, and the month in view */
 static int tyear, tmonth, tday;       /* month 0 to 11 */
 static int vyear, vmonth;
@@ -545,8 +551,10 @@ resize(void)
 	cairo_surface_destroy(tmp);
 	if (h != winh) {
 		winh = h;
-		XResizeWindow(dpy, win, winw, winh);
-		cairo_xlib_surface_set_size(surface, winw, winh);
+		if (!wl) {
+			XResizeWindow(dpy, win, winw, winh);
+			cairo_xlib_surface_set_size(surface, winw, winh);
+		}
 	}
 }
 
@@ -565,12 +573,19 @@ tooltip(cairo_t *cr)
 	dv_tooltip(cr, &theme, font, h->tip, h->r.x + h->r.w / 2, y, 4, winw - 4);
 }
 
+static gboolean redrawnow(gpointer data);
+
 static void
 draw(void)
 {
 	cairo_t *cr;
 
 	resize();
+	if (wl && !(surface = dv_wbufferpart(wsurf, winx, winy, winw, winh))) {
+		if (!redrawid) /* both buffers on screen: soon */
+			redrawid = g_timeout_add(8, redrawnow, NULL);
+		return;
+	}
 	cr = context(surface);
 	cairo_push_group(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
@@ -591,7 +606,10 @@ draw(void)
 	cairo_paint(cr);
 	cairo_destroy(cr);
 	cairo_surface_flush(surface);
-	XFlush(dpy);
+	if (wl)
+		dv_wpresent(wsurf);
+	else
+		XFlush(dpy);
 }
 
 static gboolean
@@ -614,6 +632,11 @@ redraw(void)
 static void
 quit(void)
 {
+	if (wl) {
+		dv_wdestroy(wsurf);
+		dv_wroundtrip(wl);
+		exit(0);
+	}
 	XUngrabKeyboard(dpy, CurrentTime);
 	XUngrabPointer(dpy, CurrentTime);
 	XFlush(dpy);
@@ -693,16 +716,8 @@ editkey(KeySym sym, const char *text)
 }
 
 static void
-keypress(XKeyEvent *e)
+keyact(KeySym sym, const char *text)
 {
-	char text[16];
-	KeySym sym;
-	int len = XLookupString(e, text, sizeof text - 1, &sym, NULL);
-
-	if (dv_xlevelkey(e))
-		return;
-
-	text[len > 0 ? len : 0] = '\0';
 	if (editing) {
 		editkey(sym, text);
 		redraw();
@@ -718,6 +733,19 @@ keypress(XKeyEvent *e)
 	case XK_w: case XK_W: toggleweekstart(); break;
 	}
 	redraw();
+}
+
+static void
+keypress(XKeyEvent *e)
+{
+	char text[16];
+	KeySym sym;
+	int len = XLookupString(e, text, sizeof text - 1, &sym, NULL);
+
+	if (dv_xlevelkey(e))
+		return;
+	text[len > 0 ? len : 0] = '\0';
+	keyact(sym, text);
 }
 
 static gboolean
@@ -754,28 +782,29 @@ motion(double x, double y)
 	redraw();
 }
 
+/* A button at x, y on the card, at time ms. */
 static void
-press(XButtonEvent *e)
+press(int x, int y, unsigned int button, unsigned long time)
 {
 	int i, dbl;
 
-	if (e->x < 0 || e->y < 0 || e->x >= winw || e->y >= winh) {
+	if (x < 0 || y < 0 || x >= winw || y >= winh) {
 		if (editing)
 			editing = 0;
 		quit();
 		return;
 	}
-	i = hitat(e->x, e->y);
-	if (e->button == Button4 || e->button == Button5) {
+	i = hitat(x, y);
+	if (button == Button4 || button == Button5) {
 		if (i >= 0 && hits[i].kind == H_GRID)
-			stepmonth(e->button == Button4 ? -1 : 1);
+			stepmonth(button == Button4 ? -1 : 1);
 		redraw();
 		return;
 	}
-	if (e->button != Button1)
+	if (button != Button1)
 		return;
-	dbl = e->time - lastclick < 400;
-	lastclick = e->time;
+	dbl = time - lastclick < 400;
+	lastclick = time;
 	if (editing && (i < 0 || (hits[i].kind != H_BORN && hits[i].kind != H_LIVETO))) {
 		editing = 0;
 	} else if (i >= 0) {
@@ -807,7 +836,7 @@ xevent(XEvent *ev, void *data)
 		keypress(&ev->xkey);
 		break;
 	case ButtonPress:
-		press(&ev->xbutton);
+		press(ev->xbutton.x, ev->xbutton.y, ev->xbutton.button, ev->xbutton.time);
 		break;
 	case MotionNotify:
 		motion(ev->xmotion.x, ev->xmotion.y);
@@ -824,6 +853,75 @@ stop(gpointer data)
 {
 	quit();
 	return G_SOURCE_REMOVE;
+}
+
+/* ------------------------------------------------------------------ Wayland */
+
+/* Under the bar's button (or the middle), kept on the output. */
+static void
+place(int mx, int my, int mw, int mh)
+{
+	(void)mh;
+	winw = contentw + 2 * (DV_POPUPPAD + DV_POPUPBORDER);
+	winx = anchor - winw / 2;
+	if (winx > mx + mw - winw - edge)
+		winx = mx + mw - winw - edge;
+	if (winx < mx + edge)
+		winx = mx + edge;
+	winy = my + barheight + bargap;
+}
+
+static void
+wconfigure(DvWsurface *s, int w, int h, void *data)
+{
+	if (!w || !h)
+		quit(); /* its output went away */
+	if (!anchorset)
+		anchor = w / 2;
+	place(0, 0, w, h);
+	redraw();
+}
+
+static void
+winput(const DvWinput *e, void *data)
+{
+	switch (e->type) {
+	case DV_WKEY:
+		keyact(e->sym, e->text);
+		break;
+	case DV_WPRESS:
+		press((int)floor(e->x) - winx, (int)floor(e->y) - winy, e->button, g_get_monotonic_time() / 1000);
+		break;
+	case DV_WENTER:
+	case DV_WMOTION:
+		motion(floor(e->x) - winx, floor(e->y) - winy);
+		break;
+	case DV_WLEAVE:
+		px = py = -1;
+		redraw();
+		break;
+	}
+}
+
+static int
+wmain(void)
+{
+	winh = 100;
+	ox = oy = DV_POPUPBORDER + DV_POPUPPAD;
+	cw = contentw;
+	dv_winput(wl, winput, NULL);
+	dv_wwatch(wl);
+	wsurf = dv_wlayer(wl, DV_WOVERLAY, DV_WANCHORTOP | DV_WANCHORBOTTOM | DV_WANCHORLEFT | DV_WANCHORRIGHT,
+		0, 0, "devos-calendar", wconfigure, NULL);
+	dv_wexclusive(wsurf, -1);
+	dv_wkeyboard(wsurf, DV_WKEYEXCLUSIVE);
+	dv_wcommit(wsurf);
+	if (!fixedtoday)
+		midnight(NULL), gototoday();
+	g_unix_signal_add(SIGTERM, stop, NULL);
+	g_unix_signal_add(SIGINT, stop, NULL);
+	g_main_loop_run(g_main_loop_new(NULL, FALSE));
+	return 0;
 }
 
 int
@@ -844,6 +942,20 @@ main(int argc, char *argv[])
 			fputs("usage: devos-calendar [--today YYYY-MM-DD] [x]\n", stderr);
 			return 2;
 		}
+	}
+	if (getenv("WAYLAND_DISPLAY")) {
+		if (!(wl = dv_wopen())) {
+			fputs("devos-calendar: can't open the Wayland display\n", stderr);
+			return 1;
+		}
+		dv_themedefaults(&theme);
+		dv_themeload(&theme);
+		readtoday();
+		readsettings();
+		gototoday();
+		anchorset = xarg >= 0 || barx;
+		anchor = xarg >= 0 ? xarg : barx ? atoi(barx) : 0;
+		return wmain();
 	}
 	if (!(dpy = XOpenDisplay(NULL))) {
 		fputs("devos-calendar: can't open the display\n", stderr);
