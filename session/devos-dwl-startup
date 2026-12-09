@@ -10,7 +10,15 @@ dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT
 theme="$HOME/.local/state/devos/theme"
 devos-theme restore
 devos-background restore
-setsid -f mako -c "$theme/mako.ini" >/dev/null 2>&1
+# Notifications: our own (notify/), mako if it isn't built. A mako left from
+# a session killed from a console would still hold the bus name.
+pkill -u "$USER" -x mako
+root="$(dirname "$(readlink -f "$0")")/.."
+if [[ -x $root/notify/devos-notify ]]; then
+  setsid -f "$root/notify/devos-notify" daemon >/dev/null 2>&1
+else
+  setsid -f mako -c "$theme/mako.ini" >/dev/null 2>&1
+fi
 setsid -f devos-osd daemon >/dev/null 2>&1     # Omarchy's OSD, a layer surface (osd/)
 setsid -f devos-dwl-idle >/dev/null 2>&1
 setsid -f wl-paste --watch cliphist store >/dev/null 2>&1

@@ -22,12 +22,15 @@ idle() {
   fi
 }
 
+# devos-notify's quiet, as devos-dwm-toggle's.
 silence() {
-  makoctl mode -t do-not-disturb >/dev/null
-  if makoctl mode | grep -qx do-not-disturb; then
-    notify-send -u critical "Notifications silenced" "Super + Ctrl + Alt + comma turns them back on"
-  else
+  if [[ $(devos-notify quiet) == on ]]; then
+    devos-notify quiet off >/dev/null
     notify-send "Notifications on"
+  else
+    # Said before going quiet, or it would be held back with the rest.
+    notify-send "Notifications silenced" "Super + Ctrl + Alt + comma turns them back on"
+    devos-notify quiet on >/dev/null
   fi
 }
 

@@ -500,10 +500,12 @@ static const Key keys[] = {
 	{ MODKEY|CTRL,               XKB_KEY_Print,            spawn,            SHCMD("devos-dwl-capture text") },
 
 	/* Notifications */
-	{ MODKEY,                    XKB_KEY_comma,            spawn,            SHCMD("makoctl invoke || makoctl dismiss") },
-	{ MODKEY|ALT,                XKB_KEY_comma,            spawn,            SHCMD("makoctl dismiss") },
-	{ MODKEY|SHIFT,              XKB_KEY_comma,            spawn,            SHCMD("makoctl dismiss --all") },
-	{ MODKEY|SHIFT|ALT,          XKB_KEY_comma,            spawn,            SHCMD("makoctl restore") },
+	/* devos-notify, as dwm's: a layer surface here (notify/). */
+	{ MODKEY,                    XKB_KEY_comma,            spawn,            SHCMD("devos-notify invoke") },     /* its action */
+	{ MODKEY|ALT,                XKB_KEY_comma,            spawn,            SHCMD("devos-notify dismiss") },
+	{ MODKEY|SHIFT,              XKB_KEY_comma,            spawn,            SHCMD("devos-notify dismiss-all") },
+	{ MODKEY|SHIFT|ALT,          XKB_KEY_comma,            spawn,            SHCMD("devos-notify history") },    /* the last few closed */
+	{ MODKEY|CTRL,               XKB_KEY_comma,            spawn,            SHCMD("devos-notify keyboard") },   /* work the cards from the keys */
 	{ MODKEY|CTRL|ALT,           XKB_KEY_comma,            spawn,            SHCMD("devos-dwl-toggle silence") },
 
 	/* Windows */
