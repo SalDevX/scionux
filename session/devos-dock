@@ -1,14 +1,14 @@
 #!/bin/bash
-# The dwm session's dock (dock/devos-dock), Omarchy's dock: the apps button,
-# the pinned apps and whatever else is running, along the bottom.
-#   devos-dwm-dock              start the dock
-#   devos-dwm-dock apps         open its app grid, or close it (Super + Alt + Space)
-#   devos-dwm-dock apps close   close it if it's open (the lock asks this)
+# The dock (dock/devos-dock), Omarchy's dock, for both sessions: the apps
+# button, the pinned apps and whatever else is running, along the bottom.
+#   devos-dock              start the dock
+#   devos-dock apps         open its app grid, or close it (Super + Alt + Space)
+#   devos-dock apps close   close it if it's open (the lock asks this)
 #
 # First it writes the desktop files for the devos apps it pins: the dock
 # finds a window's app by the desktop files in the usual folders, so they go
 # in yours, hidden from app menus. Each StartupWMClass is the window class
-# devos-ui term gives that app. Pins live in ~/.config/devos/dock/pins.
+# (the app id under Wayland) devos-ui term gives that app. Pins live in ~/.config/devos/dock/pins.
 
 root="$(dirname "$(readlink -f "$0")")/.."
 

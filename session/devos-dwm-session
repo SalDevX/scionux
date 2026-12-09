@@ -115,7 +115,7 @@ else
   start /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1
 fi
 start devos-dwm-bar               # Omarchy's top bar
-start devos-dwm-dock              # Omarchy's dock
+start devos-dock                  # Omarchy's dock
 start devos-osd daemon            # Omarchy's OSD, for the volume and brightness keys
 [[ -x $root/media/devos-media ]] && start devos-media daemon  # what's playing: the bar, the card, the media keys
 start devos-dwm-gestures          # trackpad gestures (session/gestures.conf)

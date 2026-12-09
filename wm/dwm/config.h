@@ -1663,7 +1663,7 @@ consolemaprequest(XEvent *e)
  * and launcher are devos-menu (Omarchy's), the terminal Alacritty, themed. */
 static char dmenumon[2] = "0"; /* component of dmenucmd, manipulated in spawn() */
 static const char *dmenucmd[]   = { "devos-ui", "run", NULL };
-static const char *appscmd[]    = { "devos-dwm-dock", "apps", NULL };
+static const char *appscmd[]    = { "devos-dock", "apps", NULL };
 static const char *termcmd[]    = { "devos-ui", "term", NULL };
 static const char *browsercmd[] = { "brave", NULL };
 static const char *privatecmd[] = { "brave", "--incognito", NULL };

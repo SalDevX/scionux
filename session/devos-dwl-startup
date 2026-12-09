@@ -31,6 +31,8 @@ setsid -f wl-paste --watch cliphist store >/dev/null 2>&1
 # as the dwm session does.
 { devos-background list; find "$root/themes" "$HOME/.config/devos/themes" -name preview.png 2>/dev/null; } \
   | setsid -f nice -n 19 "$root/picker/devos-picker" --cache >/dev/null 2>&1
+# Omarchy's dock and its app grid (dock/, layer surfaces)
+[[ -x $root/dock/devos-dock ]] && setsid -f devos-dock >/dev/null 2>&1
 # The polkit dialog: our own (polkit/, a layer surface), polkit-gnome's if it
 # isn't built.
 if [[ -x $root/polkit/devos-polkit ]]; then

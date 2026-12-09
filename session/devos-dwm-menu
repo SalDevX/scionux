@@ -13,7 +13,7 @@ root="$(dirname "$(readlink -f "$0")")/.."
 # a when shows only while that shell test succeeds, as in Omarchy's file.
 # Glyphs are Omarchy's own codepoints.
 rows='
-apps|\U000f003b|Apps|devos-dwm-dock apps|
+apps|\U000f003b|Apps|devos-dock apps|
 appearance|\U000f03d8|Appearance||
 trigger|\U000f14de|Trigger||
 setup|\U0000e615|Setup||
