@@ -10,7 +10,7 @@ A tiling session for DevOS on the MacBook, modelled on Omarchy's hotkeys, themes
 | `lib/` | libdevos, what the C programs share: the theme, drawing helpers, Omarchy's easing, the icon theme, pictures (JPEG, WebP and PNG, read by their first bytes), what's playing as the media daemon publishes it, Omarchy's panel controls (buttons, switch, text field, tooltip), and the X11 window, grab and monitor code. Linked into each statically |
 | `bar/` | The dwm session's top bar, Omarchy's bar in C; its layout and glyphs are in `bar/config.h` |
 | `dock/` | The dwm session's dock and app grid, Omarchy's, in C; their sizes and pins are in `dock/config.h` |
-| `lock/` | The dwm session's lock screen, Omarchy's, in C; its sizes and text are in `lock/config.h` |
+| `lock/` | The lock screen, Omarchy's, in C, for both sessions (ext-session-lock under dwl); its sizes and text are in `lock/config.h` |
 | `menu/` | The dwm session's menus and launcher, Omarchy's select menu in C, in place of dmenu; its sizes are in `menu/config.h` |
 | `notify/` | The notifications, Omarchy's, in C, for both sessions, in place of dunst and mako; its sizes and timings are in `notify/config.h` |
 | `mission/` | The dwm session's Mission Control, in C, in Omarchy's style; its sizes are in `mission/config.h` |

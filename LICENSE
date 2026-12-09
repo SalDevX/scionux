@@ -43,8 +43,8 @@ Parts that come from elsewhere keep their own licences:
 - lib/protocols/: Wayland protocol descriptions, each under the licence
   in its own copyright block: wlr-layer-shell-unstable-v1.xml (from dwl's
   copy of wlr-protocols, Drew DeVault, MIT/X11-style), and xdg-shell.xml,
-  cursor-shape-v1.xml and tablet-unstable-v2.xml (wayland-protocols 1.50,
-  MIT). See lib/protocols/NOTICE.
+  cursor-shape-v1.xml, tablet-unstable-v2.xml and ext-session-lock-v1.xml
+  (wayland-protocols 1.50, MIT). See lib/protocols/NOTICE.
 - tools/wl-pointer/wlr-virtual-pointer-unstable-v1.xml: from wlr-protocols
   (https://gitlab.freedesktop.org/wlroots/wlr-protocols), copied from the
   copy a Rust crate (wayland-protocols-wlr 0.3.12) had already put on this

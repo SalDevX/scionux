@@ -88,7 +88,7 @@ The order, smallest and most self-contained first:
 | --- | --- | --- | --- |
 | 1 | OSD (done 2026-12-09, headless dwl only: a real login and key presses untested) | layer surface, no input | nothing (no OSD before) |
 | 2 | notifications (done 2026-12-09, headless dwl only) | layer surface, input region for the decks, exclusive keyboard in keyboard mode | mako |
-| 3 | lock | ext-session-lock, the keyboard through xkbcommon | `devos-dwl-lock`'s locker |
+| 3 | lock (done 2026-12-09, headless dwl only, PAM stubbed) | ext-session-lock, the keyboard through xkbcommon | swaylock in `devos-dwl-lock` |
 | 4 | bar | top layer with an exclusive zone; dwl's state in the runtime folder; StatusNotifierItem for the tray (XEmbed is X only) | dwlb |
 | 5 | menu, picker, panels | overlay layer with the keyboard exclusive; pointer and keyboard in the library | the dwl menu scripts |
 | 6 | polkit | as the panels | polkit-gnome |
