@@ -24,9 +24,10 @@
  * folder's "bar" (devos-dwl-startup writes it from dwl's status lines: the
  * five numbers of _DEVOS_BAR_STATE, then the layout's symbol), requests go
  * to dwl as lines in the folder's "request" FIFO (wm/dwl/config.h), and the
- * theme is reread when ~/.local/state/devos/theme.name changes. No tray and
- * no media there yet; a fullscreen window covers the bar rather than
- * hiding it, so the windows don't move. */
+ * theme is reread when ~/.local/state/devos/theme.name changes. Its tray
+ * is a StatusNotifierItem host (sni.c), drawn in the same drawer; it runs
+ * on GLib's main loop for D-Bus. No media there yet; a fullscreen window
+ * covers the bar rather than hiding it, so the windows don't move. */
 
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -35,7 +36,6 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <math.h>
-#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,10 +50,12 @@
 #include <X11/Xutil.h>
 #include <cairo-xlib.h>
 #include <cairo.h>
+#include <glib-unix.h>
 #include <pango/pangocairo.h>
 
 #include "devos.h"
 #include "config.h"
+#include "sni.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 #define MAXTAGS    32
@@ -76,7 +78,7 @@ static const char *atomnames[AtomLast] = {
 
 /* _DEVOS_BAR_STATE, as dwm's config.h writes it */
 enum { BarOn, BarOccupied, BarUrgent, BarView, BarFullscreen, BarLast };
-enum { RegMenu, RegTag, RegModule, RegClock, RegTray, RegMedia };
+enum { RegMenu, RegTag, RegModule, RegClock, RegTray, RegMedia, RegTrayItem };
 
 typedef struct { const char *name; char glyph[64]; char label[128]; int urgent; } Module;
 typedef struct { int x0, x1, kind, arg; } Hit;
@@ -131,6 +133,8 @@ static DvWsurface *wsurf;
 static int wpending;          /* a frame waiting for a free buffer */
 static double wremake;        /* when to ask for a surface again, its output gone */
 static int runfd = -1, themefd = -1;
+static guint widle, wtimer, wstatuswatch;
+static int wstatusfd = -1;
 
 static pid_t statuspid;
 static int statusfd = -1;
@@ -629,6 +633,8 @@ trayshown(void)
 {
 	int i, n = 0;
 
+	if (wl)
+		return sni_count();
 	for (i = 0; i < ntray; i++)
 		n += tray[i].mapped;
 	return n;
@@ -940,8 +946,18 @@ draw(void)
 		x -= n * (trayicon + 8) + 4;
 	}
 	trayx0 = x;
-	if (n)
+	if (n && (!wl || (traydrawer && !trayopen)))
 		addregion(trayx0, trayx1, RegTray, 0);
+	/* Wayland's tray: the items' icons, each its own button */
+	for (i = 0, x = trayx0 + 4; wl && (!traydrawer || trayopen) && i < n; i++, x += trayicon + 8) {
+		cairo_surface_t *icon = sni_icon(i);
+
+		if (icon) {
+			cairo_set_source_surface(cr, icon, x + 4, (barheight - trayicon) / 2);
+			cairo_paint(cr);
+		}
+		addregion(x, x + trayicon + 8, RegTrayItem, i);
+	}
 	for (i = 0, x = trayx0 + 4; !wl && i < ntray; i++) {
 		if (!tray[i].mapped || (traydrawer && !trayopen)) {
 			XUnmapWindow(dpy, tray[i].wrap);
@@ -1050,6 +1066,9 @@ click(int x, unsigned int button)
 	case RegTray:
 		if (traydrawer)
 			settrayopen(1);
+		break;
+	case RegTrayItem:
+		sni_click(r->arg, button, (r->x0 + r->x1) / 2, barheight);
 		break;
 	}
 }
@@ -1275,6 +1294,9 @@ return wake;
 /* ------------------------------------------------------------------ Wayland */
 
 static void wmake(void);
+static void wkick(void);
+static gboolean wstatusready(gint fd, GIOCondition cond, gpointer data);
+static gboolean wtimeout(gpointer data);
 
 /* The size to draw at; 0 by 0 when the output went away, and a surface is
  * asked for again a second later, on whichever output there is then. */
@@ -1298,6 +1320,7 @@ wconfigure(DvWsurface *s, int w, int h, void *data)
 	}
 	mapped = 1;
 	needdraw = 1;
+	wkick();
 }
 
 static void
@@ -1326,6 +1349,7 @@ winput(const DvWinput *e, void *data)
 		pointer(0, 0);
 		break;
 	}
+	wkick();
 }
 
 /* The theme's name changing, in ~/.local/state/devos (devos-theme writes it
@@ -1347,12 +1371,119 @@ watchtheme(void)
 	return fd;
 }
 
+/* What's due, then a timer for the next: run after every event. */
+static void
+wrun(void)
+{
+	double wake;
+
+	if (wremake && now() >= wremake)
+		wmake();
+	wake = step();
+	if (wpending && !needdraw)
+		wshow();
+	if (wpending && wake > 16)
+		wake = 16; /* for a buffer to come back */
+	if (wremake && wremake - now() < wake)
+		wake = MAX(0, wremake - now());
+	if (statusfd != wstatusfd) {
+		if (wstatuswatch)
+			g_source_remove(wstatuswatch);
+		wstatuswatch = 0;
+		if (statusfd >= 0)
+			wstatuswatch = g_unix_fd_add(statusfd, G_IO_IN | G_IO_HUP | G_IO_ERR, wstatusready, NULL);
+		wstatusfd = statusfd;
+	}
+	if (wtimer)
+		g_source_remove(wtimer);
+	wtimer = g_timeout_add(wake < 0 ? 0 : (guint)ceil(wake), wtimeout, NULL);
+}
+
+static gboolean
+widlerun(gpointer data)
+{
+	(void)data;
+	widle = 0;
+	wrun();
+	return G_SOURCE_REMOVE;
+}
+
+static gboolean
+wtimeout(gpointer data)
+{
+	(void)data;
+	wtimer = 0;
+	wrun();
+	return G_SOURCE_REMOVE;
+}
+
+static void
+wkick(void)
+{
+	if (!widle)
+		widle = g_idle_add(widlerun, NULL);
+}
+
+static gboolean
+wstatusready(gint fd, GIOCondition cond, gpointer data)
+{
+	(void)cond;
+	(void)data;
+	readstatus();
+	wkick();
+	if (statusfd != fd) { /* it stopped, and its descriptor is closed */
+		wstatuswatch = 0;
+		wstatusfd = -1;
+		return G_SOURCE_REMOVE;
+	}
+	return G_SOURCE_CONTINUE;
+}
+
+static gboolean
+wfdready(gint fd, GIOCondition cond, gpointer data)
+{
+	(void)cond;
+	(void)data;
+	if (fd == runfd) {
+		if (dv_runchanged(runfd, "bar"))
+			wreadstate();
+	} else if (dv_runchanged(themefd, "theme.name")) {
+		loadcolors();
+	}
+	wkick();
+	return G_SOURCE_CONTINUE;
+}
+
+static gboolean
+wreload(gpointer data)
+{
+	(void)data;
+	reloadwanted = 1;
+	wkick();
+	return G_SOURCE_CONTINUE;
+}
+
+/* An item came, went or changed. */
+static void
+traychanged(void)
+{
+	needdraw = 1;
+	wkick();
+}
+
+/* The compositor gone ends the program from the library: the status goes
+ * with it. */
+static void
+wexit(void)
+{
+	if (statuspid > 0)
+		kill(-statuspid, SIGTERM);
+}
+
 static int
 wmain(void)
 {
-	struct pollfd p[3];
-	double wake;
-	int n, lockfd;
+	int lockfd;
 
 	if ((lockfd = dv_runlock("bar")) < 0) {
 		fputs("devos-bar: already running\n", stderr);
@@ -1360,42 +1491,22 @@ wmain(void)
 	}
 	(void)lockfd; /* held while the bar runs */
 	common();
+	atexit(wexit);
+	g_unix_signal_add(SIGUSR1, wreload, NULL);
 	dv_winput(wl, winput, NULL);
-	runfd = dv_runwatch();
-	themefd = watchtheme();
+	dv_wwatch(wl);
+	if ((runfd = dv_runwatch()) >= 0)
+		g_unix_fd_add(runfd, G_IO_IN, wfdready, NULL);
+	if ((themefd = watchtheme()) >= 0)
+		g_unix_fd_add(themefd, G_IO_IN, wfdready, NULL);
+	sni_start(trayicon, traychanged);
 	loadcolors();
 	wreadstate();
 	wmake();
 	startstatus();
-
-	for (;;) {
-		if (wremake && now() >= wremake)
-			wmake();
-		wake = step();
-		if (wpending && !needdraw)
-			wshow();
-		if (wremake && wremake - now() < wake)
-			wake = MAX(0, wremake - now());
-		n = 0;
-		if (statusfd >= 0)
-			p[n++] = (struct pollfd){ .fd = statusfd, .events = POLLIN };
-		if (runfd >= 0)
-			p[n++] = (struct pollfd){ .fd = runfd, .events = POLLIN };
-		if (themefd >= 0)
-			p[n++] = (struct pollfd){ .fd = themefd, .events = POLLIN };
-		if (dv_wpoll(wl, p, n, wake < 0 ? 0 : (int)ceil(wake)) < 0)
-			quit(0); /* the compositor has gone */
-		for (n--; n >= 0; n--) {
-			if (!(p[n].revents & (POLLIN | POLLHUP)))
-				continue;
-			if (p[n].fd == statusfd)
-				readstatus();
-			else if (p[n].fd == runfd && dv_runchanged(runfd, "bar"))
-				wreadstate();
-			else if (p[n].fd == themefd && dv_runchanged(themefd, "theme.name"))
-				loadcolors();
-		}
-	}
+	wkick();
+	g_main_loop_run(g_main_loop_new(NULL, FALSE));
+	return 0;
 }
 
 int
