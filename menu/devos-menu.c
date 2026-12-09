@@ -28,6 +28,10 @@
  * Backspace or Left with nothing typed, a right click, or the "←" before the
  * search line exits 2, to go back up a level. Escape clears what's typed
  * first, and with nothing typed closes the menu, as Omarchy's does.
+ *
+ * Under dwl (WAYLAND_DISPLAY set) it is an overlay layer surface over the
+ * whole output, the bar included, holding the keyboard (exclusive), drawn
+ * exactly as the X window is. The level keys are dwl's own there.
  */
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -86,6 +90,12 @@ static int sel;
 static double scroll;
 
 static int cardx, cardy, cardh, listh, maxlisth = -1;
+
+/* Wayland: the connection, the surface over the output, a frame waiting for
+ * a free buffer */
+static DvWl *wl;
+static DvWsurface *wsurf;
+static int wdirty;
 static int pointerarmed, pointerx0 = -1, pointery0 = -1;
 
 /* ------------------------------------------------------------------ helpers */
@@ -604,7 +614,14 @@ drawgrid(cairo_t *cr, double x, double y, double w)
 static void
 draw(void)
 {
-	cairo_t *cr = cairo_create(surface);
+	cairo_t *cr;
+
+	if (wl && !(surface = dv_wbuffer(wsurf))) {
+		wdirty = 1; /* drawn when the compositor lets one go */
+		return;
+	}
+	wdirty = 0;
+	cr = cairo_create(surface);
 	double x = cardx - mx, y = cardy - my, cx = x + inset(), cw = width - 2 * inset();
 	double ly = y + inset() + headerheight + spacing, top, more;
 	size_t m;
@@ -651,18 +668,34 @@ draw(void)
 	cairo_paint(cr);
 	cairo_destroy(cr);
 	cairo_surface_flush(surface);
-	XFlush(dpy);
+	if (wl)
+		dv_wpresent(wsurf);
+	else
+		XFlush(dpy);
 }
 
 /* ------------------------------------------------------------------- events */
 
+/* The window or surface gone, and the keyboard let go, before answering. */
 static void
-finish(int typed)
+closewin(void)
 {
+	if (wl) {
+		dv_wdestroy(wsurf);
+		dv_wroundtrip(wl);
+		dv_wclose(wl);
+		return;
+	}
 	XUngrabKeyboard(dpy, CurrentTime);
 	XUngrabPointer(dpy, CurrentTime);
 	XDestroyWindow(dpy, win);
 	XCloseDisplay(dpy);
+}
+
+static void
+finish(int typed)
+{
+	closewin();
 	if (!typed && nmatches)
 		printitem(&items[matches[sel]]);
 	else if (textlen)
@@ -677,10 +710,7 @@ finish(int typed)
 static void
 cancel(int code)
 {
-	XUngrabKeyboard(dpy, CurrentTime);
-	XUngrabPointer(dpy, CurrentTime);
-	XDestroyWindow(dpy, win);
-	XCloseDisplay(dpy);
+	closewin();
 	exit(code);
 }
 
@@ -689,7 +719,8 @@ textchanged(void)
 {
 	filter();
 	layout();
-	XFlush(dpy);
+	if (!wl)
+		XFlush(dpy);
 }
 
 static void
@@ -715,29 +746,16 @@ deleteword(void)
 	text[textlen] = '\0';
 }
 
+/* A key, with its text (n bytes in buf) and the modifiers as X's mask. */
 static void
-keypress(XKeyEvent *e)
+keyact(KeySym ks, const char *buf, int n, unsigned int state)
 {
-	char buf[64];
-	KeySym ks = NoSymbol;
-	Status status;
-	int n, page = listh / rowheight > 1 ? listh / rowheight - 1 : 1;
-
-	if (dv_xlevelkey(e))
-		return;
+	int page = listh / rowheight > 1 ? listh / rowheight - 1 : 1;
 
 	if (grid)
 		page = (listh / cellsize > 1 ? listh / cellsize : 1) * columns();
 
-	if (xic)
-		n = Xutf8LookupString(xic, e, buf, sizeof buf - 1, &ks, &status);
-	else
-		n = XLookupString(e, buf, sizeof buf - 1, &ks, NULL);
-	if (n < 0)
-		n = 0;
-	buf[n] = '\0';
-
-	if (e->state & ControlMask) {
+	if (state & ControlMask) {
 		switch (ks) {
 		case XK_n: case XK_j: move(1); break;
 		case XK_p: case XK_k: move(-1); break;
@@ -775,7 +793,7 @@ keypress(XKeyEvent *e)
 		break;
 	case XK_Return:
 	case XK_KP_Enter:
-		finish(e->state & ShiftMask);
+		finish(state & ShiftMask);
 		break;
 	case XK_Down: case XK_KP_Down: move(grid ? columns() : 1); break;
 	case XK_Up: case XK_KP_Up: move(grid ? -columns() : -1); break;
@@ -811,6 +829,26 @@ keypress(XKeyEvent *e)
 	draw();
 }
 
+static void
+keypress(XKeyEvent *e)
+{
+	char buf[64];
+	KeySym ks = NoSymbol;
+	Status status;
+	int n;
+
+	if (dv_xlevelkey(e))
+		return;
+	if (xic)
+		n = Xutf8LookupString(xic, e, buf, sizeof buf - 1, &ks, &status);
+	else
+		n = XLookupString(e, buf, sizeof buf - 1, &ks, NULL);
+	if (n < 0)
+		n = 0;
+	buf[n] = '\0';
+	keyact(ks, buf, n, e->state);
+}
+
 /* The row under (x, y), in the window, or -1. */
 static int
 rowat(int x, int y)
@@ -842,30 +880,30 @@ incard(int x, int y)
 }
 
 static void
-buttonpress(XButtonEvent *e)
+press(int x, int y, unsigned int button)
 {
 	int r;
 
-	switch (e->button) {
+	switch (button) {
 	case Button1:
-		if (!incard(e->x, e->y))
+		if (!incard(x, y))
 			cancel(1);
 		/* The "←" before the search line. */
-		if (back && e->x < cardx - mx + inset() + backw &&
-		    e->y >= cardy - my + inset() && e->y < cardy - my + inset() + headerheight)
+		if (back && x < cardx - mx + inset() + backw &&
+		    y >= cardy - my + inset() && y < cardy - my + inset() + headerheight)
 			cancel(2);
-		if ((r = rowat(e->x, e->y)) >= 0) {
+		if ((r = rowat(x, y)) >= 0) {
 			sel = r;
 			finish(0);
 		}
 		break;
 	case Button3:
-		if (back && incard(e->x, e->y))
+		if (back && incard(x, y))
 			cancel(2);
 		break;
 	case Button4:
 	case Button5:
-		scroll += (e->button == Button4 ? -3 : 3) * (grid ? cellsize : rowheight);
+		scroll += (button == Button4 ? -3 : 3) * (grid ? cellsize : rowheight);
 		clampscroll();
 		draw();
 		break;
@@ -875,21 +913,21 @@ buttonpress(XButtonEvent *e)
 /* The pointer picks a row once it moves, not because the card opened under
  * it (Menu.qml's disarmPointer). */
 static void
-motion(XMotionEvent *e)
+motion(int x, int y)
 {
 	int r;
 
 	if (!pointerarmed) {
 		if (pointerx0 < 0) {
-			pointerx0 = e->x;
-			pointery0 = e->y;
+			pointerx0 = x;
+			pointery0 = y;
 			return;
 		}
-		if (abs(e->x - pointerx0) + abs(e->y - pointery0) < 4)
+		if (abs(x - pointerx0) + abs(y - pointery0) < 4)
 			return;
 		pointerarmed = 1;
 	}
-	if ((r = rowat(e->x, e->y)) >= 0 && r != sel) {
+	if ((r = rowat(x, y)) >= 0 && r != sel) {
 		sel = r;
 		draw();
 	}
@@ -903,6 +941,65 @@ static int
 grab(void)
 {
 	return dv_xgrab(dpy, win, ButtonPressMask | ButtonReleaseMask | PointerMotionMask, None) & DV_GRABKEYBOARD;
+}
+
+/* ------------------------------------------------------------------ Wayland */
+
+static void
+wconfigure(DvWsurface *s, int w, int h, void *data)
+{
+	(void)s;
+	(void)data;
+	if (!w || !h)
+		cancel(1); /* its output went away */
+	if (w != mw || h != mh) {
+		mw = w;
+		mh = h;
+		if (width > mw - 2 * gapsout)
+			width = mw - 2 * gapsout;
+		maxlisth = -1; /* laid out again for this size */
+		cardy = 0;
+		layout();
+	}
+	wdirty = 1;
+}
+
+static void
+winput(const DvWinput *e, void *data)
+{
+	(void)data;
+	switch (e->type) {
+	case DV_WKEY:
+		keyact(e->sym, e->text, strlen(e->text), e->mods);
+		break;
+	case DV_WPRESS:
+		press((int)e->x, (int)e->y, e->button);
+		break;
+	case DV_WENTER:
+	case DV_WMOTION:
+		motion((int)e->x, (int)e->y);
+		break;
+	}
+}
+
+static int
+wmain(void)
+{
+	dv_themedefaults(&theme);
+	dv_themeload(&theme);
+	filter();
+	dv_winput(wl, winput, NULL);
+	wsurf = dv_wlayer(wl, DV_WOVERLAY, DV_WANCHORTOP | DV_WANCHORBOTTOM | DV_WANCHORLEFT | DV_WANCHORRIGHT,
+		0, 0, "devos-menu", wconfigure, NULL);
+	dv_wexclusive(wsurf, -1);
+	dv_wkeyboard(wsurf, DV_WKEYEXCLUSIVE);
+	dv_wcommit(wsurf);
+	for (;;) {
+		if (wdirty && dv_wconfigured(wsurf))
+			draw();
+		if (dv_wpoll(wl, NULL, 0, -1) < 0)
+			return 1;
+	}
 }
 
 static int
@@ -948,6 +1045,13 @@ main(int argc, char *argv[])
 	}
 
 	readitems();
+	if (getenv("WAYLAND_DISPLAY")) {
+		if (!(wl = dv_wopen())) {
+			fputs("devos-menu: can't open the Wayland display\n", stderr);
+			return 1;
+		}
+		return wmain();
+	}
 	if (!(dpy = XOpenDisplay(NULL))) {
 		fputs("devos-menu: can't open the display\n", stderr);
 		return 1;
@@ -994,10 +1098,10 @@ main(int argc, char *argv[])
 			keypress(&ev.xkey);
 			break;
 		case ButtonPress:
-			buttonpress(&ev.xbutton);
+			press(ev.xbutton.x, ev.xbutton.y, ev.xbutton.button);
 			break;
 		case MotionNotify:
-			motion(&ev.xmotion);
+			motion(ev.xmotion.x, ev.xmotion.y);
 			break;
 		}
 	}
