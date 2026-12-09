@@ -54,6 +54,11 @@ static XIC xic;
 static cairo_surface_t *surface;
 static int sw, sh;
 
+/* Wayland: an overlay layer surface over the output, the keyboard its own */
+static DvWl *wl;
+static DvWsurface *wsurf;
+static int wdirty;
+
 static DvTheme theme;
 
 static Item *items;
@@ -332,9 +337,16 @@ drawlabel(cairo_t *cr, const char *s, int px, PangoWeight weight, double y, doub
 static void
 draw(void)
 {
-	cairo_t *cr = cairo_create(surface);
+	cairo_t *cr;
 	int r, n = radius(), d;
 	double y;
+
+	if (wl && !(surface = dv_wbuffer(wsurf))) {
+		wdirty = 1; /* drawn when the compositor lets one go */
+		return;
+	}
+	wdirty = 0;
+	cr = cairo_create(surface);
 
 	g_mutex_lock(&lock);
 	cairo_push_group(cr);
@@ -364,7 +376,10 @@ draw(void)
 	cairo_paint(cr);
 	cairo_destroy(cr);
 	cairo_surface_flush(surface);
-	XFlush(dpy);
+	if (wl)
+		dv_wpresent(wsurf);
+	else
+		XFlush(dpy);
 }
 
 /* The next image to decode: the one picked, then outward from it; NULL when
@@ -420,10 +435,15 @@ moved(void)
 static void
 quit(Item *picked)
 {
-	XUngrabKeyboard(dpy, CurrentTime);
-	XUngrabPointer(dpy, CurrentTime);
-	XDestroyWindow(dpy, win);
-	XCloseDisplay(dpy);
+	if (wl) {
+		dv_wdestroy(wsurf);
+		dv_wroundtrip(wl);
+	} else {
+		XUngrabKeyboard(dpy, CurrentTime);
+		XUngrabPointer(dpy, CurrentTime);
+		XDestroyWindow(dpy, win);
+		XCloseDisplay(dpy);
+	}
 	if (!picked)
 		exit(1);
 	puts(picked->line);
@@ -444,24 +464,10 @@ step(int by)
 	gatex = gatey = -1;
 }
 
+/* A key, with its text (n bytes) and the modifiers as X's mask. */
 static void
-keypress(XKeyEvent *e)
+keyact(KeySym ks, const char *buf, int n, unsigned int state)
 {
-	char buf[64];
-	KeySym ks = NoSymbol;
-	Status status;
-	int n;
-
-	if (dv_xlevelkey(e))
-		return;
-
-	if (xic)
-		n = Xutf8LookupString(xic, e, buf, sizeof buf - 1, &ks, &status);
-	else
-		n = XLookupString(e, buf, sizeof buf - 1, &ks, NULL);
-	n = MAX(n, 0);
-	buf[n] = '\0';
-
 	switch (ks) {
 	case XK_Escape:
 		if (!textlen)
@@ -489,7 +495,7 @@ keypress(XKeyEvent *e)
 		filter();
 		break;
 	default:
-		if (filterable && n > 0 && !(e->state & ControlMask) && !iscntrl((unsigned char)buf[0]) &&
+		if (filterable && n > 0 && !(state & ControlMask) && !iscntrl((unsigned char)buf[0]) &&
 		    textlen + n < sizeof text - 1) {
 			memcpy(text + textlen, buf, n);
 			textlen += n;
@@ -498,6 +504,26 @@ keypress(XKeyEvent *e)
 		}
 	}
 	draw();
+}
+
+static void
+keypress(XKeyEvent *e)
+{
+	char buf[64];
+	KeySym ks = NoSymbol;
+	Status status;
+	int n;
+
+	if (dv_xlevelkey(e))
+		return;
+
+	if (xic)
+		n = Xutf8LookupString(xic, e, buf, sizeof buf - 1, &ks, &status);
+	else
+		n = XLookupString(e, buf, sizeof buf - 1, &ks, NULL);
+	n = MAX(n, 0);
+	buf[n] = '\0';
+	keyact(ks, buf, n, e->state);
 }
 
 static int
@@ -555,13 +581,13 @@ motion(int x, int y)
 }
 
 static void
-press(XButtonEvent *e)
+press(int y, unsigned int button)
 {
-	switch (e->button) {
+	switch (button) {
 	case Button1:
-		if (inband(e->y) && nmatches)
+		if (inband(y) && nmatches)
 			quit(&items[matches[pos]]);
-		else if (e->y < cary - top || e->y > cary - top + cardh)
+		else if (y < cary - top || y > cary - top + cardh)
 			quit(NULL);
 		break;
 	case Button4: step(-1); draw(); break;
@@ -575,6 +601,68 @@ static int
 grab(void)
 {
 	return dv_xgrab(dpy, win, ButtonPressMask | PointerMotionMask, None) & DV_GRABKEYBOARD;
+}
+
+/* ------------------------------------------------------------------ Wayland */
+
+static void
+wconfigure(DvWsurface *s, int w, int h, void *data)
+{
+	(void)s;
+	(void)data;
+	if (!w || !h)
+		quit(NULL); /* its output went away */
+	sw = w;
+	sh = h;
+	place();
+	wdirty = 1;
+}
+
+static void
+winput(const DvWinput *e, void *data)
+{
+	(void)data;
+	switch (e->type) {
+	case DV_WKEY:
+		keyact(e->sym, e->text, strlen(e->text), e->mods);
+		break;
+	case DV_WPRESS:
+		press((int)e->y, e->button);
+		break;
+	case DV_WENTER:
+	case DV_WMOTION:
+		motion((int)e->x, (int)e->y);
+		break;
+	}
+}
+
+static int
+wmain(void)
+{
+	struct pollfd pfd;
+	char buf[64];
+
+	dv_themedefaults(&theme);
+	dv_themeload(&theme);
+	dv_winput(wl, winput, NULL);
+	wsurf = dv_wlayer(wl, DV_WOVERLAY, DV_WANCHORTOP | DV_WANCHORBOTTOM | DV_WANCHORLEFT | DV_WANCHORRIGHT,
+		0, 0, "devos-picker", wconfigure, NULL);
+	dv_wexclusive(wsurf, -1);
+	dv_wkeyboard(wsurf, DV_WKEYEXCLUSIVE);
+	dv_wcursor(wsurf, DV_WCURSORHAND);
+	dv_wcommit(wsurf);
+	if (pipe(ready) < 0)
+		return 1;
+	g_thread_new("decoder", decoder, NULL);
+	pfd = (struct pollfd){ ready[0], POLLIN, 0 };
+	for (;;) {
+		if (wdirty && dv_wconfigured(wsurf))
+			draw();
+		if (dv_wpoll(wl, &pfd, 1, -1) < 0)
+			return 1;
+		if (pfd.revents & POLLIN && read(ready[0], buf, sizeof buf) > 0)
+			wdirty = 1;
+	}
 }
 
 int
@@ -617,6 +705,13 @@ main(int argc, char *argv[])
 		return 0;
 	}
 
+	if (getenv("WAYLAND_DISPLAY")) {
+		if (!(wl = dv_wopen())) {
+			fputs("devos-picker: can't open the Wayland display\n", stderr);
+			return 1;
+		}
+		return wmain();
+	}
 	if (!(dpy = XOpenDisplay(NULL))) {
 		fputs("devos-picker: can't open the display\n", stderr);
 		return 1;
@@ -666,7 +761,7 @@ main(int argc, char *argv[])
 				keypress(&ev.xkey);
 				break;
 			case ButtonPress:
-				press(&ev.xbutton);
+				press(ev.xbutton.y, ev.xbutton.button);
 				break;
 			case MotionNotify:
 				motion(ev.xmotion.x, ev.xmotion.y);
