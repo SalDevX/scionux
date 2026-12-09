@@ -140,9 +140,9 @@ case ${1:-menu} in
   menu)
     # Omarchy's theme picker: each theme's preview.png in the carousel
     # (picker/devos-picker), named under it, narrowed by typing. Without the
-    # picker (on Wayland, or not built), the menu.
+    # picker built, the menu.
     picker="$(dirname "$(readlink -f "$0")")/../picker/devos-picker"
-    if [[ -z ${WAYLAND_DISPLAY:-} && -x $picker ]]; then
+    if [[ -x $picker ]]; then
       rows="" selected=""
       while IFS= read -r name; do
         preview="$(theme_path "$name")/preview.png"

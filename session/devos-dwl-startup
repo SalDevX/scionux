@@ -24,6 +24,10 @@ setsid -f devos-dwl-idle >/dev/null 2>&1
 # The lock's blurred wallpaper, ahead of the first lock.
 setsid -f "$root/lock/devos-lock" --cache "$(devos-background current)" >/dev/null 2>&1
 setsid -f wl-paste --watch cliphist store >/dev/null 2>&1
+# The theme and background pickers' thumbnails, made ahead at low priority,
+# as the dwm session does.
+{ devos-background list; find "$root/themes" "$HOME/.config/devos/themes" -name preview.png 2>/dev/null; } \
+  | setsid -f nice -n 19 "$root/picker/devos-picker" --cache >/dev/null 2>&1
 setsid -f /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 >/dev/null 2>&1
 
 # The bar: our own (bar/devos-bar, a layer surface) reading dwl's state from

@@ -56,9 +56,9 @@ case ${1:-menu} in
   menu)
     files="$(list)"
     # Omarchy's background picker, the carousel (picker/devos-picker); the
-    # menu without it (on Wayland, or not built).
+    # menu without it (not built).
     picker="$(dirname "$(readlink -f "$0")")/../picker/devos-picker"
-    if [[ -z ${WAYLAND_DISPLAY:-} && -x $picker ]]; then
+    if [[ -x $picker ]]; then
       choice="$(printf '%s\n' "$files" | "$picker" --selected "$(current)")"
     else
       choice="$(printf '%s\n' "$files" | devos-ui menu "Background:")"
