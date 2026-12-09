@@ -53,6 +53,21 @@ dv_easeout(double x)
 	return bezier(1.0, 1.0, s);
 }
 
+int
+dv_textsize(void)
+{
+	const char *s = getenv("DEVOS_TEXTSIZE");
+	int t = s ? atoi(s) : 0;
+
+	return t >= 9 && t <= 20 ? t : 12;
+}
+
+int
+dv_px(int px)
+{
+	return (px * dv_textsize() + 6) / 12;
+}
+
 void
 dv_rgba(cairo_t *cr, const double c[3], double a)
 {

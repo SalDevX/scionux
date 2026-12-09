@@ -383,7 +383,13 @@ settextsize(int px)
 	GPid pid;
 	int in;
 
+	long v = px;
+
 	ds.textpx = px;
+	/* the bar, the room dwm keeps for it and the panels follow at once */
+	XChangeProperty(dpy, DefaultRootWindow(dpy), XInternAtom(dpy, "_DEVOS_TEXTSIZE", False),
+		XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&v, 1);
+	XFlush(dpy);
 	g_mkdir_with_parents(dir, 0755);
 	g_file_set_contents(path, text, -1, NULL);
 	if (g_spawn_async_with_pipes(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, &pid, &in, NULL, NULL, NULL)) {

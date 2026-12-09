@@ -9,7 +9,7 @@ static const unsigned int borderpx  = 2;        /* border pixel of windows */
 static const unsigned int snap      = 32;       /* snap pixel */
 static const int showbar            = 1;        /* 0 means no bar */
 static const int topbar             = 1;        /* 0 means bottom bar */
-static const int barheight          = 26;       /* bar/devos-bar's height, which dwm keeps free */
+static int barheight                = 26;       /* bar/devos-bar's height, which dwm keeps free; at text size 12, scaled at start as the bar does (dv_px) */
 static const char *fonts[]          = { "JetBrainsMono Nerd Font:size=10" };
 
 /* Colours until the theme says otherwise; see loadtheme() below. The theme
@@ -467,6 +467,59 @@ reloadtheme(void)
 	drawbars();
 }
 
+/* The display panel's text size: the bar is that much taller (lib/draw.c's
+ * dv_px, which dwm doesn't link). At start from DEVOS_TEXTSIZE, which
+ * devos-dwm-session exports; then live from the root's _DEVOS_TEXTSIZE,
+ * which the panel sets as its slider moves: the room kept for the bar
+ * changes at once, and programs started after get the new size. */
+static Atom textsizeatom;
+
+static void
+scalebar(int t)
+{
+	char v[8];
+
+	if (t < 9 || t > 20)
+		t = 12;
+	barheight = (26 * t + 6) / 12;
+	snprintf(v, sizeof v, "%d", t);
+	setenv("DEVOS_TEXTSIZE", v, 1);
+}
+
+static void
+textsizechanged(void)
+{
+	Atom type;
+	int format;
+	unsigned long n, after;
+	unsigned char *data = NULL;
+	Monitor *m;
+	Client *c;
+	int t = 0;
+
+	if (XGetWindowProperty(dpy, root, textsizeatom, 0, 1, False, XA_CARDINAL,
+		&type, &format, &n, &after, &data) == Success && data) {
+		if (n == 1 && format == 32)
+			t = (int)*(long *)data;
+		XFree(data);
+	}
+	if (t < 9 || t > 20)
+		return;
+	scalebar(t);
+	if (bh == barheight)
+		return;
+	bh = barheight;
+	for (m = mons; m; m = m->next) {
+		updatebarpos(m);
+		/* a floating window's top stays out from under the taller bar */
+		for (c = m->clients; c; c = c->next)
+			if ((c->isfloating || !m->lt[m->sellt]->arrange) && ISVISIBLE(c)
+				&& !c->isfullscreen && c->y < m->wy)
+				resize(c, c->x, m->wy, c->w, c->h, 0);
+	}
+	arrange(NULL);
+}
+
 static void
 themepropertynotify(XEvent *e)
 {
@@ -474,8 +527,14 @@ themepropertynotify(XEvent *e)
 
 	if (!themeatom)
 		themeatom = XInternAtom(dpy, "_DEVOS_THEME", False);
+	if (!textsizeatom)
+		textsizeatom = XInternAtom(dpy, "_DEVOS_TEXTSIZE", False);
 	if (ev->window == root && ev->atom == themeatom) {
 		reloadtheme();
+		return;
+	}
+	if (ev->window == root && ev->atom == textsizeatom) {
+		textsizechanged();
 		return;
 	}
 	zoneatoms();
@@ -884,6 +943,11 @@ static void (*ewmhnext[LASTEvent])(XEvent *);
 __attribute__((constructor)) static void
 setuphooks(void)
 {
+	/* the display panel's text size, which devos-dwm-session exports: the
+	 * bar is that much taller (lib/draw.c's dv_px, which dwm doesn't link) */
+	const char *ts = getenv("DEVOS_TEXTSIZE");
+
+	scalebar(ts ? atoi(ts) : 0);
 	loadtheme();
 	handler[PropertyNotify] = themepropertynotify;
 	handler[MapRequest] = consolemaprequest;

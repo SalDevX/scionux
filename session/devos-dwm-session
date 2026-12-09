@@ -33,10 +33,17 @@ else
   done
 fi
 # The display panel's text size, as Xft.dpi (12px is 96 dpi): GTK, Qt,
-# Chromium, Electron and Alacritty read it as they start.
+# Chromium, Electron and Alacritty read it as they start. DEVOS_TEXTSIZE
+# sizes the bar, the room dwm keeps for it and where the panels drop
+# (lib's dv_px), so they all agree until the next login.
 textsize=$(cat "$state/text-size" 2>/dev/null)
 if [[ $textsize =~ ^[0-9]+$ ]] && (( textsize >= 9 && textsize <= 20 )); then
   xrdb -merge <<<"Xft.dpi: $(( textsize * 8 ))"
+  export DEVOS_TEXTSIZE=$textsize
+  # the display panel changes it live through the root's _DEVOS_TEXTSIZE
+  xprop -root -f _DEVOS_TEXTSIZE 32c -set _DEVOS_TEXTSIZE "$textsize"
+else
+  xprop -root -remove _DEVOS_TEXTSIZE
 fi
 # The pointer's theme and size, as Xfce sets them (Adwaita at 16 unless its
 # settings say otherwise). Left unset, X picks a size from Xft.dpi, so the

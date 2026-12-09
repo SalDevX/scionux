@@ -67,14 +67,14 @@
 enum { NetCurrentDesktop, NetNumberOfDesktops, NetActiveWindow, NetWMWindowType,
 	NetWMWindowTypeDock, DevosBarState, DevosLayout, DevosCycleLayout, DevosTheme,
 	ComptonShadow, Utf8String, TraySelection, TrayOpcode, TrayOrientation, TrayVisual,
-	Manager, XembedInfo, Xembed, DevosWorkspaces, DevosMedia, AtomLast };
+	Manager, XembedInfo, Xembed, DevosWorkspaces, DevosMedia, DevosTextSize, AtomLast };
 static const char *atomnames[AtomLast] = {
 	"_NET_CURRENT_DESKTOP", "_NET_NUMBER_OF_DESKTOPS", "_NET_ACTIVE_WINDOW",
 	"_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DOCK", "_DEVOS_BAR_STATE", "_DEVOS_LAYOUT",
 	"_DEVOS_CYCLE_LAYOUT", "_DEVOS_THEME", "_COMPTON_SHADOW", "UTF8_STRING",
 	"_NET_SYSTEM_TRAY_S0", "_NET_SYSTEM_TRAY_OPCODE", "_NET_SYSTEM_TRAY_ORIENTATION",
 	"_NET_SYSTEM_TRAY_VISUAL", "MANAGER", "_XEMBED_INFO", "_XEMBED", "_DEVOS_WORKSPACES",
-	"_DEVOS_MEDIA",
+	"_DEVOS_MEDIA", "_DEVOS_TEXTSIZE",
 };
 
 /* _DEVOS_BAR_STATE, as dwm's config.h writes it */
@@ -1091,6 +1091,44 @@ pointer(int x, int inside)
 		trayclose = now() + traydelay;
 }
 
+/* The display panel's text size changed (_DEVOS_TEXTSIZE on the root): the
+ * bar starts again at it, every size scaled from config.h's afresh. Its
+ * windows and the tray go with the old connection; tray icons dock again
+ * when the new bar announces the tray. */
+static char **selfargv;
+
+static void
+textsizechanged(void)
+{
+	unsigned long n;
+	long *v;
+	int t = 0;
+	char s[8], path[4096];
+	ssize_t len;
+
+	if ((v = (long *)getprop(root, atom[DevosTextSize], XA_CARDINAL, &n))) {
+		if (n)
+			t = (int)v[0];
+		XFree(v);
+	}
+	if (t < 9 || t > 20 || t == dv_textsize())
+		return;
+	snprintf(s, sizeof s, "%d", t);
+	setenv("DEVOS_TEXTSIZE", s, 1);
+	if (statuspid > 0)
+		kill(-statuspid, SIGTERM);
+	XCloseDisplay(dpy);
+	/* by its real path: /proc/self/exe would rename the process "exe",
+	 * and devos-dwm-bar finds the bar by name */
+	if ((len = readlink("/proc/self/exe", path, sizeof path - 1)) > 0) {
+		path[len] = '\0';
+		execv(path, selfargv);
+	}
+	execvp(selfargv[0], selfargv);
+	perror("devos-bar: execv");
+	_exit(1);
+}
+
 static void
 handle(XEvent *ev)
 {
@@ -1173,6 +1211,8 @@ handle(XEvent *ev)
 				loadcolors();
 			} else if (ev->xproperty.atom == atom[DevosMedia]) {
 				readmedia();
+			} else if (ev->xproperty.atom == atom[DevosTextSize]) {
+				textsizechanged();
 			}
 		} else if ((t = findicon(ev->xproperty.window)) && ev->xproperty.atom == atom[XembedInfo]) {
 			xembedinfo(t);
@@ -1238,6 +1278,7 @@ setup(void)
 
 	XSelectInput(dpy, root, PropertyChangeMask | StructureNotifyMask);
 	loadcolors();
+	textsizechanged(); /* set while no bar ran: start again at it */
 	readstate();
 	readmedia();
 	setuptray();
@@ -1525,6 +1566,18 @@ wmain(void)
 	return 0;
 }
 
+/* config.h's sizes at the session's text size */
+static void
+scalesizes(void)
+{
+	int *px[] = { &barheight, &sidemargin, &textsize, &glyphsize, &iconslot,
+		&tagslot, &tagspacing, &medialabelw, &trayicon };
+	unsigned int i;
+
+	for (i = 0; i < sizeof px / sizeof *px; i++)
+		*px[i] = dv_px(*px[i]);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -1538,6 +1591,8 @@ main(int argc, char *argv[])
 		fprintf(stderr, "usage: devos-bar\n");
 		return 1;
 	}
+	selfargv = argv;
+	scalesizes();
 	if (getenv("WAYLAND_DISPLAY")) {
 		if (!(wl = dv_wopen())) {
 			fprintf(stderr, "devos-bar: cannot open the Wayland display\n");

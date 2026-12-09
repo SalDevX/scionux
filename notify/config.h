@@ -30,7 +30,7 @@ static const int visible     = 3;    /* cards drawn in a shut deck */
 static const double fade     = 0.55; /* opacity of the last one drawn */
 static const int travel      = 24;   /* a card drops in from this far above */
 
-static const int barheight   = 26;   /* the top bar, when it's on */
+#define barheight   dv_px(26)   /* the top bar, when it's on */
 static const int gapsout     = 5;    /* Style.gapsOut: from the screen's edges */
 
 static const int lowms       = 5000; /* low urgency's time on screen */

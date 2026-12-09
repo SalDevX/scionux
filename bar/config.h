@@ -3,17 +3,20 @@
  * Nerd Font codepoints, the ones Omarchy's bar uses. */
 
 /* Omarchy's bar: 26 pixels, see-through, 8 pixels in from each side. The
- * height must match barheight in dwm/config.h, which keeps the space free. */
-static const int barheight  = 26;
-static const int sidemargin = 8;
+ * height must match barheight in dwm/config.h, which keeps the space free.
+ * The sizes below that aren't const are Omarchy's at text size 12: the bar
+ * scales them by the display panel's text size at login (dv_px), as dwm
+ * scales its barheight and the panels theirs. */
+static int barheight  = 26;
+static int sidemargin = 8;
 static const double bgalpha = 0.0;   /* 0: the wallpaper shows through; up to 1 for the theme's background */
 
 static const char *font     = "JetBrainsMono Nerd Font";
-static const int textsize   = 12;    /* the clock and labels */
-static const int glyphsize  = 13;    /* the icons */
-static const int iconslot   = 27;    /* each icon on the right and in the middle */
-static const int tagslot    = 20;    /* each workspace */
-static const int tagspacing = 1;
+static int textsize   = 12;    /* the clock and labels */
+static int glyphsize  = 13;    /* the icons */
+static int iconslot   = 27;    /* each icon on the right and in the middle */
+static int tagslot    = 20;    /* each workspace */
+static int tagspacing = 1;
 static const int mintags    = 5;     /* workspaces always shown (more if Mission Control added them: _DEVOS_WORKSPACES); others appear once they have windows */
 static const double emptyalpha = 0.5;  /* a workspace without windows */
 
@@ -47,7 +50,7 @@ static const char *rightmodules[]  = { "agents", "bluetooth", "audio", "network"
  * A longer label scrolls while it plays, at medialabelms per pixel of its
  * width (6 s at least for a pass). Left plays or pauses, middle skips, the
  * wheel goes back or on, right opens the card (devos-bar-action media). */
-static const int medialabelw  = 180;
+static int medialabelw  = 180;
 static const int medialabelms = 25;
 static const char *mediaplay  = "\U000f040a";
 static const char *mediapause = "\U000f03e4";
@@ -55,7 +58,7 @@ static const char *mediapause = "\U000f03e4";
 /* The tray: icons stay tucked behind a chevron until the pointer comes to it,
  * as in Omarchy; 0 shows them all the time. */
 static const int traydrawer  = 1;
-static const int trayicon    = 16;
+static int trayicon    = 16;
 static const int traydelay   = 400; /* how long the drawer stays open once the pointer leaves it */
 static const char *trayglyph = ""; /* the chevron */
 

@@ -3,7 +3,7 @@
 static const char *font      = "JetBrainsMono Nerd Font"; /* the bar's, as Omarchy's panels use */
 static const int width       = 380;   /* Style.space(380), the card's whole width */
 static const int maxheight   = 860;   /* Style.space(860) */
-static const int barheight   = 26;    /* dwm's barheight: the panel drops from below it */
+#define barheight   dv_px(26)    /* dwm's barheight: the panel drops from below it */
 static const int bargap      = 4;     /* between the bar and the card */
 static const int edge        = 8;     /* how close the card comes to the screen's sides */
 static const int phrasems    = 2800;  /* how long each of the hero's phrases shows */

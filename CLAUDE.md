@@ -114,6 +114,9 @@ Decisions and milestones, newest first, with the reason when it isn't obvious. A
 
 ### 2026-12-10
 
+- **Text size applies live.** The user found the display panel's text size did nothing ("a zombie feature"): it was read only at login, through `DEVOS_TEXTSIZE`, so moving the slider changed nothing on screen. The panel now also sets the root's `_DEVOS_TEXTSIZE` (one CARDINAL), and `devos-dwm-session` sets it at login (removes it when unset). dwm (`textsizechanged()` in `config.h`) rescales `barheight` from 26, re-lays the monitors, moves floating windows out from under the taller bar, and exports the new size for programs it starts. The bar restarts itself at the new size (exec by its real path, so `pgrep -x devos-bar` still finds it; the tray re-docks when the new bar announces it). GTK, Qt and browsers read `Xft.dpi` only as they start, so already open apps keep their size.
+  - Checked in Xephyr: size 11 → 18 → 12 by setting the property, the bar 24 → 39 → 26 px, a window on a floating workspace moved from y 24 to 39, the restarted bar still named `devos-bar` with the new size in its environment. Not tried: dragging the real panel's slider, which needs a new login for the rebuilt dwm and bar.
+
 - **Mission Control on Wayland.** `mission/devos-mission` under dwl, phase 2b's step 8, the last program of the port's list (the display panel aside, waiting on a decision about Scale, Mirror and text size under dwl).
   - Again no dwl.c hooks: the pictures are ext-image-copy-capture of a toplevel, which upstream dwl offers (`dv_wcapture` in the library; protocol files from wayland-protocols 1.50, MIT), and the rest is three more requests in `config.h` (`windows`, `send`, `captured`).
   - Found on the way: dwl decides whether a hidden window may draw for a capture only when it arranges, so a still window on another workspace never sent a picture until `captured` made it arrange again.

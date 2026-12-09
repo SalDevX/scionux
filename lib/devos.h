@@ -60,6 +60,13 @@ double dv_easeout(double p);
 
 /* ---------------------------------------------------------------- drawing */
 
+/* The session's size: the display panel's text size in px (DEVOS_TEXTSIZE,
+ * which devos-dwm-session exports from ~/.local/state/devos/text-size at
+ * login) over Omarchy's 12; 1 when unset or out of 9 to 20. dv_px scales a
+ * size in pixels by it, rounded, as dwm's config.h scales its barheight. */
+int dv_textsize(void);
+int dv_px(int px);
+
 /* Sets the source to colour c at alpha a. */
 void dv_rgba(cairo_t *cr, const double c[3], double a);
 

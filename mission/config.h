@@ -9,7 +9,7 @@ static const int tileradius    = 8;    /* a workspace */
 static const int border        = 2;    /* Style border: the hovered window, the workspace in view */
 static const int ringgap       = 4;    /* the ring around a hovered window stands off it */
 
-static const int barheight     = 26;   /* the top bar stays in view above */
+#define barheight     dv_px(26)   /* the top bar stays in view above */
 static const int stripmargin   = 16;   /* above the workspaces */
 static const double tilefrac   = 0.11; /* a workspace's height, as part of the screen's */
 static const int tilegap       = 18;
