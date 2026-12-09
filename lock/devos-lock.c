@@ -6,15 +6,25 @@
  * field and says so, with PAM's own message beneath when it has one (after 3
  * wrong tries pam_faillock refuses even the right password for a while).
  *
- *   devos-lock [wallpaper]
+ *   devos-lock [-f] [wallpaper]
  *   devos-lock --cache <wallpaper>   blur it ahead of time (see cachepath)
  *
  * xss-lock runs it through session/devos-dwm-lock, and waits for it: it exits
  * once the password is right. If it can't take the keyboard it exits at once
  * with 1, rather than show a lock that can't be typed into.
+ *
+ * On Wayland (WAYLAND_DISPLAY set) it locks through ext-session-lock: a lock
+ * surface on every output, which the compositor keeps above everything and
+ * gives the keyboard. If the compositor refuses (another locker holds it) it
+ * exits with 1. -f, as swaylock's, returns once the session is locked and
+ * goes on in the background, so swayidle's before-sleep can let sleep go
+ * ahead. If the lock dies, the session stays locked until another locker
+ * takes over: the protocol's rule, and the safe one.
  */
 #define _GNU_SOURCE
 #include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <dirent.h>
 #include <locale.h>
 #include <math.h>
@@ -74,6 +84,20 @@ static char down[256];             /* keys held, to drop key repeat */
 
 static int shaking;
 static struct timespec shakestart;
+
+/* On Wayland: the lock, and each output's surface with its own backdrop. */
+static DvWl *wl;
+static DvWlock *wlock;
+typedef struct {
+	DvWsurface *s;
+	cairo_surface_t *backdrop;
+	int w, h;
+} Out;
+static Out outs[16];
+static int nouts;
+static int wpending;               /* a backdrop still waits for the wallpaper */
+static int dirty;                  /* something to draw */
+static int ignorekeys;             /* keys typed while PAM thought */
 
 /* ------------------------------------------------------------ the wallpaper */
 
@@ -208,31 +232,31 @@ savewallpaper(cairo_surface_t *small, int cw, int ch)
 		unlink(tmp);
 }
 
-/* What's behind the fields, drawn for the screen's size: the theme's
- * background, and the blurred wallpaper over it. With slow 0 it takes the
- * wallpaper only from the cache, and returns 1 if it's still to be loaded. */
-static int
-makebackdrop(int slow)
+/* What's behind the fields, drawn for a screen w by h: the theme's
+ * background, and the blurred wallpaper over it, made like the surface like
+ * (an image without one). With slow 0 it takes the wallpaper only from the
+ * cache, and sets *pending if it's still to be loaded. */
+static cairo_surface_t *
+backdropfor(cairo_surface_t *like, int w, int h, int slow, int *pending)
 {
-	cairo_surface_t *small;
-	int cw = (sw + blurshrink - 1) / blurshrink, ch = (sh + blurshrink - 1) / blurshrink;
-	int pending = 0;
+	cairo_surface_t *small, *b;
+	int cw = (w + blurshrink - 1) / blurshrink, ch = (h + blurshrink - 1) / blurshrink;
 	cairo_t *cr;
 
 	if (!(small = cachedwallpaper(cw, ch)) && wallpaperpath && *wallpaperpath) {
 		if (slow && (small = loadwallpaper(cw, ch)))
 			savewallpaper(small, cw, ch);
-		pending = !slow;
+		if (!slow)
+			*pending = 1;
 	}
 
-	if (backdrop)
-		cairo_surface_destroy(backdrop);
-	backdrop = cairo_surface_create_similar(xsurf, CAIRO_CONTENT_COLOR, sw, sh);
-	cr = cairo_create(backdrop);
+	b = like ? cairo_surface_create_similar(like, CAIRO_CONTENT_COLOR, w, h)
+	         : cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+	cr = cairo_create(b);
 	cairo_set_source_rgb(cr, theme.bg[0], theme.bg[1], theme.bg[2]);
 	cairo_paint(cr);
 	if (small) {
-		cairo_scale(cr, (double)sw / cw, (double)sh / ch);
+		cairo_scale(cr, (double)w / cw, (double)h / ch);
 		cairo_set_source_surface(cr, small, 0, 0);
 		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
 		cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
@@ -240,6 +264,19 @@ makebackdrop(int slow)
 		cairo_surface_destroy(small);
 	}
 	cairo_destroy(cr);
+	return b;
+}
+
+/* The X window's backdrop, for the whole screen; returns 1 while the
+ * wallpaper is still to be loaded. */
+static int
+makebackdrop(int slow)
+{
+	int pending = 0;
+
+	if (backdrop)
+		cairo_surface_destroy(backdrop);
+	backdrop = backdropfor(xsurf, sw, sh, slow, &pending);
 	return pending;
 }
 
@@ -430,12 +467,53 @@ drawfield(cairo_t *cr, Rect m, double dx)
 	}
 }
 
+/* One output's lock surface: its backdrop and its field. Returns 0 if it
+ * couldn't draw now (not configured, or both buffers on screen). */
+static int
+wpaint(int i)
+{
+	cairo_surface_t *out;
+	cairo_t *cr;
+
+	if (!(out = dv_wbuffer(outs[i].s)))
+		return 0;
+	cr = cairo_create(out);
+	cairo_push_group(cr);
+	cairo_set_source_surface(cr, outs[i].backdrop, 0, 0);
+	cairo_paint(cr);
+	drawfield(cr, (Rect){ 0, 0, outs[i].w, outs[i].h }, shakeoffset());
+	cairo_pop_group_to_source(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	dv_wpresent(outs[i].s);
+	return 1;
+}
+
+static void
+wdraw(void)
+{
+	int i, all = 1;
+
+	for (i = 0; i < nouts; i++)
+		all &= wpaint(i);
+	/* A buffer still on screen: its release wakes the loop to try again. */
+	dirty = !all;
+}
+
 static void
 draw(void)
 {
-	cairo_t *cr = cairo_create(xsurf);
-	double dx = shakeoffset();
+	cairo_t *cr;
+	double dx;
 	int i;
+
+	if (wl) {
+		wdraw();
+		return;
+	}
+	cr = cairo_create(xsurf);
+	dx = shakeoffset();
 
 	cairo_push_group(cr);
 	cairo_set_source_surface(cr, backdrop, 0, 0);
@@ -521,7 +599,10 @@ submit(void)
 
 	checkingnow = 1;
 	draw();
-	XSync(dpy, False);
+	if (wl)
+		dv_wflush(wl);
+	else
+		XSync(dpy, False);
 	ok = authenticate();
 	clearpassword();
 	checkingnow = 0;
@@ -532,10 +613,55 @@ submit(void)
 	failshown = 1;
 	shaking = 1;
 	clock_gettime(CLOCK_MONOTONIC, &shakestart);
+	if (wl) {
+		/* Whatever the compositor sent while PAM thought is read and
+		 * dropped. */
+		ignorekeys = 1;
+		dv_wroundtrip(wl);
+		ignorekeys = 0;
+		return 0;
+	}
 	XSync(dpy, False);
 	while (XCheckMaskEvent(dpy, KeyPressMask | KeyReleaseMask, &ev))
 		;
 	memset(down, 0, sizeof down);
+	return 0;
+}
+
+/* A key, with its text (n bytes) and whether Ctrl is held; returns 1 once
+ * the password is right. */
+static int
+keyact(KeySym ks, const char *buf, int n, int ctrl)
+{
+	if (checkingnow)
+		return 0;
+
+	switch (ks) {
+	case XK_Return:
+	case XK_KP_Enter:
+		return pwlen ? submit() : 0;
+	case XK_Escape:
+		clearpassword();
+		return 0;
+	case XK_BackSpace:
+		while (pwlen > 0)
+			if (((unsigned char)pw[--pwlen] & 0xC0) != 0x80)
+				break;
+		pw[pwlen] = '\0';
+		return 0;
+	}
+	if (ctrl) {
+		if (ks == XK_u || ks == XK_U)
+			clearpassword();
+		return 0;
+	}
+	if (n > 0 && !iscntrl((unsigned char)buf[0]) && pwlen + n < sizeof pw - 1) {
+		memcpy(pw + pwlen, buf, n);
+		pwlen += n;
+		pw[pwlen] = '\0';
+		failshown = 0;
+		notice[0] = '\0';
+	}
 	return 0;
 }
 
@@ -565,37 +691,9 @@ keypress(XKeyEvent *e)
 	down[e->keycode] = 1;
 	if (repeat && ks != XK_BackSpace)
 		return 0;
-	if (checkingnow)
-		return 0;
-
-	switch (ks) {
-	case XK_Return:
-	case XK_KP_Enter:
-		return pwlen ? submit() : 0;
-	case XK_Escape:
-		clearpassword();
-		return 0;
-	case XK_BackSpace:
-		while (pwlen > 0)
-			if (((unsigned char)pw[--pwlen] & 0xC0) != 0x80)
-				break;
-		pw[pwlen] = '\0';
-		return 0;
-	}
-	if (e->state & ControlMask) {
-		if (ks == XK_u || ks == XK_U)
-			clearpassword();
-		return 0;
-	}
-	if (n > 0 && !iscntrl((unsigned char)buf[0]) && pwlen + n < sizeof pw - 1) {
-		memcpy(pw + pwlen, buf, n);
-		pwlen += n;
-		pw[pwlen] = '\0';
-		failshown = 0;
-		notice[0] = '\0';
-	}
+	repeat = keyact(ks, buf, n, e->state & ControlMask);
 	explicit_bzero(buf, sizeof buf);
-	return 0;
+	return repeat;
 }
 
 /* --------------------------------------------------------------------- main */
@@ -623,6 +721,168 @@ resize(void)
 	makebackdrop(1);
 }
 
+/* ------------------------------------------------------------ on Wayland */
+
+static int wunlocked;
+
+static void
+wconfigure(DvWsurface *s, int w, int h, void *data)
+{
+	int i;
+
+	if (!w)
+		return;
+	for (i = 0; i < nouts && outs[i].s != s; i++)
+		;
+	if (i == nouts) {
+		if (nouts == (int)LENGTH(outs))
+			return;
+		outs[nouts++] = (Out){ s, NULL, 0, 0 };
+	}
+	if (!outs[i].backdrop || outs[i].w != w || outs[i].h != h) {
+		if (outs[i].backdrop)
+			cairo_surface_destroy(outs[i].backdrop);
+		outs[i].backdrop = backdropfor(NULL, w, h, 0, &wpending);
+		outs[i].w = w;
+		outs[i].h = h;
+	}
+	dirty = 1;
+}
+
+static void
+winput(const DvWinput *e, void *data)
+{
+	if (e->type != DV_WKEY || ignorekeys || wunlocked)
+		return;
+	if (keyact(e->sym, e->text, strlen(e->text), e->mods & DV_WCTRL))
+		wunlocked = 1;
+	dirty = 1;
+}
+
+/* The outputs' surfaces come and go with the outputs; forget the gone. */
+static void
+wsync(void)
+{
+	DvWsurface **s;
+	int n = dv_wlocksurfaces(wlock, &s), i, j;
+
+	for (i = 0; i < nouts;) {
+		for (j = 0; j < n && s[j] != outs[i].s; j++)
+			;
+		if (j < n) {
+			i++;
+			continue;
+		}
+		cairo_surface_destroy(outs[i].backdrop);
+		outs[i] = outs[--nouts];
+	}
+}
+
+/* ready, if not -1, is told "1" once the session is locked (see main). */
+static int
+wmain(int ready)
+{
+	int i;
+
+	if (!(wl = dv_wopen()))
+		return 1;
+	mlock(pw, sizeof pw);
+	dv_themedefaults(&theme);
+	dv_themeload(&theme);
+	dv_winput(wl, winput, NULL);
+	if (!(wlock = dv_wlock(wl, wconfigure, NULL))) {
+		fputs("devos-lock: the compositor wouldn't lock the session\n", stderr);
+		return 1;
+	}
+	/* The surfaces' sizes, then the first frame. */
+	dv_wroundtrip(wl);
+	draw();
+	dv_wroundtrip(wl);
+
+	/* Locked: as swaylock -f, let whoever ran us go on. */
+	if (ready >= 0) {
+		if (write(ready, "1", 1) < 0)
+			perror("devos-lock");
+		close(ready);
+	}
+
+	/* Only now, with the session locked, a wallpaper not yet cached. */
+	if (wpending) {
+		for (i = 0; i < nouts; i++) {
+			cairo_surface_destroy(outs[i].backdrop);
+			outs[i].backdrop = backdropfor(NULL, outs[i].w, outs[i].h, 1, &wpending);
+		}
+		wpending = 0;
+		dirty = 1;
+	}
+
+	while (!wunlocked) {
+		/* The compositor ended the lock itself (it's quitting). */
+		if (!dv_wlockheld(wlock))
+			return 1;
+		wsync();
+		if (dirty || shaking)
+			draw();
+		if (dv_wpoll(wl, NULL, 0, shaking ? 16 : -1) < 0)
+			return 1;
+	}
+	clearpassword();
+	dv_wunlock(wlock);
+	for (i = 0; i < nouts; i++)
+		cairo_surface_destroy(outs[i].backdrop);
+	dv_wclose(wl);
+	return 0;
+}
+
+/* -f: the lock runs in a child forked before anything else starts (a fork
+ * after GLib's and pango's threads exist can leave the child stuck on a lock
+ * one of them held), and this process waits only until the child says the
+ * session is locked: 0 then, 1 if it never was. */
+static int
+wdetach(void)
+{
+	int fds[2], fd;
+	char ok = 0;
+	pid_t pid;
+
+	if (pipe(fds) < 0 || (pid = fork()) < 0) {
+		perror("devos-lock");
+		return 1;
+	}
+	if (pid == 0) {
+		/* Detached: not holding whatever the caller reads from us open
+		 * (stderr stays, for the session's log). */
+		close(fds[0]);
+		setsid();
+		if ((fd = open("/dev/null", O_RDWR)) >= 0) {
+			dup2(fd, 0);
+			dup2(fd, 1);
+			if (fd > 2)
+				close(fd);
+		}
+		_exit(wmain(fds[1]));
+	}
+	close(fds[1]);
+	while (read(fds[0], &ok, 1) < 0 && errno == EINTR)
+		;
+	return ok == '1' ? 0 : 1;
+}
+
+/* devos-lock --cache on Wayland: the first output's size, as the built-in
+ * screen's. */
+static int
+wcache(void)
+{
+	int w[1], h[1];
+
+	if (!(wl = dv_wopen()) || dv_woutputs(wl, w, h, 1) < 1 || !w[0])
+		return 1;
+	sw = w[0];
+	sh = h[0];
+	dv_wclose(wl);
+	return cacheonly();
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -635,7 +895,25 @@ main(int argc, char *argv[])
 	const char *sleepfd;
 	int rrerror, pending, unlocked = 0;
 
+	const char *wayland = getenv("WAYLAND_DISPLAY");
+	int fork_ = 0;
+
 	setlocale(LC_CTYPE, "");
+	if (wayland && *wayland) {
+		if (argc == 3 && !strcmp(argv[1], "--cache")) {
+			wallpaperpath = argv[2];
+			return wcache();
+		}
+		if (argc > 1 && !strcmp(argv[1], "-f")) {
+			fork_ = 1;
+			argc--;
+			argv++;
+		}
+		wallpaperpath = argc > 1 ? argv[1] : NULL;
+		if (fork_)
+			return wdetach();
+		return wmain(-1);
+	}
 	XSetLocaleModifiers("");
 	if (!(dpy = XOpenDisplay(NULL))) {
 		fputs("devos-lock: can't open the display\n", stderr);
