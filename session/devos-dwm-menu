@@ -17,6 +17,8 @@ apps|\U000f003b|Apps|devos-dwm-dock apps|
 appearance|\U000f03d8|Appearance||
 trigger|\U000f14de|Trigger||
 setup|\U0000e615|Setup||
+install|\U000f0249|Install||
+remove|\U000f0b4c|Remove||compgen -G "${XDG_DATA_HOME:-$HOME/.local/share}/applications/devos-webapp-*.desktop"
 learn|\U000f09d1|Learn||
 system|\U0000f011|System||
 
@@ -48,6 +50,10 @@ setup.bluetooth|\U000f00af|Bluetooth|devos-panel bluetooth|
 setup.power|\U000f0079|Power|devos-panel power|
 setup.display|\U000f0379|Display|devos-panel display|
 setup.agent|\U000f06a9|Default Agent|devos-agent pick|
+
+install.webapp|\U0000f268|Web App|devos-webapp install|
+
+remove.webapp|\U0000f268|Web App|devos-webapp remove|
 
 learn.keybindings|\U0000f11c|Keybindings|xdg-open "$root/docs/hotkeys.pdf"|
 learn.omarchy|\U0000f405|Omarchy|xdg-open https://omarchy.org/manual/|

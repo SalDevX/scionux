@@ -46,6 +46,17 @@ It shows in the grid at once. `StartupWMClass` must be the window's class
 absolute path to an SVG or PNG. Don't edit the entries `devos-dwm-dock` writes
 for DevOS's own apps: it writes them again at each login.
 
+## Web apps
+
+`devos-webapp install <name> <url> [icon]` makes a site an app (Omarchy's
+`omarchy-webapp-install`; Install › Web App in Omarchy's menu asks instead):
+`devos-webapp-<slug>.desktop` in `~/.local/share/applications`, opening the
+default Chromium-based browser's `--app` window in the user's own profile. Its
+`StartupWMClass` is the instance Chromium gives that window on X11
+(`devos-webapp class <url>`), so the dock matches it. The icon is an image URL,
+a file or an icon name; left out, the site's own is downloaded. `remove`, `list`
+and `launch <url>` do the rest.
+
 ## Installing software
 
 Arch's repositories through pacman, the AUR through yay, both in a terminal

@@ -1,0 +1,263 @@
+#!/bin/bash
+# Omarchy's web apps (omarchy-webapp-install, -remove, omarchy-launch-webapp):
+# a site in a browser window of its own, with no tabs or address bar, and an
+# entry in the app grid and the dock like any other app.
+#   devos-webapp [install]                  asks for a name, an address and an icon
+#   devos-webapp install <name> <url> [icon] icon: an image URL, a file, or an icon
+#                                           name; without one, the site's own
+#   devos-webapp remove [name]              without a name, picks one
+#   devos-webapp list                       prints each: name, address
+#   devos-webapp launch <url>               opens an address as a web app
+#   devos-webapp class <url>                the window's instance for that address
+#
+# The window is the default browser's when it is Chromium-based (Brave here),
+# else Brave's or Chromium's, in the user's own profile, so the site is signed
+# in as it is in the browser. Each app is
+# ~/.local/share/applications/devos-webapp-<slug>.desktop, its icon a PNG in
+# ~/.local/share/icons/hicolor/256x256/apps/. Its StartupWMClass is the
+# instance Chromium gives the window on X11, which the dock matches.
+
+set -uo pipefail
+
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+apps="$data/applications"
+icons="$data/icons/hicolor/256x256/apps"
+self="$(realpath "$0")"
+interactive=false
+
+fail() {
+  echo "devos-webapp: $1" >&2
+  $interactive && notify-send -u critical -i web-browser "Web App" "$1" 2>/dev/null
+  exit 1
+}
+
+slug() {
+  printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[^[:alnum:]]\+/-/g; s/^-//; s/-$//'
+}
+
+# Schemeless input gets https; anything but http(s) is refused, since
+# Chromium's --app runs javascript:, file: and data: as a document.
+normalize() {
+  local url=$1
+  [[ $url =~ ^[a-zA-Z][a-zA-Z0-9+.-]*: ]] || url="https://$url"
+  [[ $url =~ [[:space:]] ]] && fail "the address can't contain spaces"
+  [[ ${url,,} =~ ^https?://[^/?#]+ ]] || fail "the address must be http or https: $1"
+  printf '%s' "$url"
+}
+
+# Chromium's X11 instance for an --app window: the host, "_", the path with
+# each / made _, and the _ at either end trimmed (example.com/a/b gives
+# example.com__a_b, example.com/ gives example.com). The host is lowercase,
+# without its port or user.
+class() {
+  local address host path name
+  address=${1#*://}
+  address=${address%%[?#]*}
+  host=${address%%/*}
+  path=${address:${#host}}
+  host=${host##*@}
+  host=${host%%:*}
+  name="${host,,}_${path:-/}"
+  name=${name//\//_}
+  while [[ $name == _* ]]; do name=${name#_}; done
+  while [[ $name == *_ ]]; do name=${name%_}; done
+  printf '%s\n' "$name"
+}
+
+# A desktop entry's string value: a newline would start a key of its own.
+escape_value() {
+  local value=$1
+  value=${value//\\/\\\\}
+  value=${value//$'\t'/\\t}
+  value=${value//$'\r'/\\r}
+  value=${value//$'\n'/\\n}
+  [[ $value == " "* ]] && value="\\s${value# }"
+  printf '%s' "$value"
+}
+
+# One quoted Exec argument, by the spec's quoting rules.
+exec_arg() {
+  printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/`/\\`/g' -e 's/\$/\\$/g' -e 's/%/%%/g')"
+}
+
+# The browser's command, from its desktop entry, as Omarchy reads it (PATH's
+# chromium may be a sandbox wrapper).
+browser() {
+  local default entry dir line candidates
+  default=$(xdg-settings get default-web-browser 2>/dev/null)
+  case $default in
+    chromium* | google-chrome* | brave* | microsoft-edge* | vivaldi* | opera* | helium*) candidates=("$default") ;;
+    *) candidates=() ;;
+  esac
+  candidates+=(brave-browser.desktop chromium.desktop google-chrome.desktop)
+  IFS=: read -ra dirs <<<"$data:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  for entry in "${candidates[@]}"; do
+    for dir in "${dirs[@]}"; do
+      [[ -f $dir/applications/$entry ]] || continue
+      while IFS= read -r line; do
+        if [[ $line == Exec=* ]]; then
+          line=${line#Exec=}
+          printf '%s\n' "${line%% *}"
+          return 0
+        fi
+      done <"$dir/applications/$entry"
+    done
+  done
+  return 1
+}
+
+launch() {
+  local url cmd
+  url=$(normalize "$1") || exit 1
+  cmd=$(browser) || fail "web apps need a Chromium-based browser, such as Brave or Chromium"
+  setsid -f "$cmd" --app="$url" >/dev/null 2>&1
+}
+
+# An image saved as a PNG at most 256px square; an .ico's largest picture.
+save_icon() {
+  local from=$1 to=$2 kind frame
+  [[ -s $from ]] || return 1
+  kind=$(file -b --mime-type "$from")
+  [[ $kind == image/* ]] || return 1
+  mkdir -p "$icons"
+  if [[ $kind == image/png ]] && (( $(identify -format '%w' "$from" 2>/dev/null || echo 0) <= 256 )); then
+    cp "$from" "$to"
+  else
+    frame=$(identify -format '%p %w\n' "$from" 2>/dev/null | sort -k2 -n | tail -1 | cut -d' ' -f1)
+    magick "$from[${frame:-0}]" -background none -resize '256x256>' "png:$to" 2>/dev/null || return 1
+  fi
+  [[ -s $to ]]
+}
+
+download_icon() {
+  local tmp
+  tmp=$(mktemp) || return 1
+  curl -fsSL --max-time 10 -o "$tmp" "$1" 2>/dev/null && save_icon "$tmp" "$2"
+  local ok=$?
+  rm -f "$tmp"
+  return $ok
+}
+
+# The site's own icon: its apple-touch-icon (usually 180px or more), the
+# well-known path, then Google's favicon service.
+site_icon() {
+  local url=$1 to=$2 origin page href
+  origin=$(sed -E 's|^(https?://[^/?#]+).*|\1|' <<<"$url")
+  page=$(curl -fsSL --max-time 5 "$url" 2>/dev/null | head -c 200000 | tr '\n' ' ')
+  href=$(grep -oiE "<link[^>]*rel=[\"'][^\"']*apple-touch-icon[^\"']*[\"'][^>]*>" <<<"$page" \
+    | grep -oiE "href=[\"'][^\"']+" | head -1 | sed -E "s/^href=[\"']//")
+  case $href in
+    http://* | https://*) ;;
+    //*) href="https:$href" ;;
+    /*) href="$origin$href" ;;
+    ?*) href="$origin/$href" ;;
+  esac
+  { [[ -n $href ]] && download_icon "$href" "$to"; } \
+    || download_icon "$origin/apple-touch-icon.png" "$to" \
+    || download_icon "https://www.google.com/s2/favicons?domain=${origin#*://}&sz=256" "$to"
+}
+
+ask() {
+  devos-ui ask "$1"
+}
+
+install_app() {
+  local name=${1:-} url=${2:-} icon=${3:-} id file png
+  if [[ -z $name ]]; then
+    interactive=true
+    name=$(ask "Web app name…") || exit 0
+    [[ -n $name ]] || exit 0
+    url=$(ask "Its address (https://…)…") || exit 0
+    [[ -n $url ]] || exit 0
+  fi
+  [[ -n $name && -n $url ]] || fail "usage: devos-webapp install <name> <url> [icon]"
+  url=$(normalize "$url") || exit 1
+  id=$(slug "$name")
+  [[ -n $id ]] || fail "the name needs a letter or a digit: $name"
+  file="$apps/devos-webapp-$id.desktop"
+  png="$icons/devos-webapp-$id.png"
+
+  if [[ -z $icon ]]; then
+    if ! site_icon "$url" "$png"; then
+      if $interactive; then
+        icon=$(ask "No icon found. An image's address, a file or an icon name…") || exit 0
+      fi
+      [[ -n $icon ]] || icon=web-browser
+    fi
+  fi
+  if [[ -n $icon ]]; then
+    if [[ $icon =~ ^https?:// ]]; then
+      download_icon "$icon" "$png" || fail "couldn't download an image from $icon"
+    elif [[ -f $icon ]]; then
+      save_icon "$icon" "$png" || fail "$icon isn't an image"
+    else
+      png=$icon
+    fi
+  fi
+  [[ $png == /* ]] && gtk-update-icon-cache "$data/icons/hicolor" >/dev/null 2>&1
+
+  mkdir -p "$apps"
+  cat >"$file" <<EOF
+[Desktop Entry]
+Type=Application
+Name=$(escape_value "$name")
+Comment=$(escape_value "$url")
+Exec=$(escape_value "$(exec_arg "$self") launch $(exec_arg "$url")")
+Icon=$(escape_value "$png")
+Terminal=false
+Categories=Network;
+StartupNotify=true
+StartupWMClass=$(escape_value "$(class "$url")")
+X-DevOS-WebApp=$(escape_value "$url")
+EOF
+  update-desktop-database "$apps" >/dev/null 2>&1
+  echo "$name is in the app grid ($file)"
+  $interactive && notify-send -i "$png" "Web App" "$name is in the app grid" 2>/dev/null
+  return 0
+}
+
+# Every web app as file<TAB>name<TAB>address.
+entries() {
+  local file name url line
+  for file in "$apps"/devos-webapp-*.desktop; do
+    [[ -f $file ]] || continue
+    name="" url=""
+    while IFS= read -r line; do
+      case $line in
+        Name=*) [[ -z $name ]] && name=${line#Name=} ;;
+        X-DevOS-WebApp=*) url=${line#X-DevOS-WebApp=} ;;
+      esac
+    done <"$file"
+    printf '%s\t%s\t%s\n' "$file" "$name" "$url"
+  done
+}
+
+remove_app() {
+  local wanted="$*" file name url found="" icon
+  if [[ -z $wanted ]]; then
+    interactive=true
+    [[ -n $(entries) ]] || fail "there are no web apps to remove"
+    wanted=$(entries | cut -f2 | sort -f | devos-ui menu "Remove web app…") || exit 0
+    [[ -n $wanted ]] || exit 0
+  fi
+  while IFS=$'\t' read -r file name url; do
+    [[ $name == "$wanted" || $(basename "$file" .desktop) == "devos-webapp-$wanted" ]] && { found=$file; break; }
+  done < <(entries)
+  [[ -n $found ]] || fail "no web app named $wanted"
+  icon=$(sed -n 's/^Icon=//p' "$found" | head -1)
+  rm -f "$found"
+  [[ $icon == "$icons"/devos-webapp-*.png ]] && rm -f "$icon"
+  update-desktop-database "$apps" >/dev/null 2>&1
+  echo "removed $name"
+  $interactive && notify-send -i web-browser "Web App removed" "$name" 2>/dev/null
+  return 0
+}
+
+case ${1:-} in
+  "" | install) install_app "${@:2}" ;;
+  remove) remove_app "${@:2}" ;;
+  list) entries | cut -f2,3 ;;
+  launch) [[ -n ${2:-} ]] || fail "usage: devos-webapp launch <url>"; launch "$2" ;;
+  class) [[ -n ${2:-} ]] || fail "usage: devos-webapp class <url>"; url=$(normalize "$2") || exit 1; class "$url" ;;
+  *) sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac
