@@ -654,6 +654,7 @@ static const Key keys[] = {
 	/* Menus */
 	{ MODKEY,                    XKB_KEY_space,            spawn,            {.v = menucmd} },
 	{ MODKEY|ALT,                XKB_KEY_space,            spawn,            SHCMD("devos-dock apps 2>/dev/null || devos-ui run") }, /* the dock's app grid */
+	{ 0,                         XKB_KEY_XF86LaunchA,      spawn,            SHCMD("devos-dashboard") }, /* Mission Control, F3 */
 	{ MODKEY,                    XKB_KEY_Escape,           spawn,            {.v = powercmd} },
 
 	/* Apps */
