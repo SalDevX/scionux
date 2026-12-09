@@ -93,12 +93,17 @@ static Atom a_workspaces;
 static int count_ = 5;             /* workspaces there are, as the bar shows them */
 static int hovertileclose;
 static Atom a_stacking, a_current, a_ndesk, a_desktop, a_state, a_hidden, a_skiptaskbar, a_active,
-            a_close, a_name, a_utf8, a_geometry, a_barstate, a_rootpmap, a_mission;
+            a_close, a_name, a_utf8, a_geometry, a_barstate, a_rootpmap, a_mission, a_opacity;
 
 static Win wins[MAXWIN];
 static int nwins, cur, ndesk = 9;
 static Tile tiles[MAXTAGS];
 static int ntiles;
+/* Each workspace's picture, drawn on the server once and again only when one
+ * of its windows changes: shrinking a window this far with a good filter is
+ * done in memory, too slow to do for every tile on every frame. */
+static cairo_surface_t *tilepics[MAXTAGS];
+static unsigned long tilestale = ~0ul;
 static double tilew, tileh, stripbottom;
 static Box area_;                  /* where the windows go */
 static double minrowy, minrowh;
@@ -110,6 +115,7 @@ static long long animstart;
 static int animms;
 static double sfrom, sto = 1, shown;
 static int animating, closing, dirty = 1;
+static long long leaving;          /* when the fade off a workspace just picked began */
 static long long lastdraw;
 
 /* the pointer and keyboard */
@@ -283,10 +289,13 @@ loadwallpaper(void)
 		dv_boxblur(cairo_image_surface_get_data(small), cw, ch, cairo_image_surface_get_stride(small), 2);
 	cairo_surface_mark_dirty(small);
 
-	/* Back on the server, to be scaled up there every frame. */
-	blursurf = cairo_surface_create_similar(bufsurf, CAIRO_CONTENT_COLOR, cw, ch);
+	/* Back on the server, scaled up there once: each frame only fades it in. */
+	blursurf = cairo_surface_create_similar(bufsurf, CAIRO_CONTENT_COLOR, monw, monh);
 	cr = cairo_create(blursurf);
+	cairo_scale(cr, (double)monw / cw, (double)monh / ch);
 	cairo_set_source_surface(cr, small, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+	cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD); /* no dark edge */
 	cairo_paint(cr);
 	cairo_destroy(cr);
 	cairo_surface_destroy(small);
@@ -313,6 +322,14 @@ forget(Win *w)
 		XDamageDestroy(dpy, w->damage);
 	free(w->title);
 	memset(w, 0, sizeof *w);
+}
+
+/* A workspace's picture is out of date: a window on it (desk, or -1 for
+ * every one) changed. */
+static void
+staletile(int desk)
+{
+	tilestale |= desk >= 0 && desk < MAXTAGS ? 1ul << desk : ~0ul;
 }
 
 /* The window's picture: its composite pixmap, named again after a resize. */
@@ -405,7 +422,7 @@ homeof(Window id)
 static void
 loadmodel(void)
 {
-	Win old[MAXWIN], *w;
+	Win old[MAXWIN], *w, was;
 	unsigned long n, i;
 	long *list = cardinals(root, a_stacking, &n);
 	int nold = nwins, j, found;
@@ -433,17 +450,26 @@ loadmodel(void)
 		}
 		free(w->title);
 		w->title = windowtitle(id);
+		was = *w;
 		w->desk = (int)(unsigned int)cardinal(id, a_desktop, 0);
 		if ((unsigned int)cardinal(id, a_desktop, 0) == 0xFFFFFFFFu)
 			w->desk = -1;
 		w->hidden = hasstate(id, a_hidden);
 		w->home = homeof(id);
+		/* the workspaces it left and came to are drawn again; the rest keep */
+		if (!found || was.desk != w->desk || was.hidden != w->hidden ||
+		    memcmp(&was.home, &w->home, sizeof w->home)) {
+			staletile(was.desk);
+			staletile(w->desk);
+		}
 	}
 	if (list)
 		XFree(list);
 	for (j = 0; j < nold; j++)
-		if (old[j].id)
+		if (old[j].id) {
+			staletile(old[j].desk);
 			forget(&old[j]);
+		}
 	cur = (int)cardinal(root, a_current, 0);
 	ndesk = MAX(1, MIN(MAXTAGS, (int)cardinal(root, a_ndesk, 9)));
 	if (selected >= nwins)
@@ -767,14 +793,49 @@ drawwallpaper(cairo_t *cr, Box b, double alpha)
 	cairo_restore(cr);
 }
 
+/* The workspace's picture, the wallpaper and its windows, drawn again if a
+ * window on it changed since. */
+static cairo_surface_t *
+tilepic(Tile *t)
+{
+	cairo_surface_t **pic = &tilepics[t->tag];
+	Box b = t->b;
+	double k = b.w / monw;
+	cairo_t *cr;
+	int i;
+
+	if (*pic && (cairo_xlib_surface_get_width(*pic) != (int)b.w ||
+	             cairo_xlib_surface_get_height(*pic) != (int)b.h)) {
+		cairo_surface_destroy(*pic);
+		*pic = NULL;
+	}
+	if (*pic && !(tilestale & 1ul << t->tag))
+		return *pic;
+	if (!*pic)
+		*pic = cairo_surface_create_similar(bufsurf, CAIRO_CONTENT_COLOR, b.w, b.h);
+	cr = cairo_create(*pic);
+	drawwallpaper(cr, (Box){ -monx * k, -mony * k, sw * k, sh * k }, 1);
+	for (i = 0; i < nwins; i++) {
+		Win *w = &wins[i];
+		Box h = w->home;
+
+		if (w->hidden || (w->desk != t->tag && w->desk != -1))
+			continue;
+		h = (Box){ (h.x + winx - monx) * k, (h.y + winy - mony) * k, h.w * k, h.h * k };
+		drawwin(cr, w, h, 1);
+	}
+	cairo_destroy(cr);
+	tilestale &= ~(1ul << t->tag);
+	return *pic;
+}
+
 static void
 drawtile(cairo_t *cr, Tile *t, int target)
 {
 	Box b = t->b;
-	double k = b.w / monw;
 	PangoLayout *l;
 	char num[16];
-	int i, tw, th, on = t->tag == cur && !t->plus, hot = hovertile == t - tiles;
+	int tw, th, on = t->tag == cur && !t->plus, hot = hovertile == t - tiles;
 
 	cairo_save(cr);
 	dv_roundrect(cr, b.x, b.y, b.w, b.h, tileradius);
@@ -790,16 +851,9 @@ drawtile(cairo_t *cr, Tile *t, int target)
 		cairo_stroke(cr);
 	} else {
 		cairo_clip(cr);
-		drawwallpaper(cr, (Box){ b.x - monx * k, b.y - mony * k, sw * k, sh * k }, 1);
-		for (i = 0; i < nwins; i++) {
-			Win *w = &wins[i];
-			Box h = w->home;
-
-			if (w->hidden || (w->desk != t->tag && w->desk != -1))
-				continue;
-			h = (Box){ b.x + (h.x + winx - monx) * k, b.y + (h.y + winy - mony) * k, h.w * k, h.h * k };
-			drawwin(cr, w, h, 1);
-		}
+		cairo_set_source_surface(cr, tilepic(t), b.x, b.y);
+		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR); /* moved, not scaled */
+		cairo_paint(cr);
 		if (target) {
 			dv_rgba(cr, theme.accent, 0.18);
 			cairo_paint(cr);
@@ -970,14 +1024,8 @@ draw(void)
 	/* The desktop as it is, then the blur and the scrim coming over it. */
 	drawwallpaper(cr, (Box){ monx - winx, mony - winy, monw, monh }, 1);
 	if (blursurf) {
-		cairo_save(cr);
-		cairo_translate(cr, monx - winx, mony - winy);
-		cairo_scale(cr, (double)monw / cairo_xlib_surface_get_width(blursurf),
-		            (double)monh / cairo_xlib_surface_get_height(blursurf));
-		cairo_set_source_surface(cr, blursurf, 0, 0);
-		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+		cairo_set_source_surface(cr, blursurf, monx - winx, mony - winy);
 		cairo_paint_with_alpha(cr, shown);
-		cairo_restore(cr);
 	}
 	dv_rgba(cr, theme.bg, scrimalpha * shown);
 	cairo_paint(cr);
@@ -1105,7 +1153,27 @@ static void
 view(int tag)
 {
 	message(root, a_current, tag, CurrentTime, 0);
-	finish();   /* picom fades the overview off the workspace now in view */
+	/* The overview fades off the workspace now in view: our own fade, picom
+	 * draws us at _NET_WM_WINDOW_OPACITY (picom.conf leaves us out of its own,
+	 * which would come in slowly over our opening as well). */
+	closing = 1;
+	dragging = 0;
+	pressed = -1;
+	leaving = now();
+}
+
+/* The fade's next step, and the end once it's done. */
+static void
+leave(void)
+{
+	double t = (now() - leaving) / (leavems * 1000.0);
+	unsigned long opacity;
+
+	if (t >= 1)
+		finish();
+	opacity = (unsigned long)((1 - dv_easeout(t)) * 0xffffffffu);
+	XChangeProperty(dpy, win, a_opacity, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&opacity, 1);
+	XFlush(dpy);
 }
 
 static void
@@ -1395,8 +1463,10 @@ event(XEvent *ev)
 		XDamageNotifyEvent *de = (XDamageNotifyEvent *)ev;
 
 		XDamageSubtract(dpy, de->damage, None, None);
-		if ((i = find(de->drawable)) >= 0)
+		if ((i = find(de->drawable)) >= 0) {
 			wins[i].bknown = 0;   /* focus may have recoloured its border */
+			staletile(wins[i].desk);
+		}
 		dirty = 1;
 		return;
 	}
@@ -1419,13 +1489,16 @@ event(XEvent *ev)
 	case ConfigureNotify:
 		if ((i = find(ev->xconfigure.window)) >= 0) {
 			freepix(&wins[i]);   /* a new size is a new pixmap */
+			staletile(wins[i].desk);
 			dirty = 1;
 		}
 		break;
 	case UnmapNotify:
 	case DestroyNotify:
-		if ((i = find(ev->xany.window)) >= 0)
+		if ((i = find(ev->xany.window)) >= 0) {
 			freepix(&wins[i]);
+			staletile(wins[i].desk);
+		}
 		break;
 	case PropertyNotify:
 		if (closing)
@@ -1505,6 +1578,7 @@ main(int argc, char *argv[])
 	a_barstate = XInternAtom(dpy, "_DEVOS_BAR_STATE", False);
 	a_rootpmap = XInternAtom(dpy, "_XROOTPMAP_ID", False);
 	a_workspaces = XInternAtom(dpy, "_DEVOS_WORKSPACES", False);
+	a_opacity = XInternAtom(dpy, "_NET_WM_WINDOW_OPACITY", False);
 
 	sw = DisplayWidth(dpy, screen);
 	sh = DisplayHeight(dpy, screen);
@@ -1572,7 +1646,10 @@ main(int argc, char *argv[])
 			event(&ev);
 		}
 		timeout = -1;
-		if (animating || dirty) {
+		if (leaving) {
+			leave();
+			timeout = 16;
+		} else if (animating || dirty) {
 			long long since = (now() - lastdraw) / 1000;
 
 			if (since >= 16) {

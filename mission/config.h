@@ -40,6 +40,7 @@ static const double edgealpha  = 0.16; /* a workspace's outline */
 static const int openms        = 250;  /* Style.duration: in, on the ease-out curve */
 static const int closems       = 200;  /* and out */
 static const int movems        = 250;  /* windows finding new places */
+static const int leavems       = 150;  /* fading off onto a workspace picked */
 static const int dragstart     = 8;    /* px the pointer moves before a press is a drag */
 static const int blurshrink    = 16;   /* the wallpaper is blurred at this fraction, as the lock's */
 static const int blurpasses    = 3;
