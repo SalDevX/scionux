@@ -43,7 +43,7 @@ StartupWMClass=tally
 It shows in the grid at once. `StartupWMClass` must be the window's class
 (`xprop WM_CLASS`) for the dock to match the running window to its icon;
 `Terminal=true` opens it in a devos terminal. `Icon` is an icon theme name or an
-absolute path to an SVG or PNG. Don't edit the entries `devos-dwm-dock` writes
+absolute path to an SVG or PNG. Don't edit the entries `devos-dock` writes
 for DevOS's own apps: it writes them again at each login.
 
 ## Web apps

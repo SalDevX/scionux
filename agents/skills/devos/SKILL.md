@@ -88,7 +88,7 @@ Making something new has a skill of its own: `devos-make-theme`,
 runs after a new login: say so rather than killing it, which ends the session and
 every window in it. One of the session's own programs can be restarted on its own
 (say so first: its window goes away a moment) by ending it and starting it again
-the way `session/devos-dwm-session` does, for example `devos-dwm-dock`. The
+the way `session/devos-dwm-session` does, for example `devos-dock`. The
 session's log is `~/.local/state/devos/dwm.log`.
 
 ## Where things live

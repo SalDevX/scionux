@@ -34,7 +34,7 @@ fight the real session's, with `DISPLAY=:7` and `$devos/session` first on
 ```bash
 picom --config /dev/null --backend xrender &
 "$devos/dwm/dwm" &
-devos-dwm-dock &
+devos-dock &
 devos-dwm-bar &
 wait
 ```
