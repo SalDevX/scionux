@@ -132,6 +132,10 @@ static DvVisual vis;
 static cairo_surface_t *surface;
 static PangoContext *pango;
 static int winx, winy, winw, winh, mapped;
+
+/* On Wayland: the compositor, and the decks' layer surface while any show. */
+static DvWl *wl;
+static DvWsurface *wsurf;
 static Atom bar_state, net_client_list, net_active_window;
 
 static GMainLoop *loop;
@@ -770,8 +774,19 @@ static void
 shape(void)
 {
 	XRectangle rects[MAXNOTES];
-	int i;
+	int i, r[4 * MAXNOTES];
 
+	if (wl) {
+		for (i = 0; i < nbands; i++) {
+			r[4 * i] = bands[i].x;
+			r[4 * i + 1] = bands[i].y;
+			r[4 * i + 2] = bands[i].w;
+			r[4 * i + 3] = bands[i].h;
+		}
+		if (wsurf)
+			dv_wregion(wsurf, r, nbands);   /* with the next frame's commit */
+		return;
+	}
 	for (i = 0; i < nbands; i++)
 		rects[i] = (XRectangle){ bands[i].x, bands[i].y, bands[i].w, bands[i].h };
 	XShapeCombineRectangles(dpy, win, ShapeInput, 0, 0, rects, nbands, ShapeSet, Unsorted);
@@ -796,8 +811,13 @@ tick(gpointer data)
 	if (t >= 1) {
 		animsrc = 0;
 		if (!notes && mapped) {
-			XUnmapWindow(dpy, win);
-			XFlush(dpy);
+			if (wl) {
+				dv_wdestroy(wsurf);
+				wsurf = NULL;
+			} else {
+				XUnmapWindow(dpy, win);
+				XFlush(dpy);
+			}
 			mapped = 0;
 		}
 		return G_SOURCE_REMOVE;
@@ -1037,6 +1057,7 @@ static void
 draw(void)
 {
 	Note *n, *order[2 * MAXNOTES];
+	cairo_surface_t *out;
 	cairo_t *cr;
 	int count = 0, i;
 
@@ -1046,7 +1067,15 @@ draw(void)
 		order[count++] = n;
 	qsort(order, count, sizeof *order, byz);
 
-	cr = cairo_create(surface);
+	if (wl) {
+		/* Not configured yet, or both buffers on screen: the configure or
+		 * the animation's next tick draws. */
+		if (!wsurf || !(out = dv_wbuffer(wsurf)))
+			return;
+		cr = cairo_create(out);
+	} else {
+		cr = cairo_create(surface);
+	}
 	cairo_push_group(cr);
 	for (i = 0; i < count; i++)
 		drawcard(cr, order[i]);
@@ -1054,6 +1083,10 @@ draw(void)
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
 	cairo_paint(cr);
 	cairo_destroy(cr);
+	if (wl) {
+		dv_wpresent(wsurf);
+		return;
+	}
 	cairo_surface_flush(surface);
 	XFlush(dpy);
 }
@@ -1085,8 +1118,14 @@ static int
 barstate(int i, int def)
 {
 	unsigned long n;
-	long *v = cardinals(root, bar_state, &n);
+	long *v;
 	int r = def;
+
+	/* dwl doesn't publish its state yet: the bar's exclusive zone keeps the
+	 * deck below it, and nothing is held for a fullscreen window. */
+	if (wl)
+		return def;
+	v = cardinals(root, bar_state, &n);
 
 	if (v && n > (unsigned long)i)
 		r = v[i];
@@ -1121,8 +1160,46 @@ placewindow(void)
 }
 
 static void
+wconfigure(DvWsurface *s, int w, int h, void *data)
+{
+	if (!w) {
+		/* Its output went away: the next card makes another. */
+		dv_wdestroy(wsurf);
+		wsurf = NULL;
+		mapped = 0;
+		return;
+	}
+	winw = w;
+	winh = h;
+	shape();
+	draw();
+}
+
+/* The decks' surface hangs from the focused output's top right corner,
+ * below the bar's exclusive zone, as tall as what's left: as the X window
+ * hangs under the bar. */
+static void
+wraise(void)
+{
+	if (mapped)
+		return;
+	winw = maxwidth;
+	wsurf = dv_wlayer(wl, DV_WOVERLAY, DV_WANCHORTOP | DV_WANCHORBOTTOM | DV_WANCHORRIGHT, maxwidth, 0,
+	                  "devos-notify", wconfigure, NULL);
+	dv_wmargin(wsurf, gapsout, gapsout, gapsout, 0);
+	dv_wcursor(wsurf, DV_WCURSORHAND);
+	shape();
+	dv_wcommit(wsurf);
+	mapped = 1;
+}
+
+static void
 raise_(void)
 {
+	if (wl) {
+		wraise();
+		return;
+	}
 	if (!mapped) {
 		placewindow();
 		XMapRaised(dpy, win);
@@ -1138,13 +1215,16 @@ static void
 focusapp(Note *n)
 {
 	unsigned long count, i;
-	long *list = cardinals(root, net_client_list, &count);
+	long *list = wl ? NULL : cardinals(root, net_client_list, &count);
 	XClassHint ch;
 	XEvent ev = { 0 };
 	Window found = None;
 	char *want[2] = { n->entry, n->app };
 	int j;
 
+	/* dwl takes no activation requests yet. */
+	if (wl)
+		return;
 	if (!list)
 		return;
 	for (i = count; i-- > 0 && !found;) {
@@ -1601,8 +1681,15 @@ stopkeyboard(void)
 		g_source_remove(idlesrc), idlesrc = 0;
 	if (grabsrc)
 		g_source_remove(grabsrc), grabsrc = 0;
-	XUngrabKeyboard(dpy, CurrentTime);
-	XFlush(dpy);
+	if (wl) {
+		if (wsurf) {
+			dv_wkeyboard(wsurf, DV_WKEYNONE);
+			dv_wcommit(wsurf);
+		}
+	} else {
+		XUngrabKeyboard(dpy, CurrentTime);
+		XFlush(dpy);
+	}
 	snapshot();
 	/* With the pointer over the deck, it stays as the pointer has it. */
 	if (!pointerin) {
@@ -1664,6 +1751,13 @@ move(int step)
 static gboolean
 grabkeys(gpointer data)
 {
+	/* A layer surface asks for the keyboard; dwl gives it at once. */
+	if (wl) {
+		grabsrc = 0;
+		dv_wkeyboard(wsurf, DV_WKEYEXCLUSIVE);
+		dv_wcommit(wsurf);
+		return G_SOURCE_REMOVE;
+	}
 	if (XGrabKeyboard(dpy, win, True, GrabModeAsync, GrabModeAsync, CurrentTime) == GrabSuccess) {
 		grabsrc = 0;
 		return G_SOURCE_REMOVE;
@@ -1703,20 +1797,13 @@ startkeyboard(void)
 }
 
 static void
-keypress(XKeyEvent *e)
+keyact(KeySym ks, const char *text)
 {
-	char text[16] = "";
-	KeySym ks;
 	Note *n = findnote(keyid), *list[MAXNOTES];
-	int len, at, count;
-
-	if (dv_xlevelkey(e))
-		return;
+	int len = strlen(text), at, count;
 
 	if (!keyboard || !n)
 		return;
-	len = XLookupString(e, text, sizeof text - 1, &ks, NULL);
-	text[MAX(0, len)] = '\0';
 	if (idlesrc)
 		g_source_remove(idlesrc);
 	idlesrc = g_timeout_add(keyidlems, idle, NULL);
@@ -1749,6 +1836,22 @@ keypress(XKeyEvent *e)
 	}
 	if (!live())
 		shut(NULL);
+}
+
+static void
+keypress(XKeyEvent *e)
+{
+	char text[16] = "";
+	KeySym ks;
+	int len;
+
+	if (dv_xlevelkey(e))
+		return;
+	if (!keyboard || !findnote(keyid))
+		return;
+	len = XLookupString(e, text, sizeof text - 1, &ks, NULL);
+	text[MAX(0, len)] = '\0';
+	keyact(ks, text);
 }
 
 /* ------------------------------------------------------------------ pointer */
@@ -1870,21 +1973,21 @@ leave(void)
 }
 
 static void
-press(XButtonEvent *e)
+press(int x, int y, int button)
 {
 	int close, deed;
-	Note *n = cardat(e->x, e->y, &close, &deed);
+	Note *n = cardat(x, y, &close, &deed);
 
 	if (!n)
 		return;
-	if (e->button == Button1) {
+	if (button == Button1) {
 		if (close)
 			dismiss(n);
 		else if (deed >= 0)
 			invoke(n, deed);
 		else
 			activate(n);
-	} else if (e->button == Button2 || e->button == Button3) {
+	} else if (button == Button2 || button == Button3) {
 		dismiss(n);
 	}
 	if (!live())
@@ -1910,7 +2013,7 @@ xevents(gint fd, GIOCondition cond, gpointer data)
 				leave();
 			break;
 		case ButtonPress:
-			press(&ev.xbutton);
+			press(ev.xbutton.x, ev.xbutton.y, ev.xbutton.button);
 			break;
 		case KeyPress:
 			keypress(&ev.xkey);
@@ -1928,8 +2031,33 @@ xevents(gint fd, GIOCondition cond, gpointer data)
 static gboolean
 pump(gpointer data)
 {
-	xevents(0, 0, NULL);
+	if (wl)
+		dv_wflush(wl);
+	else
+		xevents(0, 0, NULL);
 	return G_SOURCE_REMOVE;
+}
+
+/* The seat on Wayland, as the X events above. Level keys need nothing here:
+ * dwl runs its own bindings before a surface sees the key. */
+static void
+winput(const DvWinput *e, void *data)
+{
+	switch (e->type) {
+	case DV_WENTER:
+	case DV_WMOTION:
+		motion(e->x, e->y);
+		break;
+	case DV_WLEAVE:
+		leave();
+		break;
+	case DV_WPRESS:
+		press(e->x, e->y, e->button);
+		break;
+	case DV_WKEY:
+		keyact(e->sym, e->text);
+		break;
+	}
 }
 
 /* -------------------------------------------------------------------- d-bus */
@@ -2033,35 +2161,22 @@ static gboolean
 letgousr1(gpointer data)
 {
 	stopkeyboard();
-	XSync(dpy, False);
+	if (wl)
+		dv_wflush(wl);
+	else
+		XSync(dpy, False);
 	return G_SOURCE_CONTINUE;
 }
 
-static int
-daemonmain(void)
+/* What both daemons set up before running: the measuring context, the
+ * close mark's size, colours, quiet and icons, and the bus name. */
+static void
+common(void)
 {
 	cairo_surface_t *tmp;
 	cairo_t *cr;
 	cairo_font_options_t *fo;
 	PangoLayout *l;
-
-	if (!(dpy = XOpenDisplay(NULL))) {
-		fputs("devos-notify: can't open the display\n", stderr);
-		return 1;
-	}
-	screen = DefaultScreen(dpy);
-	root = RootWindow(dpy, screen);
-	bar_state = XInternAtom(dpy, "_DEVOS_BAR_STATE", False);
-	net_client_list = XInternAtom(dpy, "_NET_CLIENT_LIST", False);
-	net_active_window = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False);
-
-	dv_themedefaults(&theme);
-	dv_xvisual(dpy, screen, &vis);
-	winw = winh = 1;
-	win = dv_xpopup(dpy, screen, &vis, 0, 0, winw, winh, "devos-notify", "NOTIFICATION");
-	XSelectInput(dpy, win, ButtonPressMask | PointerMotionMask | EnterWindowMask | LeaveWindowMask | ExposureMask);
-	XDefineCursor(dpy, win, XCreateFontCursor(dpy, 60 /* XC_hand2 */));
-	surface = cairo_xlib_surface_create(dpy, win, vis.visual, winw, winh);
 
 	tmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
 	cr = cairo_create(tmp);
@@ -2085,10 +2200,54 @@ daemonmain(void)
 	dv_iconsetup(NULL);
 
 	loop = g_main_loop_new(NULL, FALSE);
-	g_unix_fd_add(ConnectionNumber(dpy), G_IO_IN, xevents, NULL);
 	g_unix_signal_add(SIGUSR1, letgousr1, NULL);
 	g_bus_own_name(G_BUS_TYPE_SESSION, "org.freedesktop.Notifications", G_BUS_NAME_OWNER_FLAGS_DO_NOT_QUEUE,
 	               acquired, NULL, lost, NULL, NULL);
+}
+
+static int
+wdaemonmain(void)
+{
+	if (!(wl = dv_wopen())) {
+		fputs("devos-notify: can't reach the compositor\n", stderr);
+		return 1;
+	}
+	dv_themedefaults(&theme);
+	winw = maxwidth;
+	common();
+	dv_winput(wl, winput, NULL);
+	dv_wwatch(wl);
+	g_main_loop_run(loop);
+	return 0;
+}
+
+static int
+daemonmain(void)
+{
+	const char *wayland = getenv("WAYLAND_DISPLAY");
+
+	if (wayland && *wayland)
+		return wdaemonmain();
+	if (!(dpy = XOpenDisplay(NULL))) {
+		fputs("devos-notify: can't open the display\n", stderr);
+		return 1;
+	}
+	screen = DefaultScreen(dpy);
+	root = RootWindow(dpy, screen);
+	bar_state = XInternAtom(dpy, "_DEVOS_BAR_STATE", False);
+	net_client_list = XInternAtom(dpy, "_NET_CLIENT_LIST", False);
+	net_active_window = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False);
+
+	dv_themedefaults(&theme);
+	dv_xvisual(dpy, screen, &vis);
+	winw = winh = 1;
+	win = dv_xpopup(dpy, screen, &vis, 0, 0, winw, winh, "devos-notify", "NOTIFICATION");
+	XSelectInput(dpy, win, ButtonPressMask | PointerMotionMask | EnterWindowMask | LeaveWindowMask | ExposureMask);
+	XDefineCursor(dpy, win, XCreateFontCursor(dpy, 60 /* XC_hand2 */));
+	surface = cairo_xlib_surface_create(dpy, win, vis.visual, winw, winh);
+
+	common();
+	g_unix_fd_add(ConnectionNumber(dpy), G_IO_IN, xevents, NULL);
 	XFlush(dpy);
 	g_main_loop_run(loop);
 	return 0;
