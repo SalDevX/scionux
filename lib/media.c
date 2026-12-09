@@ -89,3 +89,18 @@ dv_medialine(const DvPlayer *p, char *out, size_t size, const char *fallback)
 	else
 		snprintf(out, size, "%s", label);
 }
+
+int
+dv_runmedia(DvMedia *m)
+{
+	char *buf = malloc(1 << 16);
+	int r;
+
+	if (!buf)
+		return -1;
+	if (dv_runread("media", buf, 1 << 16) < 0)
+		*buf = '\0';
+	r = dv_mediaparse(buf, m);
+	free(buf);
+	return r;
+}

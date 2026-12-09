@@ -224,8 +224,9 @@ cairo_surface_t *dv_image(const char *path, int minw, int minh);
 
 /* ----------------------------------------------------------------- media.c */
 
-/* What's playing: the root's _DEVOS_MEDIA, which devos-media's daemon writes
- * from the MPRIS players on the session bus (see media.c for the format). */
+/* What's playing: the root's _DEVOS_MEDIA, or under Wayland the runtime
+ * folder's media, which devos-media's daemon writes from the MPRIS players
+ * on the session bus (see media.c for the format). */
 #define DV_MAXPLAYERS 16
 enum { DV_MPLAYING = 1, DV_MPROXY = 2, DV_MNEXT = 4, DV_MPREV = 8, DV_MPLAY = 16, DV_MPAUSE = 32,
        DV_MTOGGLE = 64, DV_MMETA = 128 };
@@ -241,6 +242,8 @@ typedef struct {
 } DvMedia;
 int dv_mediaparse(const char *text, DvMedia *m);
 void dv_medialine(const DvPlayer *p, char *out, size_t size, const char *fallback);
+/* The runtime folder's media, parsed (none when it isn't there). */
+int dv_runmedia(DvMedia *m);
 
 /* ------------------------------------------------------ the runtime folder */
 
@@ -261,11 +264,19 @@ int dv_runread(const char *name, char *buf, size_t size);
  * is readable, whether name is among what changed (it reads them all). */
 int dv_runwatch(void);
 int dv_runchanged(int fd, const char *name);
+/* The same for several names (at most 32): bit i set when names[i] changed. */
+unsigned dv_runchanges(int fd, const char *const *names, int n);
 
 /* The one copy running on a display, as dv_xselection is on X: a lock held
  * on <name>.lock while the descriptor returned stays open; -1 if another
  * copy holds it. */
 int dv_runlock(const char *name);
+
+/* Requests, as lines in a FIFO: dv_runfifo makes name and opens it for the
+ * one program reading it (non-blocking; -1 on failure), dv_runsend writes
+ * a line to it, failing (-1) when no one reads it. */
+int dv_runfifo(const char *name);
+int dv_runsend(const char *name, const char *line);
 
 /* ---------------------------------------------------------------- Wayland */
 

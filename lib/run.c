@@ -102,22 +102,30 @@ dv_runwatch(void)
 	return fd;
 }
 
-int
-dv_runchanged(int fd, const char *name)
+unsigned
+dv_runchanges(int fd, const char *const *names, int n)
 {
 	char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
 	const struct inotify_event *ev;
-	ssize_t n;
+	unsigned hits = 0;
+	ssize_t len;
 	char *p;
-	int hit = 0;
+	int i;
 
-	while ((n = read(fd, buf, sizeof buf)) > 0)
-		for (p = buf; p < buf + n; p += sizeof *ev + ev->len) {
+	while ((len = read(fd, buf, sizeof buf)) > 0)
+		for (p = buf; p < buf + len; p += sizeof *ev + ev->len) {
 			ev = (const struct inotify_event *)p;
-			if (ev->len && !strcmp(ev->name, name))
-				hit = 1;
+			for (i = 0; ev->len && i < n && i < 32; i++)
+				if (!strcmp(ev->name, names[i]))
+					hits |= 1u << i;
 		}
-	return hit;
+	return hits;
+}
+
+int
+dv_runchanged(int fd, const char *name)
+{
+	return dv_runchanges(fd, &name, 1) != 0;
 }
 
 int
@@ -137,4 +145,40 @@ dv_runlock(const char *name)
 		return -1;
 	}
 	return fd;
+}
+
+int
+dv_runfifo(const char *name)
+{
+	const char *dir = dv_rundir();
+	char path[PATH_MAX + 64];
+
+	if (!dir)
+		return -1;
+	snprintf(path, sizeof path, "%s/%s", dir, name);
+	unlink(path);
+	if (mkfifo(path, 0600) < 0)
+		return -1;
+	/* read and write: the FIFO never reads as ended when a writer closes */
+	return open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+}
+
+int
+dv_runsend(const char *name, const char *line)
+{
+	const char *dir = dv_rundir();
+	char path[PATH_MAX + 64];
+	size_t len = strlen(line);
+	ssize_t n;
+	int fd;
+
+	if (!dir)
+		return -1;
+	snprintf(path, sizeof path, "%s/%s", dir, name);
+	/* ENXIO: nobody has it open for reading */
+	if ((fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC)) < 0)
+		return -1;
+	n = write(fd, line, len);   /* under PIPE_BUF: whole, never interleaved */
+	close(fd);
+	return n == (ssize_t)len ? 0 : -1;
 }
