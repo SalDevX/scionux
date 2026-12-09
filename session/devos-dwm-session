@@ -38,6 +38,17 @@ textsize=$(cat "$state/text-size" 2>/dev/null)
 if [[ $textsize =~ ^[0-9]+$ ]] && (( textsize >= 9 && textsize <= 20 )); then
   xrdb -merge <<<"Xft.dpi: $(( textsize * 8 ))"
 fi
+# The pointer's theme and size, as Xfce sets them (Adwaita at 16 unless its
+# settings say otherwise). Left unset, X picks a size from Xft.dpi, so the
+# pointer showed big at login and shrank when an app set its own.
+cursor_theme=$(xfconf-query -c xsettings -p /Gtk/CursorThemeName 2>/dev/null)
+cursor_size=$(xfconf-query -c xsettings -p /Gtk/CursorThemeSize 2>/dev/null)
+[[ -n $cursor_theme ]] || cursor_theme=Adwaita
+[[ $cursor_size =~ ^[0-9]+$ ]] || cursor_size=16
+export XCURSOR_THEME=$cursor_theme XCURSOR_SIZE=$cursor_size
+xrdb -merge <<<"Xcursor.theme: $cursor_theme
+Xcursor.size: $cursor_size"
+xsetroot -cursor_name left_ptr
 
 # Keyboard repeat and the trackpad, as in the dwl session. Xfce sets these
 # from its own settings, which don't apply here.
@@ -52,7 +63,7 @@ done 2>/dev/null
 # Let D-Bus and systemd user services (portals, notifications) find the
 # session. The systemd user manager is shared with Xfce, so these come back
 # out when dwm exits, below.
-dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XCURSOR_THEME XCURSOR_SIZE
 
 devos-theme restore
 devos-background restore
@@ -131,5 +142,5 @@ printf '%s off\n' "$(date +%s)" >>"$screenlog"
 
 kill "${pids[@]}" 2>/dev/null
 pkill -u "$USER" -x xss-lock   # devos-dwm-toggle may have restarted it
-systemctl --user unset-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+systemctl --user unset-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XCURSOR_THEME XCURSOR_SIZE
 exit $status
