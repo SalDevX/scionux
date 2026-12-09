@@ -62,12 +62,12 @@ static const char *vislabels[] = { "Show Dock", "Hide Dock on App", "Hide Dock" 
 
 enum { NetClientList, NetCurrentDesktop, NetActiveWindow, NetWMDesktop, NetWMState,
 	NetWMStateFullscreen, NetWMStateSkipTaskbar, NetWMIcon, NetWMWindowType, NetWMWindowTypeDock,
-	DevosTheme, WMProtocols, WMDelete, ComptonShadow, DevosDockWindow, DevosDockApps, AtomLast };
+	DevosTheme, WMProtocols, WMDelete, ComptonShadow, DevosDockWindow, DevosDockApps, DevosPlaying, AtomLast };
 static const char *atomnames[AtomLast] = {
 	"_NET_CLIENT_LIST", "_NET_CURRENT_DESKTOP", "_NET_ACTIVE_WINDOW", "_NET_WM_DESKTOP",
 	"_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_ICON", "_NET_WM_WINDOW_TYPE",
 	"_NET_WM_WINDOW_TYPE_DOCK", "_DEVOS_THEME", "WM_PROTOCOLS", "WM_DELETE_WINDOW",
-	"_COMPTON_SHADOW", "_DEVOS_DOCK_WINDOW", "_DEVOS_DOCK_APPS",
+	"_COMPTON_SHADOW", "_DEVOS_DOCK_WINDOW", "_DEVOS_DOCK_APPS", "_DEVOS_PLAYING",
 };
 
 typedef struct Entry Entry;
@@ -88,6 +88,7 @@ typedef struct {
 	long desktop;
 	int fullscreen;
 	int skip;     /* asks to stay off taskbars, like the dashboard: not an app */
+	int playing;  /* _DEVOS_PLAYING is 1: it is playing something (a ring turns on its icon) */
 	Entry *entry;
 } Client;
 
@@ -148,7 +149,11 @@ static double shifts[MAXITEMS]; /* how far each app is drawn from its slot */
 enum { MissionSlot, AppsSlot, FIXED };
 static double hoverscales[MAXITEMS + FIXED];
 static double tuck, tuckfrom, tuckto, tuckstart, tuckdur;
-static double hidedeadline, lasttick;
+static double hidedeadline, lasttick, lastring;
+static int ringing; /* an app on the dock is playing: its ring turns */
+static int needring; /* only the rings moved: drawrings(), not draw() */
+static cairo_surface_t *dockimg; /* the dock as draw() last drew it, rings aside */
+static cairo_surface_t *docksurf; /* the dock's window, kept: making one asks the server */
 static int needrebuild, needupdate, needdraw, needrescan, needconfig;
 
 static struct { pid_t pid; int fd; int apps; char *key; char buf[512]; size_t len; } menu = { .fd = -1 };
@@ -291,10 +296,16 @@ getcardinal(Window w, Atom a, long def)
 /* --------------------------------------------------------------- the theme */
 
 
+static cairo_surface_t *ringimg; /* the playing ring, drawn once a theme, turned each frame */
+
 static void
 loadcolors(void)
 {
 	dv_themeload(&theme);
+	if (ringimg) {
+		cairo_surface_destroy(ringimg);
+		ringimg = NULL;
+	}
 }
 
 /* ------------------------------------------------------------ desktop files */
@@ -520,9 +531,11 @@ same(const char *a, const char *b)
 	return a && b && *a && !strcasecmp(a, b);
 }
 
-/* The desktop file a window belongs to: the one naming its class, then the
- * one named after it (whole, or the last part of a reverse-DNS id), then the
- * one running a program of that name. */
+/* The desktop file a window belongs to: the one naming its instance, then
+ * its class (an instance is the more particular: `mpv --x11-name=x` is class
+ * mpv, instance x, and belongs to x's entry, not mpv's), then the one named
+ * after it (whole, or the last part of a reverse-DNS id), then the one
+ * running a program of that name. */
 static Entry *
 matchentry(const char *class, const char *instance)
 {
@@ -530,7 +543,10 @@ matchentry(const char *class, const char *instance)
 	Entry *e;
 
 	for (e = entries; e; e = e->next)
-		if (e->usable && (same(e->wmclass, class) || same(e->wmclass, instance)))
+		if (e->usable && same(e->wmclass, instance))
+			return e;
+	for (e = entries; e; e = e->next)
+		if (e->usable && same(e->wmclass, class))
 			return e;
 	for (e = entries; e; e = e->next) {
 		if (!e->usable)
@@ -815,6 +831,7 @@ readclient(Client *c)
 	Atom *state;
 
 	c->desktop = getcardinal(c->win, atom[NetWMDesktop], -2);
+	c->playing = getcardinal(c->win, atom[DevosPlaying], 0) == 1;
 	c->fullscreen = c->skip = 0;
 	if ((state = (Atom *)getprop(c->win, atom[NetWMState], XA_ATOM, &n))) {
 		for (i = 0; i < n; i++) {
@@ -1346,12 +1363,74 @@ slotx(int i)
 	return shelfpast + (FIXED + d + (incoming >= 0 && d >= incoming)) * slot() + iconinset;
 }
 
+static void present(int only);
+
+/* Whether any of an app's windows says it is playing. */
+static int
+playing(Item *it)
+{
+	int j;
+
+	for (j = 0; j < it->nwins; j++)
+		if (it->wins[j]->playing)
+			return 1;
+	return 0;
+}
+
+/* A playing app's ring, inside its icon's edge: a faint track all round and
+ * an arc in the accent, its tail fading out behind. Drawn once, at twice the
+ * size for a sharp turn, with the arc's head at the top. */
+static cairo_surface_t *
+makering(void)
+{
+	const int segs = 14, px = 2 * iconsize;
+	double lw = fmax(3, px * 0.06), r = px / 2.0 - lw / 2, c = px / 2.0;
+	double head = -M_PI / 2, len = 0.38 * 2 * M_PI;
+	cairo_surface_t *img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, px, px);
+	cairo_t *cr = cairo_create(img);
+	int k;
+
+	cairo_set_line_width(cr, lw);
+	cairo_arc(cr, c, c, r, 0, 2 * M_PI);
+	cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], 0.18);
+	cairo_stroke(cr);
+	cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+	for (k = 0; k < segs; k++) {
+		cairo_new_path(cr);
+		cairo_arc(cr, c, c, r, head - len + len * k / segs, head - len + len * (k + 1) / segs);
+		cairo_set_source_rgba(cr, theme.accent[0], theme.accent[1], theme.accent[2],
+			pow((k + 1.0) / segs, 1.6));
+		cairo_stroke(cr);
+	}
+	cairo_destroy(cr);
+	return img;
+}
+
+/* The ring at time t, over an icon drawn at 0,0 iconsize square. */
+static void
+drawring(cairo_t *cr, double t)
+{
+	double c = iconsize / 2.0;
+
+	if (!ringimg)
+		ringimg = makering();
+	cairo_save(cr);
+	cairo_translate(cr, c, c);
+	cairo_rotate(cr, fmod(t, ringperiod) / ringperiod * 2 * M_PI);
+	cairo_scale(cr, 0.5, 0.5);
+	cairo_translate(cr, -iconsize, -iconsize);
+	cairo_set_source_surface(cr, ringimg, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+	cairo_paint(cr);
+	cairo_restore(cr);
+}
+
 static void
 draw(void)
 {
 	int w = dockw(), h = dockh(), i, x;
 	double s, alpha, t = now();
-	cairo_surface_t *img, *win;
+	cairo_surface_t *img;
 	Icon *icon;
 	cairo_t *cr;
 	Item *it;
@@ -1408,17 +1487,64 @@ draw(void)
 		cairo_restore(cr);
 	}
 	cairo_destroy(cr);
+	if (dockimg)
+		cairo_surface_destroy(dockimg);
+	dockimg = img;
+	present(0);
+	needdraw = 0;
+}
 
-	win = cairo_xlib_surface_create(dpy, dockwin, vis.visual, w, h);
+/* Puts the dock on screen with the playing apps' rings over it: all of it,
+ * or with only, just the playing apps' slots (a ring's frame redraws its own
+ * square, not every icon). */
+static void
+present(int only)
+{
+	int w = dockw(), h = dockh(), i, x, sx, sw2;
+	double t = now(), s;
+	cairo_surface_t *win, *sq;
+	cairo_t *cr, *sc;
+
+	needring = 0;
+	if (!dockmapped || !dockimg)
+		return;
+	if (!docksurf)
+		docksurf = cairo_xlib_surface_create(dpy, dockwin, vis.visual, w, h);
+	else
+		cairo_xlib_surface_set_size(docksurf, w, h);
+	win = docksurf;
 	cr = cairo_create(win);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-	cairo_set_source_surface(cr, img, 0, 0);
-	cairo_paint(cr);
+	if (!only) {
+		cairo_set_source_surface(cr, dockimg, 0, 0);
+		cairo_paint(cr);
+	}
+	for (i = FIXED; i < nslots(); i++) {
+		if (!playing(&items[i - FIXED]) || (x = slotx(i)) < 0)
+			continue;
+		/* drawn in memory, the slot and the room a hovered icon grows into,
+		 * then sent as one square */
+		sx = x - iconinset;
+		sw2 = iconsize + 2 * iconinset;
+		sq = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, sw2, h);
+		sc = cairo_create(sq);
+		cairo_set_operator(sc, CAIRO_OPERATOR_SOURCE);
+		cairo_set_source_surface(sc, dockimg, -sx, 0);
+		cairo_paint(sc);
+		cairo_set_operator(sc, CAIRO_OPERATOR_OVER);
+		s = hoverscales[i];
+		cairo_translate(sc, iconinset + iconsize / 2.0, iconinset + iconsize);
+		cairo_scale(sc, s, s);
+		cairo_translate(sc, -iconsize / 2.0, -iconsize);
+		drawring(sc, t);
+		cairo_destroy(sc);
+		cairo_set_source_surface(cr, sq, sx, 0);
+		cairo_rectangle(cr, sx, 0, sw2, h);
+		cairo_fill(cr);
+		cairo_surface_destroy(sq);
+	}
 	cairo_destroy(cr);
 	cairo_surface_flush(win);
-	cairo_surface_destroy(win);
-	cairo_surface_destroy(img);
-	needdraw = 0;
 }
 
 static void
@@ -2660,7 +2786,10 @@ handle(XEvent *ev)
 		for (i = 0; i < nclients; i++) {
 			if (clients[i].win != ev->xproperty.window)
 				continue;
-			if (ev->xproperty.atom == atom[NetWMDesktop] || ev->xproperty.atom == atom[NetWMState]) {
+			if (ev->xproperty.atom == atom[DevosPlaying]) {
+				readclient(&clients[i]);
+				needdraw = 1;
+			} else if (ev->xproperty.atom == atom[NetWMDesktop] || ev->xproperty.atom == atom[NetWMState]) {
 				readclient(&clients[i]);
 				needupdate = needrebuild = 1; /* skip-taskbar may have changed */
 			} else if (ev->xproperty.atom == XA_WM_CLASS) {
@@ -2728,6 +2857,15 @@ tick(void)
 		for (Launch *l = launches; l; l = l->next)
 			if (t > l->until)
 				needrebuild = 1;
+	}
+	/* the ring turns only while the dock is out where it can be seen */
+	ringing = 0;
+	if (dockmapped && tuck < dockh())
+		for (i = 0; i < nitems && !ringing; i++)
+			ringing = playing(&items[i]);
+	if (ringing && t - lastring >= ringframe - 2) {
+		lastring = t;
+		needring = 1;
 	}
 	if (gridopen && !gridgrabbed) {
 		if (!gridgrab() && t > grabuntil)
@@ -2895,6 +3033,8 @@ main(int argc, char *argv[])
 			update();
 		if (needdraw)
 			draw();
+		else if (needring)
+			present(1);
 		if (needgrid && gridopen)
 			paintgrid();
 		XFlush(dpy);
@@ -2914,6 +3054,8 @@ main(int argc, char *argv[])
 		wake = -1;
 		if (moving || tuckdur)
 			wake = 16;
+		else if (ringing)
+			wake = fmax(1, ringframe - (now() - lastring));
 		if (hidedeadline) {
 			double left = fmax(0, hidedeadline - now());
 			wake = wake < 0 ? left : fmin(wake, left);

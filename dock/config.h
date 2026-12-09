@@ -12,6 +12,8 @@ static const int shelfpast      = 2;    /* and runs this far past the end slots 
 static const double shelfalpha  = 0.35; /* the theme's background, see-through */
 static const double hoverscale  = 1.15; /* an icon under the pointer grows */
 static const double pulsealpha  = 0.7;  /* an app starting up pulses down to this */
+static const int ringperiod     = 1600; /* ms for the ring on a playing app (_DEVOS_PLAYING) to go round */
+static const int ringframe      = 33;   /* ms between its frames: 30 a second, only while one plays */
 
 static const int hidedelay      = 150;  /* ms: long enough to cross from the edge to the icons */
 static const int showtime       = 180;  /* ms to slide out */
