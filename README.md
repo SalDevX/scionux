@@ -13,7 +13,7 @@ A tiling session for DevOS on the MacBook, modelled on Omarchy's hotkeys, themes
 | `lock/` | The lock screen, Omarchy's, in C, for both sessions (ext-session-lock under dwl); its sizes and text are in `lock/config.h` |
 | `menu/` | The menus and launcher of both sessions, Omarchy's select menu in C, in place of dmenu and fuzzel; its sizes are in `menu/config.h` |
 | `notify/` | The notifications, Omarchy's, in C, for both sessions, in place of dunst and mako; its sizes and timings are in `notify/config.h` |
-| `mission/` | The dwm session's Mission Control, in C, in Omarchy's style; its sizes are in `mission/config.h` |
+| `mission/` | Mission Control, in C, in Omarchy's style, for both sessions (its layout mode is dwm's); its sizes are in `mission/config.h` |
 | `picker/` | The dwm session's theme and background pickers, Omarchy's image carousel, in C; its sizes are in `picker/config.h` |
 | `polkit/` | The dwm session's password dialog for administrator actions, Omarchy's, in C, in place of polkit-gnome's; its sizes and text are in `polkit/config.h` |
 | `osd/` | The on-screen display for volume and brightness, Omarchy's, in C, for both sessions; its sizes and glyphs are in `osd/config.h` |
