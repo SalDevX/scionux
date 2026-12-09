@@ -57,6 +57,12 @@ static double px = -1, py = -1;       /* the pointer, in the window */
 static double scroll, contenth;       /* the column scrolls past maxheight */
 static guint redrawid;
 
+/* Wayland: a surface over the output, the card drawn in its rectangle at
+ * winx, winy, so that a click outside it is seen and closes it */
+static DvWl *wl;
+static DvWsurface *wsurf;
+static int anchorset;
+
 /* what can be pointed at, as drawn last */
 enum { H_SWITCH, H_OUTSLIDER, H_SINK, H_INSLIDER, H_SOURCE, H_STREAM, H_STREAMMUTE, H_STREAMSLIDER };
 typedef struct {
@@ -453,8 +459,10 @@ resize(void)
 	h = (int)ceil(viewh()) + 2 * (DV_POPUPPAD + DV_POPUPBORDER);
 	if (h != winh) {
 		winh = h;
-		XResizeWindow(dpy, win, width, winh);
-		cairo_xlib_surface_set_size(surface, width, winh);
+		if (!wl) {
+			XResizeWindow(dpy, win, width, winh);
+			cairo_xlib_surface_set_size(surface, width, winh);
+		}
 	}
 }
 
@@ -473,6 +481,8 @@ tooltip(cairo_t *cr)
 	dv_tooltip(cr, &theme, font, h->tip, h->r.x + h->r.w / 2, y, 4, width - 4);
 }
 
+static gboolean redrawnow(gpointer data);
+
 static void
 draw(void)
 {
@@ -480,6 +490,11 @@ draw(void)
 	int pass;
 
 	resize();
+	if (wl && !(surface = dv_wbufferpart(wsurf, winx, winy, width, winh))) {
+		if (!redrawid) /* both buffers on screen: soon */
+			redrawid = g_timeout_add(8, redrawnow, NULL);
+		return;
+	}
 	for (pass = 0; pass < 2; pass++) {
 		cr = context(surface);
 		cairo_push_group(cr);
@@ -519,7 +534,10 @@ draw(void)
 		break;
 	}
 	cairo_surface_flush(surface);
-	XFlush(dpy);
+	if (wl)
+		dv_wpresent(wsurf);
+	else
+		XFlush(dpy);
 }
 
 static gboolean
@@ -668,6 +686,11 @@ clampcursor(void)
 static void
 quit(void)
 {
+	if (wl) {
+		dv_wdestroy(wsurf);
+		dv_wroundtrip(wl);
+		exit(0);
+	}
 	XUngrabKeyboard(dpy, CurrentTime);
 	XUngrabPointer(dpy, CurrentTime);
 	XFlush(dpy);
@@ -692,13 +715,9 @@ peakchanged(void)
 }
 
 static void
-keypress(XKeyEvent *e)
+keyact(KeySym sym)
 {
-	KeySym sym = XLookupKeysym(e, 0);
 	int dx = 0, dy = 0;
-
-	if (dv_xlevelkey(e))
-		return;
 
 	switch (sym) {
 	case XK_Escape:
@@ -727,6 +746,14 @@ keypress(XKeyEvent *e)
 			adjust(dx * step);
 	}
 	redraw();
+}
+
+static void
+keypress(XKeyEvent *e)
+{
+	if (dv_xlevelkey(e))
+		return;
+	keyact(XLookupKeysym(e, 0));
 }
 
 static gboolean
@@ -808,24 +835,24 @@ motion(double x, double y)
 }
 
 static void
-press(XButtonEvent *e)
+press(int x, int y, unsigned int button)
 {
 	int i, slider;
 
-	if (e->x < 0 || e->y < 0 || e->x >= width || e->y >= winh) {
+	if (x < 0 || y < 0 || x >= width || y >= winh) {
 		quit();
 		return;
 	}
-	slider = hitat(e->x, e->y, H_STREAMSLIDER);
+	slider = hitat(x, y, H_STREAMSLIDER);
 	if (slider < 0)
-		slider = hitat(e->x, e->y, H_OUTSLIDER);
+		slider = hitat(x, y, H_OUTSLIDER);
 	if (slider < 0)
-		slider = hitat(e->x, e->y, H_INSLIDER);
-	i = hitat(e->x, e->y, -1);
+		slider = hitat(x, y, H_INSLIDER);
+	i = hitat(x, y, -1);
 
 	/* the wheel: a slider under it moves a step, anywhere else scrolls */
-	if (e->button == Button4 || e->button == Button5) {
-		double d = e->button == Button4 ? step : -step;
+	if (button == Button4 || button == Button5) {
+		double d = button == Button4 ? step : -step;
 
 		if (slider >= 0 && hits[slider].kind == H_OUTSLIDER)
 			setoutvol(au.outvol + d);
@@ -834,12 +861,12 @@ press(XButtonEvent *e)
 		else if (slider >= 0)
 			backend->setstreamvol(hits[slider].index, au.streams[hits[slider].index].volume + d);
 		else
-			scroll = fmax(0, fmin(scroll + (e->button == Button4 ? -40 : 40), contenth - viewh()));
+			scroll = fmax(0, fmin(scroll + (button == Button4 ? -40 : 40), contenth - viewh()));
 		redraw();
 		return;
 	}
 	/* the right button mutes what the slider controls */
-	if (e->button == Button3 && slider >= 0) {
+	if (button == Button3 && slider >= 0) {
 		if (hits[slider].kind == H_OUTSLIDER)
 			backend->setoutmute(!au.outmuted);
 		else if (hits[slider].kind == H_INSLIDER)
@@ -848,11 +875,11 @@ press(XButtonEvent *e)
 			backend->setstreammute(hits[slider].index, !au.streams[hits[slider].index].muted);
 		return;
 	}
-	if (e->button != Button1 || i < 0)
+	if (button != Button1 || i < 0)
 		return;
 	if (slider >= 0) {
 		dragkind = hits[slider].kind, dragindex = hits[slider].index;
-		dragto(e->x);
+		dragto(x);
 		return;
 	}
 	switch (hits[i].kind) {
@@ -876,7 +903,7 @@ xevent(XEvent *ev, void *data)
 		keypress(&ev->xkey);
 		break;
 	case ButtonPress:
-		press(&ev->xbutton);
+		press(ev->xbutton.x, ev->xbutton.y, ev->xbutton.button);
 		break;
 	case ButtonRelease:
 		if (ev->xbutton.button == Button1 && dragkind >= 0) {
@@ -931,6 +958,70 @@ waited(gpointer data)
 	return G_SOURCE_REMOVE;
 }
 
+/* ------------------------------------------------------------------ Wayland */
+
+static void
+wconfigure(DvWsurface *s, int w, int h, void *data)
+{
+	int x;
+
+	if (!w || !h)
+		quit(); /* its output went away */
+	if (!anchorset)
+		anchor = w / 2;
+	x = anchor - width / 2;
+	if (x > w - width - edge)
+		x = w - width - edge;
+	if (x < edge)
+		x = edge;
+	winx = x;
+	winy = barheight + bargap;
+	redraw();
+}
+
+static void
+winput(const DvWinput *e, void *data)
+{
+	switch (e->type) {
+	case DV_WKEY:
+		/* the key's own symbol, as XLookupKeysym(e, 0): m and M alike */
+		keyact(e->sym >= 'A' && e->sym <= 'Z' ? e->sym + 32 : e->sym);
+		break;
+	case DV_WPRESS:
+		press((int)floor(e->x) - winx, (int)floor(e->y) - winy, e->button);
+		break;
+	case DV_WRELEASE:
+		if (e->button == Button1 && dragkind >= 0) {
+			dragkind = -1;
+			redraw();
+		}
+		break;
+	case DV_WENTER:
+	case DV_WMOTION:
+		motion(floor(e->x) - winx, floor(e->y) - winy);
+		break;
+	case DV_WLEAVE:
+		px = py = -1;
+		redraw();
+		break;
+	}
+}
+
+static int
+wmain(void)
+{
+	ox = oy = DV_POPUPBORDER + DV_POPUPPAD;
+	cw = width - 2 * ox;
+	winh = 100;
+	dv_winput(wl, winput, NULL);
+	dv_wwatch(wl);
+	wsurf = dv_wpanel(wl, "devos-audio", wconfigure, NULL);
+	g_unix_signal_add(SIGTERM, stop, NULL);
+	g_unix_signal_add(SIGINT, stop, NULL);
+	g_main_loop_run(g_main_loop_new(NULL, FALSE));
+	return 0;
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -953,12 +1044,16 @@ main(int argc, char *argv[])
 			return 2;
 		}
 	}
-	if (!(dpy = XOpenDisplay(NULL))) {
+	if (getenv("WAYLAND_DISPLAY")) {
+		/* what's playing comes from the X media daemon: none here yet */
+		if (!(wl = dv_wopen())) {
+			fputs("devos-audio: can't open the Wayland display\n", stderr);
+			return 1;
+		}
+	} else if (!(dpy = XOpenDisplay(NULL))) {
 		fputs("devos-audio: can't open the display\n", stderr);
 		return 1;
 	}
-	screen = DefaultScreen(dpy);
-	root = RootWindow(dpy, screen);
 	dv_themedefaults(&theme);
 	dv_themeload(&theme);
 	if (!backend->start()) {
@@ -972,6 +1067,13 @@ main(int argc, char *argv[])
 		g_main_context_iteration(mc, TRUE);
 	if (!late)
 		g_source_remove(timeout);
+	if (wl) {
+		anchorset = xarg >= 0 || barx;
+		anchor = xarg >= 0 ? xarg : barx ? atoi(barx) : 0;
+		return wmain();
+	}
+	screen = DefaultScreen(dpy);
+	root = RootWindow(dpy, screen);
 
 	XQueryPointer(dpy, root, &dummy, &dummy, &rx, &ry, &wx, &wy, &mask);
 	anchor = xarg >= 0 ? xarg : barx ? atoi(barx) : rx;
