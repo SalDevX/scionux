@@ -829,6 +829,33 @@ dv_wregion(DvWsurface *s, const int *rects, int n)
 	wl_region_destroy(r);
 }
 
+DvWsurface *
+dv_wpanel(DvWl *wl, const char *name, void (*configure)(DvWsurface *s, int w, int h, void *data), void *data)
+{
+	DvWsurface *s = dv_wlayer(wl, DV_WOVERLAY,
+		DV_WANCHORTOP | DV_WANCHORBOTTOM | DV_WANCHORLEFT | DV_WANCHORRIGHT, 0, 0, name, configure, data);
+
+	if (!s)
+		return NULL;
+	dv_wexclusive(s, -1);
+	dv_wkeyboard(s, DV_WKEYEXCLUSIVE);
+	dv_wcommit(s);
+	return s;
+}
+
+void
+dv_wpanelhold(DvWsurface *s, int hold)
+{
+	if (hold) {
+		wl_surface_set_input_region(s->surface, NULL); /* all of it */
+		dv_wkeyboard(s, DV_WKEYEXCLUSIVE);
+	} else {
+		dv_wpassthrough(s);
+		dv_wkeyboard(s, DV_WKEYNONE);
+	}
+	wl_surface_commit(s->surface);
+}
+
 void
 dv_wcursor(DvWsurface *s, int shape)
 {

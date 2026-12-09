@@ -911,11 +911,7 @@ wmain(void)
 	cw = contentw;
 	dv_winput(wl, winput, NULL);
 	dv_wwatch(wl);
-	wsurf = dv_wlayer(wl, DV_WOVERLAY, DV_WANCHORTOP | DV_WANCHORBOTTOM | DV_WANCHORLEFT | DV_WANCHORRIGHT,
-		0, 0, "devos-calendar", wconfigure, NULL);
-	dv_wexclusive(wsurf, -1);
-	dv_wkeyboard(wsurf, DV_WKEYEXCLUSIVE);
-	dv_wcommit(wsurf);
+	wsurf = dv_wpanel(wl, "devos-calendar", wconfigure, NULL);
 	if (!fixedtoday)
 		midnight(NULL), gototoday();
 	g_unix_signal_add(SIGTERM, stop, NULL);

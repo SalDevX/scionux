@@ -349,6 +349,12 @@ void dv_wpresent(DvWsurface *s);
  * drawn at its own origin; the rest of the surface stays clear, and
  * dv_wpresent damages only this rectangle and the last one shown. */
 cairo_surface_t *dv_wbufferpart(DvWsurface *s, int x, int y, int w, int h);
+/* A panel's surface: the overlay layer over the whole output, the bar
+ * included, holding the keyboard; committed, so configure comes next.
+ * dv_wpanelhold lets the keyboard and pointer go (0), for a password
+ * dialog, or takes them back (1), as the X grab and ungrab. */
+DvWsurface *dv_wpanel(DvWl *wl, const char *name, void (*configure)(DvWsurface *s, int w, int h, void *data), void *data);
+void dv_wpanelhold(DvWsurface *s, int hold);
 void dv_wdestroy(DvWsurface *s);
 
 /* Waits for the compositor to answer everything sent so far, running what
