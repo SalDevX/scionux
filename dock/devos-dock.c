@@ -19,7 +19,17 @@
  * tags as desktops) and asks dwm for a window with _NET_ACTIVE_WINDOW. It
  * draws with cairo on an ARGB window, so picom can blur behind the shelf.
  * Nothing is polled: it sleeps until X, its config folder, the app folders or
- * a menu has something to say, and runs a frame clock only while animating. */
+ * a menu has something to say, and runs a frame clock only while animating.
+ *
+ * Under dwl (WAYLAND_DISPLAY set) the dock is a layer surface along the
+ * bottom, the size of the way in (the zone), with the dock drawn inside it
+ * at its slide; the zone and the dock's visible part are its input region.
+ * The windows come from the compositor's list (ext-foreign-toplevel-list,
+ * matched to desktop files by app id), whether the workspace in view has one
+ * or a fullscreen window from dwl's state in the runtime folder's "bar",
+ * and a click asks dwl through its "request" FIFO (cycle, close). The app
+ * grid is an overlay over the output holding the keyboard, and `devos-dock
+ * apps` asks through the folder's "dock-request" FIFO. */
 
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -32,6 +42,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <poll.h>
 #include <sys/inotify.h>
 #include <sys/select.h>
 #include <sys/stat.h>
@@ -84,6 +95,7 @@ struct Entry {
 
 typedef struct {
 	Window win;
+	char *id;     /* under Wayland: the compositor's identifier for it */
 	char *class, *instance;
 	long desktop;
 	int fullscreen;
@@ -112,6 +124,18 @@ static int screen, sw, sh, composited;
 static Window root, dockwin, zonewin;
 static DvVisual vis;
 static Atom atom[AtomLast];
+
+/* Wayland: the dock's surface and its size, the grid's while it's open, the
+ * pointer over the dock's surface (-1 away) and the buttons held (as X's
+ * state mask), and dwl's state */
+static DvWl *wl;
+static DvWsurface *dsurf, *gsurf;
+static int dsw, dsh, wantw, wanth, wregionset[8], wnregion = -1;
+static int wpx = -1, wpy = -1, wbuttons;
+static int woccupied, wfullscreen, needpresent;
+static int runfd = -1, reqfd = -1, themewd = -1;
+static char reqbuf[256];
+static size_t reqlen;
 
 static Entry *entries;
 static char *appdirs[MAXDIRS];
@@ -183,6 +207,8 @@ static struct { int cellw, cellh, columns, line, vline, cardx, cardy, cardw, car
 
 static int pinned(const char *key);
 static Item *finditem(const char *key);
+static void wpresent(void);
+static void closeclient(Client *c);
 
 static int slot(void) { return iconsize + 2 * iconinset; }
 static int nslots(void) { return nitems + FIXED; }
@@ -691,8 +717,10 @@ geticon(Item *it)
 			return ic;
 	if (it->entry)
 		themed = !!(s = dv_icon(it->entry->icon, iconlookup, iconpx()));
-	if (!s && it->nwins)
+	if (!s && it->nwins && !wl)
 		s = windowicon(it->wins[0]->win, iconpx());
+	if (!s && it->nwins && wl) /* no window icons there: the theme's by app id */
+		themed = !!(s = dv_icon(it->wins[0]->class, iconlookup, iconpx()));
 	if (!s && it->entry)
 		themed = !!(s = dv_icon("application-x-executable", iconlookup, iconpx()));
 	if (!s)
@@ -849,6 +877,11 @@ matchclient(Client *c)
 {
 	XClassHint ch = { NULL, NULL };
 
+	if (wl) { /* the app id is both, read when the window came */
+		c->entry = matchentry(c->class, c->instance);
+		return;
+	}
+
 	free(c->class);
 	free(c->instance);
 	XGetClassHint(dpy, c->win, &ch);
@@ -891,6 +924,46 @@ updateclients(void)
 	nclients = n;
 	if (list)
 		XFree(list);
+}
+
+/* Under Wayland: the compositor's windows, matched by app id. Which
+ * workspace each is on stays dwl's (a click asks it to cycle). */
+static void
+wupdateclients(void)
+{
+	const DvWtoplevel *t;
+	int n = dv_wtoplevellist(wl, &t), i, j;
+	Client *next = ecalloc(n ? n : 1, sizeof *next);
+
+	for (i = 0; i < n; i++) {
+		for (j = 0; j < nclients && (!clients[j].id || strcmp(clients[j].id, t[i].id)); j++);
+		if (j < nclients && !strcmp(clients[j].class, t[i].appid)) {
+			next[i] = clients[j];
+			clients[j].id = NULL; /* moved, not freed */
+			continue;
+		}
+		next[i].id = xstrdup(t[i].id);
+		next[i].class = xstrdup(t[i].appid);
+		next[i].instance = xstrdup(t[i].appid);
+		next[i].desktop = -1;
+		next[i].entry = matchentry(next[i].class, next[i].instance);
+	}
+	for (j = 0; j < nclients; j++)
+		if (clients[j].id) {
+			free(clients[j].id);
+			free(clients[j].class);
+			free(clients[j].instance);
+		}
+	free(clients);
+	clients = next;
+	nclients = n;
+}
+
+static void
+toplevelschanged(void *data)
+{
+	wupdateclients();
+	needrebuild = 1;
 }
 
 static int
@@ -1143,11 +1216,22 @@ unpin(const char *key)
 static void
 activate(Item *it)
 {
-	int order[MAXWINS], n = 0, i, pick;
+	int order[MAXWINS] = { 0 }, n = 0, i, pick;
 	XEvent ev = { 0 };
 
 	if (!it->nwins || (it->entry && it->entry->clicknew)) {
 		launch(it);
+		return;
+	}
+	if (wl) {
+		/* dwl knows which is in view and focused: it picks */
+		char line[4096];
+		size_t len = snprintf(line, sizeof line, "cycle");
+
+		for (i = 0; i < it->nwins && len + 66 < sizeof line; i++)
+			len += snprintf(line + len, sizeof line - len, " %s", it->wins[i]->id);
+		snprintf(line + len, sizeof line - len, "\n");
+		dv_runsend("request", line);
 		return;
 	}
 	for (i = 0; i < it->nwins; i++)
@@ -1193,6 +1277,19 @@ closewindow(Window w)
 	ev.xclient.data.l[0] = atom[WMDelete];
 	ev.xclient.data.l[1] = CurrentTime;
 	XSendEvent(dpy, w, False, NoEventMask, &ev);
+}
+
+static void
+closeclient(Client *c)
+{
+	char line[128];
+
+	if (wl) {
+		snprintf(line, sizeof line, "close %s\n", c->id);
+		dv_runsend("request", line);
+	} else {
+		closewindow(c->win);
+	}
 }
 
 /* -------------------------------------------------------------------- menus */
@@ -1281,7 +1378,7 @@ menuchose(char *choice)
 		launch(it);
 	} else if (!strcmp(choice, "Quit")) {
 		for (j = 0; j < it->nwins; j++)
-			closewindow(it->wins[j]->win);
+			closeclient(it->wins[j]);
 	}
 }
 
@@ -1506,6 +1603,10 @@ present(int only)
 	cairo_t *cr, *sc;
 
 	needring = 0;
+	if (wl) {
+		wpresent();
+		return;
+	}
 	if (!dockmapped || !dockimg)
 		return;
 	if (!docksurf)
@@ -1550,6 +1651,8 @@ present(int only)
 static void
 raisedock(void)
 {
+	if (wl)
+		return; /* layers keep their order */
 	if (zonemapped)
 		XRaiseWindow(dpy, zonewin);
 	if (dockmapped)
@@ -1558,11 +1661,21 @@ raisedock(void)
 		XRaiseWindow(dpy, gridwin); /* over everything, the dock too */
 }
 
+static void wplace(void);
+
 static void
 placedock(void)
 {
 	int w = dockw(), h = dockh(), y = sh - h + (int)round(tuck);
 
+	if (wl) {
+		if ((tuck < h - 0.5) != dockmapped) {
+			dockmapped = tuck < h - 0.5;
+			needdraw = 1;
+		}
+		wplace();
+		return;
+	}
 	if (tuck >= h - 0.5) {
 		if (dockmapped) {
 			XUnmapWindow(dpy, dockwin);
@@ -1597,6 +1710,11 @@ placezone(void)
 {
 	int x, y, w, h;
 
+	if (wl) {
+		zonebig = shown;
+		wplace();
+		return;
+	}
 	if (!autohide) {
 		if (zonemapped) {
 			XUnmapWindow(dpy, zonewin);
@@ -1621,6 +1739,8 @@ pointerinzone(void)
 	int rx, ry, wx, wy, x, y, w, h;
 	unsigned int mask;
 
+	if (wl) /* the surface is the zone, out or away */
+		return wpx >= 0;
 	if (!XQueryPointer(dpy, root, &r, &c, &rx, &ry, &wx, &wy, &mask))
 		return 0;
 	zonerect(1, &x, &y, &w, &h);
@@ -1650,9 +1770,15 @@ update(void)
 {
 	int i, animate;
 
-	composited = XGetSelectionOwner(dpy, XInternAtom(dpy, "_NET_WM_CM_S0", False)) != None;
-	occupied = fullscreen = 0;
-	for (i = 0; i < nclients; i++)
+	if (wl) {
+		composited = 1; /* the compositor blends it */
+		occupied = woccupied;
+		fullscreen = wfullscreen;
+	} else {
+		composited = XGetSelectionOwner(dpy, XInternAtom(dpy, "_NET_WM_CM_S0", False)) != None;
+		occupied = fullscreen = 0;
+	}
+	for (i = 0; i < nclients && !wl; i++)
 		/* only a window on this tag: one on every tag, like the dashboard,
 		 * occupies none of them, as in the bar */
 		if (!clients[i].skip && clients[i].desktop == curdesk) {
@@ -2197,6 +2323,20 @@ paintgrid(void)
 
 show:
 	cairo_destroy(cr);
+	if (wl) {
+		/* tried again on the next pass when no buffer is free */
+		if (gsurf && (win = dv_wbuffer(gsurf))) {
+			cr = cairo_create(win);
+			cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+			cairo_set_source_surface(cr, img, 0, 0);
+			cairo_paint(cr);
+			cairo_destroy(cr);
+			dv_wpresent(gsurf);
+			needgrid = 0;
+		}
+		cairo_surface_destroy(img);
+		return;
+	}
 	win = cairo_xlib_surface_create(dpy, gridwin, vis.visual, sw, sh);
 	cr = cairo_create(win);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
@@ -2309,18 +2449,15 @@ dockincoming(double x, double y)
 	}
 }
 
+/* A key, with its text (n bytes: Latin-1 from X, UTF-8 under Wayland) and
+ * the modifiers as X's mask. */
 static void
-gridkey(XKeyEvent *ke)
+gridkey(KeySym ks, const char *buf, int n, unsigned int state, int utf8)
 {
-	char buf[32];
-	KeySym ks;
-	int n = XLookupString(ke, buf, sizeof buf, &ks, NULL), i;
-	unsigned int mods = ke->state & (ControlMask | Mod1Mask | Mod4Mask);
+	unsigned int mods = state & (ControlMask | Mod1Mask | Mod4Mask);
 	size_t len = strlen(gridfilter);
 	unsigned char c;
-
-	if (dv_xlevelkey(ke))
-		return;
+	int i;
 
 	/* The grid holds the keyboard, so dwm never sees its keys while it's
 	 * open: Super + Alt + Space, which opened it, closes it, and Super + Space
@@ -2379,7 +2516,7 @@ gridkey(XKeyEvent *ke)
 		c = buf[i];
 		if (c < 32 || c == 127)
 			continue;
-		if (c < 0x80) {
+		if (c < 0x80 || utf8) {
 			gridfilter[len++] = c;
 		} else {
 			gridfilter[len++] = 0xC0 | c >> 6;
@@ -2391,50 +2528,63 @@ gridkey(XKeyEvent *ke)
 }
 
 static void
-gridpress(XButtonEvent *be)
+gridxkey(XKeyEvent *ke)
 {
-	if (be->button == Button4 || be->button == Button5) {
-		scrollby(be->button == Button4 ? -g.cellh / 2 : g.cellh / 2);
+	char buf[32];
+	KeySym ks;
+	int n = XLookupString(ke, buf, sizeof buf, &ks, NULL);
+
+	if (dv_xlevelkey(ke))
+		return;
+	gridkey(ks, buf, n, ke->state, 0);
+}
+
+/* A button at x, y on the screen. */
+static void
+gridpress(double x, double y, unsigned int button)
+{
+	if (button == Button4 || button == Button5) {
+		scrollby(button == Button4 ? -g.cellh / 2 : g.cellh / 2);
 		return;
 	}
-	gridbutton = be->button;
-	gpressx = be->x_root;
-	gpressy = be->y_root;
+	gridbutton = button;
+	gpressx = x;
+	gpressy = y;
 	gridpressed = gridmenu ? -1 : cellat(gpressx, gpressy);
 	gridpressmenu = menurowat(gpressx, gpressy);
 }
 
 static void
-gridmotion(XMotionEvent *me)
+gridmotion(double x, double y, unsigned int state)
 {
 	int c;
 
 	if (griddrag) {
-		gdragx = me->x_root;
-		gdragy = me->y_root;
+		gdragx = x;
+		gdragy = y;
 		dockincoming(gdragx, gdragy);
 		needgrid = 1;
 		return;
 	}
 	/* A press that wanders is a drag in the making, not a click. */
-	if (gridpressed >= 0 && gridbutton == Button1 && (me->state & Button1Mask)
-		&& hypot(me->x_root - gpressx, me->y_root - gpressy) > 4) {
+	if (gridpressed >= 0 && gridbutton == Button1 && (state & Button1Mask)
+		&& hypot(x - gpressx, y - gpressy) > 4) {
 		griddrag = xstrdup(gridapps[gridpressed].e->id);
-		gdragx = me->x_root;
-		gdragy = me->y_root;
+		gdragx = x;
+		gdragy = y;
 		incoming = -1;
 		dockincoming(gdragx, gdragy);
 		needupdate = needgrid = 1; /* the dock comes out to take it */
 		return;
 	}
 	if (gridmenu) {
-		if ((c = menurowat(me->x_root, me->y_root)) != menuhover) {
+		if ((c = menurowat(x, y)) != menuhover) {
 			menuhover = c;
 			needgrid = 1;
 		}
 		return;
 	}
-	if ((c = cellat(me->x_root, me->y_root)) != gridhover) {
+	if ((c = cellat(x, y)) != gridhover) {
 		gridhover = c;
 		if (c >= 0) {
 			gridsel = c;
@@ -2444,12 +2594,11 @@ gridmotion(XMotionEvent *me)
 }
 
 static void
-gridrelease(XButtonEvent *be)
+gridrelease(double x, double y, unsigned int button)
 {
-	double x = be->x_root, y = be->y_root;
 	int c, row;
 
-	if (be->button != gridbutton)
+	if (button != gridbutton)
 		return;
 	gridbutton = 0;
 	if (griddrag) {
@@ -2468,13 +2617,13 @@ gridrelease(XButtonEvent *be)
 	}
 	if ((c = cellat(x, y)) >= 0 && c == gridpressed) {
 		gridsel = c;
-		if (be->button == Button3) {
+		if (button == Button3) {
 			gridmenu = xstrdup(gridapps[c].e->id);
 			menux = (int)x;
 			menuy = (int)y;
 			menuhover = -1;
 			needgrid = 1;
-		} else if (be->button == Button1) {
+		} else if (button == Button1) {
 			gridlaunch(gridapps[c].e);
 		}
 		return;
@@ -2483,9 +2632,13 @@ gridrelease(XButtonEvent *be)
 		hidegrid();
 }
 
+static void wgridconfigure(DvWsurface *s, int w, int h, void *data);
+
 static int
 gridgrab(void)
 {
+	if (wl) /* the overlay holds the keyboard */
+		return gridgrabbed = 1;
 	if (XGrabKeyboard(dpy, gridwin, True, GrabModeAsync, GrabModeAsync, CurrentTime) != GrabSuccess)
 		return 0;
 	if (XGrabPointer(dpy, gridwin, False, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
@@ -2505,6 +2658,14 @@ showgrid(void)
 	gridfilter[0] = '\0';
 	gridlayout();
 	gridrefilter(NULL);
+	if (wl) {
+		/* sized at its configure, which lays the grid out again */
+		gsurf = dv_wpanel(wl, "devos-apps", wgridconfigure, NULL);
+		gridgrab();
+		startversions();
+		needgrid = 1;
+		return;
+	}
 	XMoveResizeWindow(dpy, gridwin, 0, 0, sw, sh);
 	XMapRaised(dpy, gridwin);
 	/* the key or click that opened it may hold the keyboard a moment longer */
@@ -2520,9 +2681,14 @@ hidegrid(void)
 {
 	if (!gridopen)
 		return;
-	XUngrabKeyboard(dpy, CurrentTime);
-	XUngrabPointer(dpy, CurrentTime);
-	XUnmapWindow(dpy, gridwin);
+	if (wl) {
+		dv_wdestroy(gsurf);
+		gsurf = NULL;
+	} else {
+		XUngrabKeyboard(dpy, CurrentTime);
+		XUngrabPointer(dpy, CurrentTime);
+		XUnmapWindow(dpy, gridwin);
+	}
 	gridopen = gridgrabbed = 0;
 	free(gridmenu);
 	gridmenu = NULL;
@@ -2548,16 +2714,16 @@ gridhandle(XEvent *ev)
 			needgrid = 1;
 		break;
 	case KeyPress:
-		gridkey(&ev->xkey);
+		gridxkey(&ev->xkey);
 		break;
 	case ButtonPress:
-		gridpress(&ev->xbutton);
+		gridpress(ev->xbutton.x_root, ev->xbutton.y_root, ev->xbutton.button);
 		break;
 	case ButtonRelease:
-		gridrelease(&ev->xbutton);
+		gridrelease(ev->xbutton.x_root, ev->xbutton.y_root, ev->xbutton.button);
 		break;
 	case MotionNotify:
-		gridmotion(&ev->xmotion);
+		gridmotion(ev->xmotion.x_root, ev->xmotion.y_root, ev->xmotion.state);
 		break;
 	}
 }
@@ -2573,6 +2739,13 @@ sendapps(int close)
 	unsigned long n;
 	Window *w;
 
+	if (wl) {
+		if (dv_runsend("dock-request", close ? "apps close\n" : "apps\n") < 0) {
+			fprintf(stderr, "devos-dock: no dock is running\n");
+			return 1;
+		}
+		return 0;
+	}
 	root = DefaultRootWindow(dpy);
 	atom[DevosDockWindow] = XInternAtom(dpy, atomnames[DevosDockWindow], False);
 	if (!(w = (Window *)getprop(root, atom[DevosDockWindow], XA_WINDOW, &n)) || !n
@@ -2884,13 +3057,14 @@ tick(void)
 
 /* --------------------------------------------------------------------- main */
 
+static void commonsetup(void);
+
 static void
 setup(void)
 {
 	XSetWindowAttributes wa = { 0 };
 	XClassHint ch = { "devos-dock", "devos-dock" };
 	long noshadow = 0;
-	const char *home = getenv("HOME"), *cfg = getenv("XDG_CONFIG_HOME");
 	int i;
 
 	screen = DefaultScreen(dpy);
@@ -2939,6 +3113,20 @@ setup(void)
 
 	XSelectInput(dpy, root, PropertyChangeMask | StructureNotifyMask);
 
+	commonsetup();
+	curdesk = getcardinal(root, atom[NetCurrentDesktop], 0);
+	updateclients();
+	rebuild();
+}
+
+/* What both sessions start with: the config folder, the theme, the apps and
+ * the pins. */
+static void
+commonsetup(void)
+{
+	const char *home = getenv("HOME"), *cfg = getenv("XDG_CONFIG_HOME");
+	int i;
+
 	if (cfg && *cfg)
 		snprintf(confdir, sizeof confdir, "%s/devos/dock", cfg);
 	else
@@ -2964,9 +3152,376 @@ setup(void)
 	 * the dock or take one out by editing it. */
 	if (nopinsfile)
 		savepins();
-	curdesk = getcardinal(root, atom[NetCurrentDesktop], 0);
-	updateclients();
+}
+
+/* ---------------------------------------------------------------- Wayland */
+
+/* Where the dock is drawn in its surface: at the bottom, centred, down by
+ * its slide. */
+static int wdockx(void) { return (dsw - dockw()) / 2; }
+static int wdocky(void) { return dsh - dockh() + (int)round(tuck); }
+
+/* The surface's size (the big zone's, which holds the dock) and its input
+ * region: the dock while it shows, and the zone, big while the dock is out
+ * and a strip along the bottom while it's away; nothing at all when the
+ * dock is out of the way for good (a fullscreen window). */
+static void
+wplace(void)
+{
+	int x, y, w, h, rect[8], n = 0, zx, zy, zw, zh;
+
+	if (!dsurf)
+		return;
+	zonerect(1, &x, &y, &w, &h);
+	if (w != wantw || h != wanth) {
+		wantw = w, wanth = h;
+		dv_wsize(dsurf, w, h);
+		wnregion = -1;
+	}
+	if (dsw && dockmapped) {
+		rect[n++] = wdockx(), rect[n++] = wdocky(), rect[n++] = dockw(), rect[n++] = dsh - wdocky();
+	}
+	if (dsw && autohide) {
+		zonerect(zonebig, &zx, &zy, &zw, &zh);
+		rect[n++] = (dsw - zw) / 2, rect[n++] = dsh - zh, rect[n++] = zw, rect[n++] = zh;
+	}
+	if (n / 4 != wnregion || memcmp(rect, wregionset, n * sizeof *rect)) {
+		memcpy(wregionset, rect, n * sizeof *rect);
+		wnregion = n / 4;
+		dv_wregion(dsurf, rect, n / 4);
+		dv_wcommit(dsurf);
+	}
+	needpresent = 1;
+}
+
+/* The dock's picture into a free buffer, at its slide: the rest clear. */
+static void
+wpresent(void)
+{
+	cairo_surface_t *buf;
+	cairo_t *cr;
+
+	if (!dsurf || !dv_wconfigured(dsurf) || !(buf = dv_wbuffer(dsurf))) {
+		needpresent = 1; /* when the compositor lets one go */
+		return;
+	}
+	cr = cairo_create(buf);
+	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_rgba(cr, 0, 0, 0, 0);
+	cairo_paint(cr);
+	if (dockmapped && dockimg) {
+		cairo_set_source_surface(cr, dockimg, wdockx(), wdocky());
+		cairo_paint(cr);
+	}
+	cairo_destroy(cr);
+	dv_wpresent(dsurf);
+	needpresent = 0;
+}
+
+static void
+wdockconfigure(DvWsurface *s, int w, int h, void *data)
+{
+	if (!w || !h) { /* its output went away: made again on the next */
+		dv_wdestroy(dsurf);
+		dsurf = NULL;
+		return;
+	}
+	dsw = w, dsh = h;
+	wnregion = -1;
+	wplace();
+	needdraw = 1;
+}
+
+static void
+wgridconfigure(DvWsurface *s, int w, int h, void *data)
+{
+	if (!w || !h) {
+		hidegrid();
+		return;
+	}
+	sw = w, sh = h;
+	gridlayout();
+	scrollby(0);
+	needgrid = 1;
+}
+
+/* dwl's state, as the bar reads it: whether the workspace in view has a
+ * window, and whether one is fullscreen there. */
+static void
+wreadstate(void)
+{
+	char buf[256];
+	long on, occ, urg, view, fs;
+
+	if (dv_runread("bar", buf, sizeof buf) < 0 || sscanf(buf, "%ld %ld %ld %ld %ld", &on, &occ, &urg, &view, &fs) != 5)
+		return;
+	woccupied = (occ & view) != 0;
+	wfullscreen = fs != 0;
+	curdesk = view;
+	needupdate = 1;
+}
+
+/* `devos-dock apps [close]`, through the folder's FIFO. */
+static void
+wreadrequests(void)
+{
+	ssize_t n;
+	char *nl;
+
+	while ((n = read(reqfd, reqbuf + reqlen, sizeof reqbuf - 1 - reqlen)) > 0) {
+		reqlen += n;
+		reqbuf[reqlen] = '\0';
+		while ((nl = strchr(reqbuf, '\n'))) {
+			*nl = '\0';
+			if (gridopen && !strncmp(reqbuf, "apps", 4))
+				hidegrid();
+			else if (!strcmp(reqbuf, "apps"))
+				showgrid();
+			reqlen -= nl + 1 - reqbuf;
+			memmove(reqbuf, nl + 1, reqlen + 1);
+		}
+		if (reqlen == sizeof reqbuf - 1)
+			reqlen = 0;
+	}
+}
+
+static void
+winput(const DvWinput *e, void *data)
+{
+	double x, y;
+	unsigned int mask = e->button >= 1 && e->button <= 5 ? Button1Mask << (e->button - 1) : 0;
+
+	if (gsurf && (e->type == DV_WKEY || e->surface == gsurf)) {
+		switch (e->type) {
+		case DV_WKEY:
+			gridkey(e->sym, e->text, strlen(e->text), e->mods, 1);
+			break;
+		case DV_WPRESS:
+			wbuttons |= mask;
+			gridpress(e->x, e->y, e->button);
+			break;
+		case DV_WRELEASE:
+			wbuttons &= ~mask;
+			gridrelease(e->x, e->y, e->button);
+			break;
+		case DV_WENTER:
+		case DV_WMOTION:
+			gridmotion(e->x, e->y, wbuttons);
+			break;
+		}
+		return;
+	}
+	if (!dsurf || e->surface != dsurf)
+		return;
+	x = e->x - wdockx(), y = e->y - wdocky();
+	switch (e->type) {
+	case DV_WENTER:
+		wpx = (int)e->x, wpy = (int)e->y;
+		hidedeadline = 0;
+		if (autohide && !revealed) {
+			revealed = 1;
+			needupdate = 1;
+		}
+		sethover(slotat((int)x, (int)y));
+		break;
+	case DV_WLEAVE:
+		wpx = wpy = -1;
+		if (dragkey)
+			break; /* the pointer is still ours until the button comes up */
+		sethover(-1);
+		if (autohide && revealed)
+			hidedeadline = now() + hidedelay;
+		break;
+	case DV_WMOTION:
+		wpx = (int)e->x, wpy = (int)e->y;
+		/* only the zone takes input, so any motion here is in it; and when
+		 * the region shrinks under a still pointer dwl sends no new enter
+		 * (X maps the zone under it, and does) */
+		hidedeadline = 0;
+		if (autohide && !revealed && !dragkey) {
+			revealed = 1;
+			needupdate = 1;
+		}
+		if (drag((int)x, (int)y, wbuttons))
+			break;
+		sethover(slotat((int)x, (int)y));
+		break;
+	case DV_WPRESS:
+		if (e->button > Button3)
+			break; /* the wheel: nothing in the dock */
+		wbuttons |= mask;
+		pressed = slotat((int)x, (int)y);
+		pressbutton = e->button;
+		pressx = x;
+		pressy = y;
+		dragged = 0;
+		break;
+	case DV_WRELEASE:
+		wbuttons &= ~mask;
+		if (dragkey)
+			drop();
+		else if (!dragged && pressed >= 0 && pressed == slotat((int)x, (int)y))
+			click(pressed, e->button);
+		pressed = -1;
+		break;
+	}
+}
+
+/* The work of one pass, shared by both loops: what changed, then a frame of
+ * whatever moves. Returns how long it may sleep (-1: until something
+ * happens). */
+static double
+frame(void)
+{
+	int i, moving;
+	double wake;
+
+	if (needrescan) {
+		/* the app grid stays on the app in focus, if it's still there */
+		char *keep = gridopen && ngridapps ? xstrdup(gridapps[gridsel].e->id) : NULL;
+		scanentries();
+		for (i = 0; i < nclients; i++)
+			matchclient(&clients[i]);
+		forgeticons();
+		forgetgridicons();
+		if (gridopen)
+			gridrefilter(keep);
+		free(keep);
+		needrescan = 0;
+		needrebuild = 1;
+	}
+	if (needconfig) {
+		loadconfig();
+		needconfig = 0;
+		needrebuild = 1;
+	}
+	if (needrebuild) {
+		rebuild();
+		needrebuild = 0;
+	}
+	moving = tick();
+	if (needupdate)
+		update();
+	if (needdraw)
+		draw();
+	else if (needring)
+		present(1);
+	if (wl && needpresent)
+		wpresent();
+	if (needgrid && gridopen)
+		paintgrid();
+
+	wake = -1;
+	if (moving || tuckdur)
+		wake = 16;
+	else if (ringing)
+		wake = fmax(1, ringframe - (now() - lastring));
+	if (hidedeadline) {
+		double left = fmax(0, hidedeadline - now());
+		wake = wake < 0 ? left : fmin(wake, left);
+	}
+	return wake;
+}
+
+/* The config folder, the app folders, a menu's answer, the versions, and
+ * under Wayland the theme. */
+static void
+readfds(int ino, int confwd, int inoready, int menuready, int vscanready)
+{
+	char buf[4096];
+
+	if (inoready) {
+		ssize_t n;
+		struct inotify_event *ie;
+		while ((n = read(ino, buf, sizeof buf)) > 0)
+			for (char *p = buf; p < buf + n; p += sizeof *ie + ie->len) {
+				ie = (struct inotify_event *)p;
+				if (ie->wd == confwd)
+					needconfig = 1;
+				else if (ie->wd == themewd) {
+					if (ie->len && !strcmp(ie->name, "theme.name")) {
+						loadcolors();
+						forgeticons();
+						needdraw = needgrid = 1;
+					}
+				} else if (ie->len && endswith(ie->name, ".desktop"))
+					needrescan = 1;
+			}
+	}
+	if (menuready)
+		readmenu();
+	if (vscanready)
+		readversions();
+}
+
+static int
+wmain(int argc)
+{
+	const char *home = getenv("HOME");
+	char path[PATH_MAX];
+	int ino, confwd, i, lockfd, ow[4], oh[4];
+	struct pollfd pfd[5];
+	double wake;
+
+	if (argc >= 2)
+		return sendapps(argc == 3);
+	if ((lockfd = dv_runlock("dock")) < 0) {
+		fputs("devos-dock: already running on this display\n", stderr);
+		return 1;
+	}
+	(void)lockfd; /* held while the dock runs */
+	if (!dv_wtoplevels(wl, toplevelschanged, NULL)) {
+		fputs("devos-dock: the compositor lists no windows\n", stderr);
+		return 1;
+	}
+	signal(SIGCHLD, SIG_IGN); /* launched apps and menus reap themselves */
+	if (dv_woutputs(wl, ow, oh, 4) > 0)
+		sw = ow[0], sh = oh[0];
+	commonsetup();
 	rebuild();
+	dv_winput(wl, winput, NULL);
+	reqfd = dv_runfifo("dock-request");
+	runfd = dv_runwatch();
+	wreadstate();
+	dsurf = dv_wlayer(wl, DV_WTOP, DV_WANCHORBOTTOM, 1, 1, "devos-dock", wdockconfigure, NULL);
+	dv_wcursor(dsurf, DV_WCURSORHAND);
+	wplace();
+	dv_wcommit(dsurf);
+
+	ino = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+	confwd = inotify_add_watch(ino, confdir, IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE);
+	for (i = 0; i < nappdirs; i++)
+		inotify_add_watch(ino, appdirs[i], IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE | IN_CREATE);
+	/* the theme, as dwl and the bar follow it */
+	snprintf(path, sizeof path, "%s/.local/state/devos", home ? home : "");
+	themewd = inotify_add_watch(ino, path, IN_MOVED_TO | IN_CLOSE_WRITE);
+
+	for (;;) {
+		if (!dsurf && !gridopen) { /* after its output went away */
+			dsurf = dv_wlayer(wl, DV_WTOP, DV_WANCHORBOTTOM, 1, 1, "devos-dock", wdockconfigure, NULL);
+			dv_wcursor(dsurf, DV_WCURSORHAND);
+			wantw = wanth = 0;
+			wplace();
+			dv_wcommit(dsurf);
+		}
+		wake = frame();
+		if (wake < 0)
+			lasttick = 0;
+		pfd[0] = (struct pollfd){ ino, POLLIN, 0 };
+		pfd[1] = (struct pollfd){ menu.fd, POLLIN, 0 };
+		pfd[2] = (struct pollfd){ vscan.fd, POLLIN, 0 };
+		pfd[3] = (struct pollfd){ runfd, POLLIN, 0 };
+		pfd[4] = (struct pollfd){ reqfd, POLLIN, 0 };
+		if (dv_wpoll(wl, pfd, 5, wake < 0 ? -1 : (int)ceil(wake)) < 0)
+			return 1; /* the compositor is gone */
+		/* a pipe's end comes as POLLHUP, which select counts as readable */
+		readfds(ino, confwd, pfd[0].revents & POLLIN, menu.fd >= 0 && pfd[1].revents & (POLLIN | POLLHUP | POLLERR),
+			vscan.fd >= 0 && pfd[2].revents & (POLLIN | POLLHUP | POLLERR));
+		if (runfd >= 0 && pfd[3].revents & POLLIN && dv_runchanged(runfd, "bar"))
+			wreadstate();
+		if (reqfd >= 0 && pfd[4].revents & POLLIN)
+			wreadrequests();
+	}
 }
 
 int
@@ -2974,14 +3529,20 @@ main(int argc, char *argv[])
 {
 	struct timeval tv;
 	fd_set fds;
-	char buf[4096];
-	int xfd, ino, confwd, maxfd, i, moving = 0;
+	int xfd, ino, confwd, maxfd, i;
 	double wake;
 	XEvent ev;
 
 	if (argc > 3 || (argc >= 2 && strcmp(argv[1], "apps")) || (argc == 3 && strcmp(argv[2], "close"))) {
 		fprintf(stderr, "usage: devos-dock [apps [close]]\n");
 		return 1;
+	}
+	if (getenv("WAYLAND_DISPLAY")) {
+		if (!(wl = dv_wopen())) {
+			fprintf(stderr, "devos-dock: cannot open the Wayland display\n");
+			return 1;
+		}
+		return wmain(argc);
 	}
 	if (!(dpy = XOpenDisplay(NULL))) {
 		fprintf(stderr, "devos-dock: cannot open display\n");
@@ -3005,38 +3566,7 @@ main(int argc, char *argv[])
 			XNextEvent(dpy, &ev);
 			handle(&ev);
 		}
-		if (needrescan) {
-			/* the app grid stays on the app in focus, if it's still there */
-			char *keep = gridopen && ngridapps ? xstrdup(gridapps[gridsel].e->id) : NULL;
-			scanentries();
-			for (i = 0; i < nclients; i++)
-				matchclient(&clients[i]);
-			forgeticons();
-			forgetgridicons();
-			if (gridopen)
-				gridrefilter(keep);
-			free(keep);
-			needrescan = 0;
-			needrebuild = 1;
-		}
-		if (needconfig) {
-			loadconfig();
-			needconfig = 0;
-			needrebuild = 1;
-		}
-		if (needrebuild) {
-			rebuild();
-			needrebuild = 0;
-		}
-		moving = tick();
-		if (needupdate)
-			update();
-		if (needdraw)
-			draw();
-		else if (needring)
-			present(1);
-		if (needgrid && gridopen)
-			paintgrid();
+		wake = frame();
 		XFlush(dpy);
 
 		FD_ZERO(&fds);
@@ -3051,15 +3581,6 @@ main(int argc, char *argv[])
 			FD_SET(vscan.fd, &fds);
 			maxfd = maxfd > vscan.fd ? maxfd : vscan.fd;
 		}
-		wake = -1;
-		if (moving || tuckdur)
-			wake = 16;
-		else if (ringing)
-			wake = fmax(1, ringframe - (now() - lastring));
-		if (hidedeadline) {
-			double left = fmax(0, hidedeadline - now());
-			wake = wake < 0 ? left : fmin(wake, left);
-		}
 		/* Drawing reads replies, and with them any events that came first:
 		 * those wait in Xlib's queue, not on the socket, and select would
 		 * sleep past them (a screen resize then landed a change late). */
@@ -3073,21 +3594,7 @@ main(int argc, char *argv[])
 		}
 		if (select(maxfd + 1, &fds, NULL, NULL, wake < 0 ? NULL : &tv) < 0)
 			continue;
-		if (FD_ISSET(ino, &fds)) {
-			ssize_t n;
-			struct inotify_event *ie;
-			while ((n = read(ino, buf, sizeof buf)) > 0)
-				for (char *p = buf; p < buf + n; p += sizeof *ie + ie->len) {
-					ie = (struct inotify_event *)p;
-					if (ie->wd == confwd)
-						needconfig = 1;
-					else if (ie->len && endswith(ie->name, ".desktop"))
-						needrescan = 1;
-				}
-		}
-		if (menu.fd >= 0 && FD_ISSET(menu.fd, &fds))
-			readmenu();
-		if (vscan.fd >= 0 && FD_ISSET(vscan.fd, &fds))
-			readversions();
+		readfds(ino, confwd, FD_ISSET(ino, &fds), menu.fd >= 0 && FD_ISSET(menu.fd, &fds),
+			vscan.fd >= 0 && FD_ISSET(vscan.fd, &fds));
 	}
 }
