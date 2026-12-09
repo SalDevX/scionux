@@ -82,8 +82,9 @@ fi
 # Each workspace's zones, as Mission Control's Layout mode last left them: on
 # the root for dwm's zones layout.
 [[ -x "$root/mission/devos-mission" ]] && "$root/mission/devos-mission" --restore
-# The lock's blurred wallpaper, made now so the lock never waits for it.
-"$root/lock/devos-lock" --cache "$(devos-background current)" >/dev/null 2>&1 &
+# The lock's blurred wallpaper, made now so the lock never waits for it; at
+# low priority, so it doesn't hold up the bar and dock starting beside it.
+nice -n 19 "$root/lock/devos-lock" --cache "$(devos-background current)" >/dev/null 2>&1 &
 # The theme and background pickers' thumbnails, made ahead at low priority
 # (a big progressive JPEG takes half a second), so they open at once.
 { devos-background list; find "$root/themes" "$HOME/.config/devos/themes" -name preview.png 2>/dev/null; } \
