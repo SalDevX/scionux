@@ -20,6 +20,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include "cursor-shape-v1-client-protocol.h"
+#include "ext-session-lock-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "devos.h"
 
@@ -30,6 +31,16 @@ struct DvWl {
 	struct wl_shm *shm;
 	struct zwlr_layer_shell_v1 *layershell;
 	struct wp_cursor_shape_manager_v1 *shapes;
+	struct ext_session_lock_manager_v1 *lockmanager;
+
+	/* The outputs, as the registry names them. */
+	struct {
+		struct wl_output *output;
+		uint32_t name;
+		int w, h;               /* its current mode */
+	} outputs[16];
+	int noutputs;
+	DvWlock *lock;                  /* the session lock, while we hold one */
 
 	/* The seat: one pointer and one keyboard, as dwl has. */
 	struct wl_seat *seat;
@@ -57,6 +68,8 @@ struct DvWsurface {
 	DvWl *wl;
 	struct wl_surface *surface;
 	struct zwlr_layer_surface_v1 *layer;
+	struct ext_session_lock_surface_v1 *locksurface;
+	struct wl_output *output;       /* a lock surface's */
 	int w, h, configured, closed;
 	int reqw, reqh;         /* asked for; w and h are what was configured */
 	int cursor;             /* a DV_WCURSOR* shape */
@@ -68,6 +81,43 @@ struct DvWsurface {
 /* ----------------------------------------------------------- the globals */
 
 static const struct wl_seat_listener seatlistener;
+
+struct DvWlock {
+	DvWl *wl;
+	struct ext_session_lock_v1 *lock;
+	int state;                      /* 0 asked, 1 locked, -1 refused or ended */
+	DvWsurface *surfaces[16];
+	int nsurfaces;
+	void (*configure)(DvWsurface *s, int w, int h, void *data);
+	void *data;
+};
+
+static void lockoutput(DvWlock *l, struct wl_output *output);
+
+static void
+outputgeometry(void *data, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph, int32_t subpixel,
+               const char *make, const char *model, int32_t transform)
+{
+}
+
+static void
+outputmode(void *data, struct wl_output *o, uint32_t flags, int32_t w, int32_t h, int32_t refresh)
+{
+	DvWl *wl = data;
+	int i;
+
+	if (!(flags & WL_OUTPUT_MODE_CURRENT))
+		return;
+	for (i = 0; i < wl->noutputs; i++)
+		if (wl->outputs[i].output == o) {
+			wl->outputs[i].w = w;
+			wl->outputs[i].h = h;
+		}
+}
+
+/* Bound at version 1: only these two come. */
+static const struct wl_output_listener outputlistener = { .geometry = outputgeometry, .mode = outputmode };
+static void lockforget(DvWlock *l, struct wl_output *output);
 
 static void
 global(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
@@ -82,6 +132,19 @@ global(void *data, struct wl_registry *registry, uint32_t name, const char *inte
 		wl->layershell = wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, version < 4 ? version : 4);
 	else if (!strcmp(interface, wp_cursor_shape_manager_v1_interface.name))
 		wl->shapes = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
+	else if (!strcmp(interface, ext_session_lock_manager_v1_interface.name))
+		wl->lockmanager = wl_registry_bind(registry, name, &ext_session_lock_manager_v1_interface, 1);
+	else if (!strcmp(interface, wl_output_interface.name) && wl->noutputs < 16) {
+		struct wl_output *o = wl_registry_bind(registry, name, &wl_output_interface, 1);
+
+		wl->outputs[wl->noutputs].output = o;
+		wl->outputs[wl->noutputs].w = wl->outputs[wl->noutputs].h = 0;
+		wl->outputs[wl->noutputs++].name = name;
+		wl_output_add_listener(o, &outputlistener, wl);
+		/* A screen plugged in while locked is locked too. */
+		if (wl->lock && wl->lock->state == 1)
+			lockoutput(wl->lock, o);
+	}
 	else if (!strcmp(interface, wl_seat_interface.name) && !wl->seat) {
 		wl->seat = wl_registry_bind(registry, name, &wl_seat_interface, version < 7 ? version : 7);
 		wl_seat_add_listener(wl->seat, &seatlistener, wl);
@@ -91,6 +154,17 @@ global(void *data, struct wl_registry *registry, uint32_t name, const char *inte
 static void
 globalremove(void *data, struct wl_registry *registry, uint32_t name)
 {
+	DvWl *wl = data;
+	int i;
+
+	for (i = 0; i < wl->noutputs; i++)
+		if (wl->outputs[i].name == name) {
+			if (wl->lock)
+				lockforget(wl->lock, wl->outputs[i].output);
+			wl_output_destroy(wl->outputs[i].output);
+			wl->outputs[i] = wl->outputs[--wl->noutputs];
+			return;
+		}
 }
 
 static const struct wl_registry_listener registrylistener = { global, globalremove };
@@ -352,7 +426,7 @@ dv_wopen(void)
 	/* The globals, then the seat's capabilities and keymap. */
 	wl_display_roundtrip(wl->display);
 	wl_display_roundtrip(wl->display);
-	if (!wl->compositor || !wl->shm || !wl->layershell) {
+	if (!wl->compositor || !wl->shm || (!wl->layershell && !wl->lockmanager)) {
 		fputs("libdevos: the compositor has no layer shell\n", stderr);
 		dv_wclose(wl);
 		return NULL;
@@ -381,6 +455,10 @@ dv_wclose(DvWl *wl)
 		xkb_context_unref(wl->xkb);
 	if (wl->shapes)
 		wp_cursor_shape_manager_v1_destroy(wl->shapes);
+	if (wl->lockmanager)
+		ext_session_lock_manager_v1_destroy(wl->lockmanager);
+	while (wl->noutputs > 0)
+		wl_output_destroy(wl->outputs[--wl->noutputs].output);
 	if (wl->layershell)
 		zwlr_layer_shell_v1_destroy(wl->layershell);
 	if (wl->shm)
@@ -593,9 +671,9 @@ DvWsurface *
 dv_wlayer(DvWl *wl, int layer, int anchor, int w, int h, const char *name,
           void (*configure)(DvWsurface *s, int w, int h, void *data), void *data)
 {
-	DvWsurface *s = calloc(1, sizeof *s);
+	DvWsurface *s;
 
-	if (!s)
+	if (!wl->layershell || !(s = calloc(1, sizeof *s)))
 		return NULL;
 	s->wl = wl;
 	s->reqw = w;
@@ -722,9 +800,149 @@ dv_wdestroy(DvWsurface *s)
 		return;
 	if (s->wl->pointerin == s)
 		s->wl->pointerin = NULL;
-	zwlr_layer_surface_v1_destroy(s->layer);
+	if (s->layer)
+		zwlr_layer_surface_v1_destroy(s->layer);
+	if (s->locksurface)
+		ext_session_lock_surface_v1_destroy(s->locksurface);
 	wl_surface_destroy(s->surface);
 	bufferfree(&s->buf[0]);
 	bufferfree(&s->buf[1]);
 	free(s);
+}
+
+void
+dv_wroundtrip(DvWl *wl)
+{
+	wl_display_roundtrip(wl->display);
+}
+
+/* ------------------------------------------------------- the session lock */
+
+static void
+lockconfigure(void *data, struct ext_session_lock_surface_v1 *ls, uint32_t serial, uint32_t w, uint32_t h)
+{
+	DvWsurface *s = data;
+
+	ext_session_lock_surface_v1_ack_configure(ls, serial);
+	s->w = w;
+	s->h = h;
+	s->configured = 1;
+	if (s->configure)
+		s->configure(s, s->w, s->h, s->data);
+}
+
+static const struct ext_session_lock_surface_v1_listener locksurfacelistener = { lockconfigure };
+
+static void
+lockoutput(DvWlock *l, struct wl_output *output)
+{
+	DvWsurface *s;
+
+	if (l->nsurfaces >= 16 || !(s = calloc(1, sizeof *s)))
+		return;
+	s->wl = l->wl;
+	s->output = output;
+	s->configure = l->configure;
+	s->data = l->data;
+	s->surface = wl_compositor_create_surface(l->wl->compositor);
+	wl_surface_set_user_data(s->surface, s);
+	s->locksurface = ext_session_lock_v1_get_lock_surface(l->lock, s->surface, output);
+	ext_session_lock_surface_v1_add_listener(s->locksurface, &locksurfacelistener, s);
+	l->surfaces[l->nsurfaces++] = s;
+}
+
+static void
+lockforget(DvWlock *l, struct wl_output *output)
+{
+	int i;
+
+	for (i = 0; i < l->nsurfaces; i++)
+		if (l->surfaces[i]->output == output) {
+			dv_wdestroy(l->surfaces[i]);
+			l->surfaces[i] = l->surfaces[--l->nsurfaces];
+			return;
+		}
+}
+
+static void
+locked(void *data, struct ext_session_lock_v1 *lock)
+{
+	((DvWlock *)data)->state = 1;
+}
+
+static void
+lockfinished(void *data, struct ext_session_lock_v1 *lock)
+{
+	((DvWlock *)data)->state = -1;
+}
+
+static const struct ext_session_lock_v1_listener locklistener = { locked, lockfinished };
+
+DvWlock *
+dv_wlock(DvWl *wl, void (*configure)(DvWsurface *s, int w, int h, void *data), void *data)
+{
+	DvWlock *l;
+	int i;
+
+	if (!wl->lockmanager || wl->lock || !(l = calloc(1, sizeof *l)))
+		return NULL;
+	l->wl = wl;
+	l->configure = configure;
+	l->data = data;
+	l->lock = ext_session_lock_manager_v1_lock(wl->lockmanager);
+	ext_session_lock_v1_add_listener(l->lock, &locklistener, l);
+	for (i = 0; i < wl->noutputs; i++)
+		lockoutput(l, wl->outputs[i].output);
+	wl->lock = l;
+	/* The answer: locked, or finished when another client holds the lock. */
+	while (l->state == 0 && wl_display_dispatch(wl->display) >= 0)
+		;
+	if (l->state != 1) {
+		dv_wunlock(l);
+		return NULL;
+	}
+	return l;
+}
+
+int
+dv_wlocksurfaces(DvWlock *l, DvWsurface ***surfaces)
+{
+	*surfaces = l->surfaces;
+	return l->nsurfaces;
+}
+
+int
+dv_wlockheld(DvWlock *l)
+{
+	return l->state == 1;
+}
+
+void
+dv_wunlock(DvWlock *l)
+{
+	DvWl *wl = l->wl;
+
+	while (l->nsurfaces > 0)
+		dv_wdestroy(l->surfaces[--l->nsurfaces]);
+	/* Unlocking is only for a lock that was granted; one refused or ended
+	 * is only destroyed. */
+	if (l->state == 1)
+		ext_session_lock_v1_unlock_and_destroy(l->lock);
+	else
+		ext_session_lock_v1_destroy(l->lock);
+	wl->lock = NULL;
+	free(l);
+	wl_display_roundtrip(wl->display);
+}
+
+int
+dv_woutputs(DvWl *wl, int *w, int *h, int max)
+{
+	int i;
+
+	for (i = 0; i < wl->noutputs && i < max; i++) {
+		w[i] = wl->outputs[i].w;
+		h[i] = wl->outputs[i].h;
+	}
+	return i;
 }

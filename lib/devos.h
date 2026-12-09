@@ -297,7 +297,8 @@ typedef struct {
 	unsigned int mods;
 } DvWinput;
 
-/* Connects to the compositor; NULL without one or without a layer shell. */
+/* Connects to the compositor; NULL without one, or with neither a layer
+ * shell nor a session lock. */
 DvWl *dv_wopen(void);
 void dv_wclose(DvWl *wl);
 
@@ -343,6 +344,28 @@ int dv_wconfigured(DvWsurface *s);
 cairo_surface_t *dv_wbuffer(DvWsurface *s);
 void dv_wpresent(DvWsurface *s);
 void dv_wdestroy(DvWsurface *s);
+
+/* Waits for the compositor to answer everything sent so far, running what
+ * it sends meanwhile. */
+void dv_wroundtrip(DvWl *wl);
+
+/* The outputs' sizes in pixels (their current modes), at most max; their
+ * count. Known once dv_wopen returns. */
+int dv_woutputs(DvWl *wl, int *w, int *h, int max);
+
+/* The session lock (ext-session-lock): dv_wlock asks for it and waits for
+ * the answer; NULL if refused (another locker holds it) or not offered.
+ * Locked, every output has a lock surface (and one plugged in later gets
+ * one): configure runs for each with its size, as for a layer surface, and
+ * each is drawn with dv_wbuffer and dv_wpresent; the keyboard goes to them.
+ * dv_wlockheld turns 0 if the compositor ends the lock. dv_wunlock unlocks
+ * and frees it. A locker that dies without unlocking leaves the session
+ * locked, as the protocol means it to. */
+typedef struct DvWlock DvWlock;
+DvWlock *dv_wlock(DvWl *wl, void (*configure)(DvWsurface *s, int w, int h, void *data), void *data);
+int dv_wlocksurfaces(DvWlock *l, DvWsurface ***surfaces);
+int dv_wlockheld(DvWlock *l);
+void dv_wunlock(DvWlock *l);
 
 /* ------------------------------------------------------------------- X11 */
 
