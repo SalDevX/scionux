@@ -26,8 +26,9 @@
  * to dwl as lines in the folder's "request" FIFO (wm/dwl/config.h), and the
  * theme is reread when ~/.local/state/devos/theme.name changes. Its tray
  * is a StatusNotifierItem host (sni.c), drawn in the same drawer; it runs
- * on GLib's main loop for D-Bus. No media there yet; a fullscreen window
- * covers the bar rather than hiding it, so the windows don't move. */
+ * on GLib's main loop for D-Bus. What's playing is the folder's "media",
+ * which devos-media's daemon writes there. A fullscreen window covers the
+ * bar rather than hiding it, so the windows don't move. */
 
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -294,7 +295,8 @@ askwm(const char *what, Atom type, long data)
 	close(fd);
 }
 
-/* The active player, from the root's _DEVOS_MEDIA: shown once it has a
+/* The active player, from the root's _DEVOS_MEDIA (the runtime folder's
+ * media under Wayland): shown once it has a
  * title or an artist; the label is the title, with the artist after it. */
 static void
 readmedia(void)
@@ -304,7 +306,10 @@ readmedia(void)
 	char label[sizeof medialabel] = "";
 	int on, playing;
 
-	dv_xmedia(dpy, root, &m);
+	if (wl)
+		dv_runmedia(&m);
+	else
+		dv_xmedia(dpy, root, &m);
 	p = m.active >= 0 ? &m.p[m.active] : NULL;
 	on = p && (*p->title || *p->artist);
 	playing = on && p->flags & DV_MPLAYING;
@@ -1277,8 +1282,13 @@ step(void)
 		needdraw = 1;
 	}
 	scrollwake = tickscroll();
-	if (needdraw && mapped > 0)
+	if (needdraw && mapped > 0) {
 		draw();
+		/* the draw measures the label: one that came where there was none
+		 * may only now be known to need its scroll */
+		if (scrollwake < 0 && scrolls())
+			scrollwake = tickscroll();
+	}
 
 	/* Sleep until the next minute, or sooner for the drawer or a restart. */
 	wake = (60 - ts.tv_sec % 60) * 1000.0 - ts.tv_nsec / 1e6 + 5;
@@ -1445,8 +1455,13 @@ wfdready(gint fd, GIOCondition cond, gpointer data)
 	(void)cond;
 	(void)data;
 	if (fd == runfd) {
-		if (dv_runchanged(runfd, "bar"))
+		static const char *const names[] = { "bar", "media" };
+		unsigned hits = dv_runchanges(runfd, names, 2);
+
+		if (hits & 1)
 			wreadstate();
+		if (hits & 2)
+			readmedia();
 	} else if (dv_runchanged(themefd, "theme.name")) {
 		loadcolors();
 	}
@@ -1502,6 +1517,7 @@ wmain(void)
 	sni_start(trayicon, traychanged);
 	loadcolors();
 	wreadstate();
+	readmedia();
 	wmake();
 	startstatus();
 	wkick();
