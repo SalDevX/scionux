@@ -91,7 +91,7 @@ The order, smallest and most self-contained first:
 | 3 | lock (done 2026-12-09, headless dwl only, PAM stubbed) | ext-session-lock, the keyboard through xkbcommon | swaylock in `devos-dwl-lock` |
 | 4 | bar (done 2026-12-09, headless dwl only; the tray with fake apps, menus through `devos-ui`) | top layer with an exclusive zone; dwl's state in the runtime folder (written by `devos-dwl-startup`), requests through a FIFO `config.h` reads; StatusNotifierItem for the tray (XEmbed is X only) | dwlb |
 | 5 | menu and picker (done 2026-12-09), the panels but display (done 2026-12-10), display; all headless dwl only | overlay layer with the keyboard exclusive; pointer and keyboard in the library, key repeat | fuzzel in the dwl menu scripts |
-| 6 | polkit | as the panels | polkit-gnome |
+| 6 | polkit (done 2026-12-10, headless dwl only) | as the panels | polkit-gnome |
 | 7 | dock and app grid | the window list: wlr-foreign-toplevel-management and ext-foreign-toplevel-list, a few hook lines in dwl.c calling code in `config.h` (the user's choice, 2026-12-09) | nothing |
 | 8 | Mission Control | window pictures (ext-image-copy-capture on toplevels, the same way) and dwl's zones | nothing |
 
