@@ -53,6 +53,12 @@ static double ox, oy, cw;
 static double px = -1, py = -1;
 static guint redrawid;
 
+/* Wayland: a surface over the output, the card drawn in its rectangle at
+ * winx, winy, so that a click outside it is seen and closes it */
+static DvWl *wl;
+static DvWsurface *wsurf;
+static int anchorset;
+
 /* the rows, as Model.js's deviceLists and discoveryRows make them */
 enum { S_HEADER, S_CONNECTED, S_KNOWN, S_DISCOVERED };
 typedef struct {
@@ -603,8 +609,10 @@ resize(void)
 	cairo_surface_destroy(tmp);
 	if (h != winh) {
 		winh = h;
-		XResizeWindow(dpy, win, width, winh);
-		cairo_xlib_surface_set_size(surface, width, winh);
+		if (!wl) {
+			XResizeWindow(dpy, win, width, winh);
+			cairo_xlib_surface_set_size(surface, width, winh);
+		}
 	}
 }
 
@@ -625,6 +633,8 @@ tooltip(cairo_t *cr)
 	dv_tooltip(cr, &theme, font, h->tip, h->kind == H_ROW ? px : h->r.x + h->r.w / 2, y, 4, width - 4);
 }
 
+static gboolean redrawnow(gpointer data);
+
 static void
 draw(void)
 {
@@ -632,6 +642,11 @@ draw(void)
 	int pass;
 
 	resize();
+	if (wl && !(surface = dv_wbufferpart(wsurf, winx, winy, width, winh))) {
+		if (!redrawid) /* both buffers on screen: soon */
+			redrawid = g_timeout_add(8, redrawnow, NULL);
+		return;
+	}
 	for (pass = 0; pass < 2; pass++) {
 		cr = context(surface);
 		cairo_push_group(cr);
@@ -666,7 +681,10 @@ draw(void)
 		break;
 	}
 	cairo_surface_flush(surface);
-	XFlush(dpy);
+	if (wl)
+		dv_wpresent(wsurf);
+	else
+		XFlush(dpy);
 }
 
 static gboolean
@@ -804,6 +822,11 @@ move(int delta)
 static void
 quit(void)
 {
+	if (wl) {
+		dv_wdestroy(wsurf);
+		dv_wroundtrip(wl);
+		exit(0);
+	}
 	XUngrabKeyboard(dpy, CurrentTime);
 	XUngrabPointer(dpy, CurrentTime);
 	XFlush(dpy);
@@ -924,14 +947,10 @@ nextphrase(gpointer data)
 }
 
 static void
-keypress(XKeyEvent *e)
+keyact(KeySym sym)
 {
-	KeySym sym = XLookupKeysym(e, 0);
 	int dx = 0, dy = 0;
 	Row *r;
-
-	if (dv_xlevelkey(e))
-		return;
 
 	switch (sym) {
 	case XK_Escape:
@@ -965,6 +984,14 @@ keypress(XKeyEvent *e)
 		}
 	}
 	redraw();
+}
+
+static void
+keypress(XKeyEvent *e)
+{
+	if (dv_xlevelkey(e))
+		return;
+	keyact(XLookupKeysym(e, 0));
 }
 
 static gboolean
@@ -1015,26 +1042,27 @@ motion(double x, double y)
 	redraw();
 }
 
+/* A button at x, y on the card, at time ms. */
 static void
-press(XButtonEvent *e)
+press(int x, int y, unsigned int button, unsigned long time)
 {
 	int i;
 	Row *r;
 
-	if (e->x < 0 || e->y < 0 || e->x >= width || e->y >= winh) {
+	if (x < 0 || y < 0 || x >= width || y >= winh) {
 		quit();
 		return;
 	}
-	if (e->button == Button4 || e->button == Button5) {
-		if (dv_in(listbox, e->x, e->y))
-			listscroll = fmax(0, fmin(listscroll + (e->button == Button4 ? -40 : 40), listfull - listbox.h));
+	if (button == Button4 || button == Button5) {
+		if (dv_in(listbox, x, y))
+			listscroll = fmax(0, fmin(listscroll + (button == Button4 ? -40 : 40), listfull - listbox.h));
 		redraw();
 		return;
 	}
-	if ((i = hitat(e->x, e->y)) < 0)
+	if ((i = hitat(x, y)) < 0)
 		return;
 	if (hits[i].kind == H_SWITCH) {
-		if (e->button == Button1)
+		if (button == Button1)
 			togglepower();
 		return;
 	}
@@ -1042,19 +1070,19 @@ press(XButtonEvent *e)
 	cursoron = 1;
 	selectcursor(r->section, hits[i].row - sectionstart(r->section), hits[i].kind == H_FORGET);
 	if (hits[i].kind == H_FORGET) {
-		if (e->button == Button1)
+		if (button == Button1)
 			forgetrow(r);
 	} else if (r->dev < 0) {
-		if (e->button == Button1) {
+		if (button == Button1) {
 			togglegroup(r);
 			rebuild();
 		}
-	} else if (e->button == Button3) {
+	} else if (button == Button3) {
 		if (bt.devs[r->dev].connected)
 			disconnectrow(r);
 		else if (r->section != S_DISCOVERED)
 			forgetrow(r);
-	} else if (e->button == Button1) {
+	} else if (button == Button1) {
 		if (bt.devs[r->dev].connected)
 			disconnectrow(r);
 		else
@@ -1075,7 +1103,7 @@ xevent(XEvent *ev, void *data)
 		keypress(&ev->xkey);
 		break;
 	case ButtonPress:
-		press(&ev->xbutton);
+		press(ev->xbutton.x, ev->xbutton.y, ev->xbutton.button, ev->xbutton.time);
 		break;
 	case MotionNotify:
 		motion(ev->xmotion.x, ev->xmotion.y);
@@ -1109,6 +1137,70 @@ place(void)
 	winy = my + barheight + bargap;
 }
 
+/* ------------------------------------------------------------------ Wayland */
+
+static void
+wconfigure(DvWsurface *s, int w, int h, void *data)
+{
+	int x;
+
+	if (!w || !h)
+		quit(); /* its output went away */
+	if (!anchorset)
+		anchor = w / 2;
+	x = anchor - width / 2;
+	if (x > w - width - edge)
+		x = w - width - edge;
+	if (x < edge)
+		x = edge;
+	winx = x;
+	winy = barheight + bargap;
+	redraw();
+}
+
+static void
+winput(const DvWinput *e, void *data)
+{
+	switch (e->type) {
+	case DV_WKEY:
+		/* the key's own symbol, as XLookupKeysym(e, 0): x and X alike */
+		keyact(e->sym >= 'A' && e->sym <= 'Z' ? e->sym + 32 : e->sym);
+		break;
+	case DV_WPRESS:
+		press((int)floor(e->x) - winx, (int)floor(e->y) - winy, e->button, g_get_monotonic_time() / 1000);
+		break;
+	case DV_WENTER:
+	case DV_WMOTION:
+		motion(floor(e->x) - winx, floor(e->y) - winy);
+		break;
+	case DV_WLEAVE:
+		px = py = -1;
+		redraw();
+		break;
+	}
+}
+
+static int
+wmain(void)
+{
+	ox = oy = DV_POPUPBORDER + DV_POPUPPAD;
+	cw = width - 2 * ox;
+	winh = 100;
+	dv_winput(wl, winput, NULL);
+	dv_wwatch(wl);
+	wsurf = dv_wpanel(wl, "devos-bluetooth", wconfigure, NULL);
+	rebuild();
+	resize();
+	selectcursor(nrows ? rows[0].section : S_HEADER, 0, 0);
+	g_timeout_add(phrasems, nextphrase, NULL);
+	g_timeout_add(1000, tick, NULL);
+	btchanged();
+	g_unix_signal_add(SIGTERM, stop, NULL);
+	g_unix_signal_add(SIGINT, stop, NULL);
+	g_main_loop_run(g_main_loop_new(NULL, FALSE));
+	return 0;
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -1128,16 +1220,26 @@ main(int argc, char *argv[])
 			return 2;
 		}
 	}
-	if (!(dpy = XOpenDisplay(NULL))) {
+	if (getenv("WAYLAND_DISPLAY")) {
+		if (!(wl = dv_wopen())) {
+			fputs("devos-bluetooth: can't open the Wayland display\n", stderr);
+			return 1;
+		}
+	} else if (!(dpy = XOpenDisplay(NULL))) {
 		fputs("devos-bluetooth: can't open the display\n", stderr);
 		return 1;
 	}
-	screen = DefaultScreen(dpy);
-	root = RootWindow(dpy, screen);
 	dv_themedefaults(&theme);
 	dv_themeload(&theme);
 	if (!backend->start())
 		bt.adapter = 0; /* drawn as "No adapter" */
+	if (wl) {
+		anchorset = xarg >= 0 || barx;
+		anchor = xarg >= 0 ? xarg : barx ? atoi(barx) : 0;
+		return wmain();
+	}
+	screen = DefaultScreen(dpy);
+	root = RootWindow(dpy, screen);
 
 	XQueryPointer(dpy, root, &dummy, &dummy, &rx, &ry, &wx, &wy, &mask);
 	anchor = xarg >= 0 ? xarg : barx ? atoi(barx) : rx;
