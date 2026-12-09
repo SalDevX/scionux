@@ -42,8 +42,13 @@ Parts that come from elsewhere keep their own licences:
   (https://github.com/basecamp/omarchy), MIT, see themes/NOTICE.
 - lib/protocols/: Wayland protocol descriptions, each under the licence
   in its own copyright block: wlr-layer-shell-unstable-v1.xml (from dwl's
-  copy of wlr-protocols, Drew DeVault, MIT/X11-style) and xdg-shell.xml
-  (wayland-protocols 1.50, MIT). See lib/protocols/NOTICE.
+  copy of wlr-protocols, Drew DeVault, MIT/X11-style), and xdg-shell.xml,
+  cursor-shape-v1.xml and tablet-unstable-v2.xml (wayland-protocols 1.50,
+  MIT). See lib/protocols/NOTICE.
+- tools/wl-pointer/wlr-virtual-pointer-unstable-v1.xml: from wlr-protocols
+  (https://gitlab.freedesktop.org/wlroots/wlr-protocols), copied from the
+  copy a Rust crate (wayland-protocols-wlr 0.3.12) had already put on this
+  machine; Copyright 2019 Josef Gajdusek, MIT (Expat), in the file.
 - agents/skills/devos-make-game/three.min.js: three.js 0.180
   (https://threejs.org) with its bloom passes, as Omarchy bundles it, MIT.
 

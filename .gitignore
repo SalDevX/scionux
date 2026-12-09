@@ -37,3 +37,6 @@ __pycache__/
 .~lock.*#
 *~
 *.swp
+/tools/wl-pointer/wl-pointer
+/tools/wl-pointer/*-protocol.c
+/tools/wl-pointer/*-client-protocol.h
