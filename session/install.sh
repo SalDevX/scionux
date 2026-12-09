@@ -11,3 +11,6 @@ render() {
 }
 render "$here/dwm.desktop.in" /usr/share/xsessions/devos-dwm.desktop
 render "$here/dwl.desktop.in" /usr/share/wayland-sessions/dwl.desktop
+# The login screen at the dwm session's display modes (devos-sddm-setup).
+install -Dm755 "$here/devos-sddm-setup" /usr/local/lib/devos/devos-sddm-setup
+install -Dm644 "$here/sddm-devos-display.conf" /etc/sddm.conf.d/devos-display.conf

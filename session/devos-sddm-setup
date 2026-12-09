@@ -1,0 +1,38 @@
+#!/bin/bash
+# SDDM's display setup (its DisplayCommand), run as root before the login
+# screen shows. When the last login was the dwm session, it puts the displays
+# at the modes that session will ask for (the display panel's saved choice,
+# else the built-in screen at 1680x1050, as devos-dwm-session does), so the
+# session's own xrandr finds them already there and changes nothing. A mode
+# change takes a second or so on this hardware, with the screen blank; this
+# moves it from just after the password to before the login screen.
+#
+# session/install.sh copies it to /usr/local/lib/devos/ (root runs it, so it
+# isn't run from a folder the user can write) and points SDDM at it with
+# /etc/sddm.conf.d/devos-display.conf. Run install.sh again after changing it.
+#
+# The user's file is only read, and each value checked before xrandr sees it.
+
+state=/var/lib/sddm/state.conf
+user=$(sed -n 's/^User=//p' "$state" 2>/dev/null | head -1)
+session=$(sed -n 's/^Session=//p' "$state" 2>/dev/null | head -1)
+
+if [[ $session == */devos-dwm.desktop* && $user =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+  home=$(getent passwd "$user" | cut -d: -f6)
+  displays="$home/.local/state/devos/displays"
+  if [[ -n $home && -f $displays && -s $displays ]]; then
+    while read -r output mode rate rotate x y; do
+      [[ $output =~ ^[A-Za-z0-9-]+$ && $mode =~ ^[0-9]+x[0-9]+$ && $rate =~ ^[0-9]+(\.[0-9]+)?$ ]] || continue
+      [[ $rotate =~ ^(normal|left|right|inverted)$ && $x =~ ^-?[0-9]+$ && $y =~ ^-?[0-9]+$ ]] || continue
+      xrandr --output "$output" --mode "$mode" --rate "$rate" --rotate "$rotate" --pos "${x}x${y}" 2>/dev/null
+    done < <(head -c 4096 "$displays")
+  else
+    for output in eDP-1 eDP1; do
+      xrandr --output "$output" --mode 1680x1050 2>/dev/null && break
+    done
+  fi
+fi
+
+# SDDM's own setup script, which this one takes the place of.
+[[ -x /usr/share/sddm/scripts/Xsetup ]] && exec /usr/share/sddm/scripts/Xsetup
+exit 0
