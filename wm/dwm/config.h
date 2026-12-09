@@ -890,6 +890,39 @@ ewmhevent(XEvent *e)
 	syncbar();
 }
 
+/* Web apps (devos-webapp's --app windows, whose instance is the site, and
+ * installed ones, crx_…) are drawn without a border, like a native app's
+ * content edge to edge. The browser's own windows keep theirs: their instance
+ * is the browser's name, the class's in lower case (followed by the profile's
+ * folder when it runs with --user-data-dir). */
+static const char *webappclasses[] = { "Brave-browser", "Chromium", "Google-chrome" };
+
+static int
+iswebapp(Client *c)
+{
+	XClassHint ch = { NULL, NULL };
+	size_t i;
+	int found = 0;
+
+	if (!XGetClassHint(dpy, c->win, &ch))
+		return 0;
+	if (ch.res_class && ch.res_name)
+		for (i = 0; i < LENGTH(webappclasses) && !found; i++)
+			found = !strcmp(ch.res_class, webappclasses[i])
+				&& strncasecmp(ch.res_name, ch.res_class, strlen(ch.res_class));
+	XFree(ch.res_class);
+	XFree(ch.res_name);
+	return found;
+}
+
+static void
+unframe(Client *c)
+{
+	c->bw = c->oldbw = 0;
+	resizeclient(c, c->x, c->y, c->w, c->h);
+	arrange(c->mon);
+}
+
 /* A console window that has just appeared drops down in place, instead of
  * floating wherever it asked to be. Wraps dwm's map handler, as setuphooks()
  * above wraps its property handler. */
@@ -910,6 +943,8 @@ consolemaprequest(XEvent *e)
 		}
 		if (isoverview(c))
 			fitoverview(c);
+		else if (iswebapp(c))
+			unframe(c);
 	}
 }
 
