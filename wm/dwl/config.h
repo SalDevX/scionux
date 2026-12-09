@@ -444,8 +444,12 @@ static const char *editorcmd[]  = { "foot", "nvim", NULL };
 static const char *powercmd[]   = { "devos-dwl-power", NULL };
 static const char *calccmd[]    = { "foot", "qalc", NULL };
 
-#define KBD_LIGHT "brightnessctl -q -d smc::kbd_backlight set "
-#define SCREEN    "brightnessctl -q set "
+/* The same scripts as dwm's: each changes the level and shows it on the OSD
+ * (osd/devos-osd, on the overlay layer here). VOLUME also refreshes dwlb's
+ * status until the bar is ported. */
+#define KBD_LIGHT "devos-brightness keyboard "
+#define SCREEN    "devos-brightness display "
+#define VOLUME(v) "devos-volume " v "; devos-dwl-status refresh"
 
 static const Key keys[] = {
 	/* modifier                  key                       function          argument */
@@ -554,12 +558,12 @@ static const Key keys[] = {
 	/* Volume, brightness and keyboard backlight. Shift goes to the end of the
 	 * range, Alt takes a smaller step, and Ctrl with the screen keys drives the
 	 * keyboard backlight, as in Omarchy. */
-	{ 0,                         XKB_KEY_XF86AudioRaiseVolume,  spawn, SHCMD("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+; devos-dwl-status refresh") },
-	{ 0,                         XKB_KEY_XF86AudioLowerVolume,  spawn, SHCMD("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-; devos-dwl-status refresh") },
-	{ ALT,                       XKB_KEY_XF86AudioRaiseVolume,  spawn, SHCMD("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 1%+; devos-dwl-status refresh") },
-	{ ALT,                       XKB_KEY_XF86AudioLowerVolume,  spawn, SHCMD("wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%-; devos-dwl-status refresh") },
-	{ 0,                         XKB_KEY_XF86AudioMute,         spawn, SHCMD("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle; devos-dwl-status refresh") },
-	{ 0,                         XKB_KEY_XF86AudioMicMute,      spawn, SHCMD("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle") },
+	{ 0,                         XKB_KEY_XF86AudioRaiseVolume,  spawn, SHCMD(VOLUME("+5")) },
+	{ 0,                         XKB_KEY_XF86AudioLowerVolume,  spawn, SHCMD(VOLUME("-5")) },
+	{ ALT,                       XKB_KEY_XF86AudioRaiseVolume,  spawn, SHCMD(VOLUME("+1")) },
+	{ ALT,                       XKB_KEY_XF86AudioLowerVolume,  spawn, SHCMD(VOLUME("-1")) },
+	{ 0,                         XKB_KEY_XF86AudioMute,         spawn, SHCMD(VOLUME("mute-toggle")) },
+	{ 0,                         XKB_KEY_XF86AudioMicMute,      spawn, SHCMD("devos-mic-mute") },
 	{ 0,                         XKB_KEY_XF86MonBrightnessUp,   spawn, SHCMD(SCREEN "5%+") },
 	{ 0,                         XKB_KEY_XF86MonBrightnessDown, spawn, SHCMD(SCREEN "5%-") },
 	{ SHIFT,                     XKB_KEY_XF86MonBrightnessUp,   spawn, SHCMD(SCREEN "100%") },

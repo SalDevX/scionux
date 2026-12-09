@@ -11,6 +11,7 @@ theme="$HOME/.local/state/devos/theme"
 devos-theme restore
 devos-background restore
 setsid -f mako -c "$theme/mako.ini" >/dev/null 2>&1
+setsid -f devos-osd daemon >/dev/null 2>&1     # Omarchy's OSD, a layer surface (osd/)
 setsid -f devos-dwl-idle >/dev/null 2>&1
 setsid -f wl-paste --watch cliphist store >/dev/null 2>&1
 setsid -f /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 >/dev/null 2>&1
