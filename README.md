@@ -12,7 +12,7 @@ A tiling session for DevOS on the MacBook, modelled on Omarchy's hotkeys, themes
 | `dock/` | The dwm session's dock and app grid, Omarchy's, in C; their sizes and pins are in `dock/config.h` |
 | `lock/` | The dwm session's lock screen, Omarchy's, in C; its sizes and text are in `lock/config.h` |
 | `menu/` | The dwm session's menus and launcher, Omarchy's select menu in C, in place of dmenu; its sizes are in `menu/config.h` |
-| `notify/` | The dwm session's notifications, Omarchy's, in C, in place of dunst; its sizes and timings are in `notify/config.h` |
+| `notify/` | The notifications, Omarchy's, in C, for both sessions, in place of dunst and mako; its sizes and timings are in `notify/config.h` |
 | `mission/` | The dwm session's Mission Control, in C, in Omarchy's style; its sizes are in `mission/config.h` |
 | `picker/` | The dwm session's theme and background pickers, Omarchy's image carousel, in C; its sizes are in `picker/config.h` |
 | `polkit/` | The dwm session's password dialog for administrator actions, Omarchy's, in C, in place of polkit-gnome's; its sizes and text are in `polkit/config.h` |
@@ -29,6 +29,7 @@ A tiling session for DevOS on the MacBook, modelled on Omarchy's hotkeys, themes
 | `dwlb/` | The dwl session's bar, built from source (cloned) |
 | `folio/` | Folio, Omarchy's file manager, built from source (cloned); `session/devos-files` runs it |
 | `session/` | The session launchers and every `devos-*` helper; the sessions put this folder on `PATH`. `devos-dwm-*` belong to dwm, `devos-dwl-*` to dwl, the rest serve both |
+| `tools/wl-test`, `tools/wl-pointer` | A headless dwl and a test pointer for it, to try a program on Wayland without a login |
 | `tools/hotkeys-pdf` | Draws `docs/hotkeys.pdf`, the keyboard map, from `dwm/config.h` (`tools/hotkeys-pdf dwl` for dwl's) |
 | `themes/`, `themed/` | Palettes in Omarchy's `colors.toml` format, and the templates rendered from them |
 | `models/catalog` | The local models that fit this machine |
