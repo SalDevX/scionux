@@ -194,6 +194,13 @@ static double ox, oy, cw;
 static double px = -1, py = -1;
 static int tiphit = -1;
 static guint tipid, redrawid, fadeid;
+
+/* Wayland: a surface over the output, the card drawn in its rectangle at
+ * winx, winy, so that a click outside it is seen and closes it */
+static DvWl *wl;
+static DvWsurface *wsurf;
+static int anchorset, outh;
+static int regionset[4];     /* the input region while a sign-in runs: the card */
 static struct timespec fadefrom;
 static double metaalpha = 1;
 static char usagedir[1024], exedir[1024];
@@ -1711,7 +1718,8 @@ resize(void)
 	cairo_surface_t *tmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
 	cairo_t *cr = context(tmp);
 	int h = (int)ceil(layout(cr, 0)) + 2 * (DV_POPUPPAD + DV_POPUPBORDER);
-	int maxh = fmin(maxheight + 2 * (DV_POPUPPAD + DV_POPUPBORDER), DisplayHeight(dpy, screen) - winy - edge);
+	int maxh = fmin(maxheight + 2 * (DV_POPUPPAD + DV_POPUPBORDER),
+	                (wl ? outh : DisplayHeight(dpy, screen)) - winy - edge);
 
 	cairo_destroy(cr);
 	cairo_surface_destroy(tmp);
@@ -1719,10 +1727,15 @@ resize(void)
 		h = maxh;
 	if (h != winh) {
 		winh = h;
-		XResizeWindow(dpy, win, width, winh);
-		cairo_xlib_surface_set_size(surface, width, winh);
+		if (!wl) {
+			XResizeWindow(dpy, win, width, winh);
+			cairo_xlib_surface_set_size(surface, width, winh);
+		}
 	}
 }
+
+static gboolean redrawnow(gpointer data);
+static void wregion(void);
 
 static void
 draw(void)
@@ -1732,6 +1745,11 @@ draw(void)
 	/* a fading phrase doesn't change the card's height */
 	if (!fadeid)
 		resize();
+	if (wl && !(surface = dv_wbufferpart(wsurf, winx, winy, width, winh))) {
+		if (!redrawid) /* both buffers on screen: soon */
+			redrawid = g_timeout_add(8, redrawnow, NULL);
+		return;
+	}
 	cr = context(surface);
 	cairo_push_group(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
@@ -1760,7 +1778,12 @@ draw(void)
 	cairo_paint(cr);
 	cairo_destroy(cr);
 	cairo_surface_flush(surface);
-	XFlush(dpy);
+	if (wl) {
+		dv_wpresent(wsurf);
+		wregion();
+	} else {
+		XFlush(dpy);
+	}
 }
 
 static gboolean
@@ -1788,6 +1811,11 @@ quit(void)
 {
 	/* a sign-in running ends with the panel, as Omarchy's Cancel */
 	stopsignin();
+	if (wl) {
+		dv_wdestroy(wsurf);
+		dv_wroundtrip(wl);
+		exit(0);
+	}
 	XUngrabKeyboard(dpy, CurrentTime);
 	XUngrabPointer(dpy, CurrentTime);
 	XFlush(dpy);
@@ -1902,6 +1930,16 @@ static const long grabmask = ButtonPressMask | PointerMotionMask | EnterWindowMa
 static void
 holdkeys(int on)
 {
+	if (wl) {
+		/* the card alone takes input meanwhile (wregion), the keyboard
+		 * only while the pointer is over it */
+		if (on != kbdheld) {
+			dv_wkeyboard(wsurf, on ? DV_WKEYEXCLUSIVE : DV_WKEYNONE);
+			dv_wcommit(wsurf);
+			kbdheld = on;
+		}
+		return;
+	}
 	if (on && !kbdheld)
 		kbdheld = XGrabKeyboard(dpy, win, True, GrabModeAsync, GrabModeAsync, CurrentTime) == GrabSuccess;
 	else if (!on && kbdheld) {
@@ -1917,11 +1955,30 @@ signingin(void)
 	return adding && addstage == ADD_RUNNING;
 }
 
+/* While a sign-in runs under Wayland the card alone takes input, its
+ * rectangle followed as it changes size. */
+static void
+wregion(void)
+{
+	int r[4] = { winx, winy, width, winh };
+
+	if (!wl || !signingin() || !memcmp(r, regionset, sizeof r))
+		return;
+	memcpy(regionset, r, sizeof r);
+	dv_wregion(wsurf, r, 1);
+	dv_wcommit(wsurf);
+}
+
 /* Back to holding both, as the panel does the rest of the time. */
 static void
 regrab(void)
 {
 	kbdheld = 0;
+	if (wl) {
+		memset(regionset, 0, sizeof regionset);
+		dv_wpanelhold(wsurf, 1);
+		return;
+	}
 	dv_xgrab(dpy, win, grabmask, None);
 }
 
@@ -2125,8 +2182,15 @@ startadd(const char *name)
 	addstage = ADD_RUNNING;
 	cursoron = 0;
 	curkind = curindex = -1;
-	XUngrabPointer(dpy, CurrentTime);
-	XUngrabKeyboard(dpy, CurrentTime);
+	if (wl) {
+		/* the card alone takes the pointer: the browser can be used
+		 * beside it */
+		dv_wkeyboard(wsurf, DV_WKEYNONE);
+		wregion();
+	} else {
+		XUngrabPointer(dpy, CurrentTime);
+		XUngrabKeyboard(dpy, CurrentTime);
+	}
 	kbdheld = 0;
 	if (px >= 0)
 		holdkeys(1);
@@ -2428,7 +2492,8 @@ pasteclipboard(void)
 	char *out = NULL, *p;
 	size_t n = strlen(addfield);
 
-	if (!g_spawn_command_line_sync("xsel --clipboard --output", &out, NULL, NULL, NULL) || !out)
+	if (!g_spawn_command_line_sync(wl ? "wl-paste --no-newline" : "xsel --clipboard --output", &out, NULL, NULL,
+	                               NULL) || !out)
 		return;
 	for (p = out; *p; p++)
 		if (*p == '\n' || *p == '\r' || *p == '\t')
@@ -2503,23 +2568,16 @@ renamekey(KeySym sym, const char *text, int len, unsigned int mods)
 	redraw();
 }
 
+/* A key, with its text (len bytes) and the modifiers as X's mask. */
 static void
-keypress(XKeyEvent *e)
+keyact(KeySym sym, const char *text, int len, unsigned int state)
 {
-	KeySym sym;
-	char text[8];
-	int len = XLookupString(e, text, sizeof text - 1, &sym, NULL);
-
-	if (dv_xlevelkey(e))
-		return;
-
-	text[len > 0 ? len : 0] = '\0';
 	if (adding && (addstage == ADD_NAME || (signingin() && addneedspaste))) {
-		fieldkey(sym, text, len, e->state);
+		fieldkey(sym, text, len, state);
 		return;
 	}
 	if (*renameacct) {
-		renamekey(sym, text, len, e->state);
+		renamekey(sym, text, len, state);
 		return;
 	}
 	switch (sym) {
@@ -2585,6 +2643,19 @@ keypress(XKeyEvent *e)
 	}
 }
 
+static void
+keypress(XKeyEvent *e)
+{
+	KeySym sym;
+	char text[8];
+	int len = XLookupString(e, text, sizeof text - 1, &sym, NULL);
+
+	if (dv_xlevelkey(e))
+		return;
+	text[len > 0 ? len : 0] = '\0';
+	keyact(sym, text, len > 0 ? len : 0, e->state);
+}
+
 /* ---------------------------------------------------------------- pointer */
 
 static gboolean
@@ -2638,7 +2709,11 @@ motion(double x, double y)
 	}
 	cursoron = 0;
 	engagedline = line;
-	XDefineCursor(dpy, win, i >= 0 && (hits[i].kind == H_ACCOUNT || hits[i].kind == H_RENAME) ? ibeam : ptrcursor);
+	if (wl)
+		dv_wcursor(wsurf, i >= 0 && (hits[i].kind == H_ACCOUNT || hits[i].kind == H_RENAME) ? DV_WCURSORTEXT
+		                                                                                   : DV_WCURSORDEFAULT);
+	else
+		XDefineCursor(dpy, win, i >= 0 && (hits[i].kind == H_ACCOUNT || hits[i].kind == H_RENAME) ? ibeam : ptrcursor);
 	if (i != was) {
 		tiphit = -1;
 		if (tipid)
@@ -2651,22 +2726,23 @@ motion(double x, double y)
 	redraw();
 }
 
+/* A button at x, y on the card, at time ms. */
 static void
-press(XButtonEvent *e)
+press(int x, int y, unsigned int button, unsigned long time)
 {
 	int i;
 
-	if (e->x < 0 || e->y < 0 || e->x >= width || e->y >= winh) {
+	if (x < 0 || y < 0 || x >= width || y >= winh) {
 		quit();
 		return;
 	}
-	i = hitat(e->x, e->y);
+	i = hitat(x, y);
 	/* clicking away from the field leaves the name as it was */
 	if (*renameacct && (i < 0 || hits[i].kind != H_RENAME)) {
 		finishrename(0);
-		i = hitat(e->x, e->y);
+		i = hitat(x, y);
 	}
-	if (e->button != Button1)
+	if (button != Button1)
 		return;
 	if (i >= 0)
 		activate(hits[i].kind, hits[i].index);
@@ -2684,7 +2760,7 @@ xevent(XEvent *ev, void *data)
 		keypress(&ev->xkey);
 		break;
 	case ButtonPress:
-		press(&ev->xbutton);
+		press(ev->xbutton.x, ev->xbutton.y, ev->xbutton.button, ev->xbutton.time);
 		break;
 	case MotionNotify:
 		motion(ev->xmotion.x, ev->xmotion.y);
@@ -2795,6 +2871,85 @@ place(void)
 	winy = my + barheight + bargap;
 }
 
+/* ------------------------------------------------------------------ Wayland */
+
+static void
+wconfigure(DvWsurface *s, int w, int h, void *data)
+{
+	int x;
+
+	if (!w || !h)
+		quit(); /* its output went away */
+	if (!anchorset)
+		anchor = w / 2;
+	x = anchor - width / 2;
+	if (x > w - width - edge)
+		x = w - width - edge;
+	if (x < edge)
+		x = edge;
+	winx = x;
+	winy = barheight + bargap;
+	outh = h;
+	redraw();
+}
+
+static void
+winput(const DvWinput *e, void *data)
+{
+	switch (e->type) {
+	case DV_WKEY:
+		/* dwl leaves the keyboard here after the panel lets it go, until
+		 * another window takes it: keys while a sign-in runs count only
+		 * with the pointer over the card, as on X */
+		if (signingin() && !kbdheld)
+			break;
+		keyact(e->sym, e->text, strlen(e->text), e->mods);
+		break;
+	case DV_WPRESS:
+		press((int)floor(e->x) - winx, (int)floor(e->y) - winy, e->button, g_get_monotonic_time() / 1000);
+		break;
+	case DV_WENTER:
+		if (signingin())
+			holdkeys(1);
+		/* fall through */
+	case DV_WMOTION:
+		motion(floor(e->x) - winx, floor(e->y) - winy);
+		break;
+	case DV_WLEAVE:
+		if (signingin())
+			holdkeys(0);
+		px = py = -1;
+		engagedline = -1;
+		tiphit = -1;
+		redraw();
+		break;
+	}
+}
+
+static int
+wmain(void)
+{
+	GFile *dirfile;
+	GFileMonitor *monitor;
+
+	ox = oy = DV_POPUPBORDER + DV_POPUPPAD;
+	cw = width - 2 * ox;
+	winh = 100;
+	dv_winput(wl, winput, NULL);
+	dv_wwatch(wl);
+	wsurf = dv_wpanel(wl, "devos-agents", wconfigure, NULL);
+	dirfile = g_file_new_for_path(usagedir);
+	if ((monitor = g_file_monitor_directory(dirfile, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL)))
+		g_signal_connect(monitor, "changed", G_CALLBACK(changed), NULL);
+	g_timeout_add(phrasems, nextphrase, NULL);
+	g_timeout_add(tickms, tick, NULL);
+	refresh(0);
+	g_unix_signal_add(SIGTERM, stop, NULL);
+	g_unix_signal_add(SIGINT, stop, NULL);
+	g_main_loop_run(g_main_loop_new(NULL, FALSE));
+	return 0;
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -2814,12 +2969,15 @@ main(int argc, char *argv[])
 			return 2;
 		}
 	}
-	if (!(dpy = XOpenDisplay(NULL))) {
+	if (getenv("WAYLAND_DISPLAY")) {
+		if (!(wl = dv_wopen())) {
+			fputs("devos-agents: can't open the Wayland display\n", stderr);
+			return 1;
+		}
+	} else if (!(dpy = XOpenDisplay(NULL))) {
 		fputs("devos-agents: can't open the display\n", stderr);
 		return 1;
 	}
-	screen = DefaultScreen(dpy);
-	root = RootWindow(dpy, screen);
 	dv_themedefaults(&theme);
 	dv_themeload(&theme);
 
@@ -2832,6 +2990,13 @@ main(int argc, char *argv[])
 	g_mkdir_with_parents(usagedir, 0755);
 	readrecords();
 	readdefault();
+	if (wl) {
+		anchorset = xarg >= 0 || barx;
+		anchor = xarg >= 0 ? xarg : barx ? atoi(barx) : 0;
+		return wmain();
+	}
+	screen = DefaultScreen(dpy);
+	root = RootWindow(dpy, screen);
 
 	XQueryPointer(dpy, root, &dummy, &dummy, &rx, &ry, &wx, &wy, &mask);
 	anchor = xarg >= 0 ? xarg : barx ? atoi(barx) : rx;
