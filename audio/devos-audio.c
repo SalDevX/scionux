@@ -346,10 +346,17 @@ input(cairo_t *cr, double y, int draw)
 }
 
 /* An app: its mute glyph, its name, its level, and its slider (to 150%). */
+/* the players, from devos-media's daemon: whose app a stream is, and which
+ * one is active (the bar's) */
+static DvMedia media;
+static Atom mediaatom;
+
 static double
 streamrow(cairo_t *cr, double y, int i, int draw)
 {
 	Stream *st = &au.streams[i];
+	char label[128];
+	int current = streamactive(i, &media);
 	double gh = dv_textheight(cr, font, DV_TITLE), lh = dv_textheight(cr, font, DV_BODY);
 	double line = fmax(gh, lh), h = line + 2 + DV_SLIDERH + 10, ty = y + 5;
 	char pct[16];
@@ -357,13 +364,14 @@ streamrow(cairo_t *cr, double y, int i, int draw)
 
 	if (!draw)
 		return h;
-	dv_surface(cr, r, theme.fg, hascursor(S_STREAMS, i) ? DV_HOT : 0);
+	streamlabel(i, &media, label, sizeof label);
+	dv_surface(cr, r, theme.fg, (hascursor(S_STREAMS, i) ? DV_HOT : 0) | (current ? DV_CHOSEN : 0));
 	dv_rgba(cr, theme.fg, st->muted ? 0.5 : 1);
 	dv_label(cr, font, st->muted ? GL_STREAMOFF : GL_STREAMON, DV_TITLE, PANGO_WEIGHT_NORMAL, mute.x + 11,
 	         ty + (line - gh) / 2, 0, DV_CENTER);
 	dv_rgba(cr, theme.fg, 1);
-	dv_label(cr, font, st->label, DV_BODY, PANGO_WEIGHT_NORMAL, ox + 6 + 22 + 8, ty + (line - lh) / 2,
-	         cw - 12 - 22 - 36 - 16, DV_LEFT);
+	dv_label(cr, font, label, DV_BODY, current ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL, ox + 6 + 22 + 8,
+	         ty + (line - lh) / 2, cw - 12 - 22 - 36 - 16, DV_LEFT);
 	snprintf(pct, sizeof pct, "%d%%", (int)round(streamvol(i) * 100));
 	dv_darker(cr, theme.fg, 1.5, st->muted ? 0.5 : 1);
 	dv_label(cr, font, pct, DV_CAPTION, PANGO_WEIGHT_BOLD, ox + cw - 6, ty + (line - dv_textheight(cr, font, DV_CAPTION)) / 2,
@@ -880,6 +888,12 @@ xevent(XEvent *ev, void *data)
 		px = py = -1;
 		redraw();
 		break;
+	case PropertyNotify:
+		if (ev->xproperty.window == root && ev->xproperty.atom == mediaatom) {
+			dv_xmedia(dpy, root, &media);
+			redraw();
+		}
+		break;
 	}
 }
 
@@ -969,6 +983,9 @@ main(int argc, char *argv[])
 	resize();
 	XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask |
 	                       LeaveWindowMask);
+	mediaatom = XInternAtom(dpy, "_DEVOS_MEDIA", False);
+	XSelectInput(dpy, root, PropertyChangeMask);
+	dv_xmedia(dpy, root, &media);
 	XDefineCursor(dpy, win, XCreateFontCursor(dpy, XC_left_ptr));
 	XMapRaised(dpy, win);
 	XFlush(dpy);

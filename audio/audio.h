@@ -15,7 +15,7 @@ typedef struct {
 
 typedef struct {
 	unsigned index;
-	char label[128];
+	char label[128];         /* as the app names it (Model.js's rawStreamLabel) */
 	double volume;
 	int muted;
 } Stream;
@@ -54,3 +54,10 @@ void peakchanged(void);
 /* shared: Model.js's friendlyDeviceLabel, and the glyph kind from what's known */
 void friendlylabel(char *label);
 int devkind(int sink, const char *blob);
+
+/* Model.js's streamLabel and streamRepresentsPlayer: an app's name as its
+ * media player gives it (Spotify's stream is only "audio-src"), and whether
+ * it's the player devos-media has active. players is the root's
+ * _DEVOS_MEDIA, as libdevos reads it. */
+void streamlabel(int i, const void *players, char *out, size_t size);
+int streamactive(int i, const void *players);

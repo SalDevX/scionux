@@ -27,13 +27,10 @@
 #include <pango/pangocairo.h>
 #include <glib.h>
 #include <glib/gstdio.h>
-#include <jpeglib.h>
-#include <webp/decode.h>
 #include <ctype.h>
 #include <locale.h>
 #include <math.h>
 #include <poll.h>
-#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -138,101 +135,6 @@ readitems(void)
 
 /* ------------------------------------------------------------------- images */
 
-struct jerr { struct jpeg_error_mgr pub; jmp_buf jump; };
-
-static void
-jexit(j_common_ptr c)
-{
-	longjmp(((struct jerr *)c->err)->jump, 1);
-}
-
-/* A JPEG, decoded by libjpeg at the smallest of its built-in scales that
- * still covers the picker's large image: an eighth of a big photo is quick. */
-static cairo_surface_t *
-loadjpeg(const char *path)
-{
-	struct jpeg_decompress_struct c;
-	struct jerr e;
-	FILE *f = fopen(path, "rb");
-	cairo_surface_t *s = NULL;
-	unsigned char *row;
-	int d;
-
-	if (!f)
-		return NULL;
-	c.err = jpeg_std_error(&e.pub);
-	e.pub.error_exit = jexit;
-	if (setjmp(e.jump)) {
-		jpeg_destroy_decompress(&c);
-		fclose(f);
-		if (s)
-			cairo_surface_destroy(s);
-		return NULL;
-	}
-	jpeg_create_decompress(&c);
-	jpeg_stdio_src(&c, f);
-	jpeg_read_header(&c, TRUE);
-	for (d = 8; d > 1; d /= 2)
-		if ((int)c.image_width / d >= expandedw && (int)c.image_height / d >= expandedh)
-			break;
-	c.scale_num = 1;
-	c.scale_denom = d;
-	c.out_color_space = JCS_EXT_BGRX;
-	jpeg_start_decompress(&c);
-	s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, c.output_width, c.output_height);
-	while (c.output_scanline < c.output_height) {
-		row = cairo_image_surface_get_data(s) + c.output_scanline * cairo_image_surface_get_stride(s);
-		jpeg_read_scanlines(&c, &row, 1);
-	}
-	cairo_surface_mark_dirty(s);
-	jpeg_finish_decompress(&c);
-	jpeg_destroy_decompress(&c);
-	fclose(f);
-	return s;
-}
-
-static cairo_surface_t *
-loadwebp(const char *path)
-{
-	gchar *data;
-	gsize len;
-	int w, h, x, y, stride;
-	uint8_t *px;
-	unsigned char *out, *p;
-	cairo_surface_t *s;
-
-	if (!g_file_get_contents(path, &data, &len, NULL))
-		return NULL;
-	px = WebPDecodeBGRA((uint8_t *)data, len, &w, &h);
-	g_free(data);
-	if (!px)
-		return NULL;
-	s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
-	out = cairo_image_surface_get_data(s);
-	stride = cairo_image_surface_get_stride(s);
-	for (y = 0; y < h; y++)
-		for (x = 0; x < w; x++) {
-			p = px + (y * w + x) * 4;
-			unsigned char *q = out + y * stride + x * 4;
-
-			q[0] = p[0] * p[3] / 255;
-			q[1] = p[1] * p[3] / 255;
-			q[2] = p[2] * p[3] / 255;
-			q[3] = p[3];
-		}
-	cairo_surface_mark_dirty(s);
-	WebPFree(px);
-	return s;
-}
-
-static int
-hasext(const char *path, const char *ext)
-{
-	const char *dot = strrchr(path, '.');
-
-	return dot && !strcasecmp(dot + 1, ext);
-}
-
 /* The thumbnail's name in the cache: the image's path, size and time. */
 static char *
 cachefile(const char *path, struct stat *st)
@@ -268,17 +170,7 @@ thumbnail(const char *path)
 	}
 	cairo_surface_destroy(s);
 
-	if (hasext(path, "jpg") || hasext(path, "jpeg"))
-		src = loadjpeg(path);
-	else if (hasext(path, "webp"))
-		src = loadwebp(path);
-	else if (hasext(path, "png")) {
-		src = cairo_image_surface_create_from_png(path);
-		if (cairo_surface_status(src) != CAIRO_STATUS_SUCCESS) {
-			cairo_surface_destroy(src);
-			src = NULL;
-		}
-	}
+	src = dv_image(path, expandedw, expandedh);
 	if (!src) {
 		g_free(cached);
 		return NULL;

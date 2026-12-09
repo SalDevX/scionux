@@ -1,6 +1,8 @@
 /* Invented devices and apps for trying the panel: nothing real is read or
  * changed. DEVOS_AUDIODEMO picks a start: playing (the default), muted,
- * quiet (nothing playing) or nomic (no input). */
+ * quiet (nothing playing), nomic (no input) or browser (Spotify's stream
+ * named only "audio-src" beside a browser's, for the names devos-media's
+ * players give them). */
 #include <glib.h>
 #include <math.h>
 #include <stdio.h>
@@ -73,7 +75,10 @@ start(void)
 		au.source = -1;
 	}
 	au.peak = -1;
-	if (strcmp(mode, "quiet")) {
+	if (!strcmp(mode, "browser")) {
+		stream("audio-src", 0.8, 0);
+		stream("Chromium", 1.0, 0);
+	} else if (strcmp(mode, "quiet")) {
 		stream("Spotify", 0.8, 0);
 		stream("Firefox", 1.0, 1);
 		stream("Zoom", 1.25, 0);

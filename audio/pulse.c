@@ -2,7 +2,12 @@
  * (libpulse on GLib's loop). A subscription says when anything changes, and
  * the lists are read again, a burst at once; while the panel is open a
  * record stream with peak detection gives the input's level, 25 times a
- * second, as Quickshell's PwNodePeakMonitor does for Omarchy's. */
+ * second, as Quickshell's PwNodePeakMonitor does for Omarchy's.
+ *
+ * The output's level and mute are the volume sink's, as Omarchy's: a DSP sink
+ * (a speaker tuning, EasyEffects) chosen as the output is followed through
+ * to the hardware it plays into (omarchy-audio-output-sink), so the slider
+ * moves real loudness and the processing keeps a full-scale input. */
 #include <glib.h>
 #include <pulse/glib-mainloop.h>
 #include <pulse/pulseaudio.h>
@@ -29,8 +34,14 @@ static Found sinks[MAXDEVS], sources[MAXDEVS];
 static int nsinks, nsources, pending, again;
 static Stream streams[MAXSTREAMS];
 static int streamch[MAXSTREAMS], nstreams;
+/* every app's and every DSP sink's playback: which sink it plays into, for
+ * following a DSP sink to the hardware */
+static struct { uint32_t sink; char node[256], app[64]; } inputs[64];
+static int ninputs;
+static uint32_t volindex = PA_INVALID_INDEX; /* the volume sink, as finish() found it */
+static int volch;
 static char defsink[256], defsource[256];
-static int sinkch[MAXDEVS], sourcech[MAXDEVS];
+static int sourcech[MAXDEVS];
 static guint idleid;
 
 static void query(void);
@@ -86,13 +97,70 @@ unplugged(uint32_t n, void **ports, int sink)
 	return 1;
 }
 
+/* omarchy-audio-output-sink: the hardware a DSP sink plays into, through the
+ * stream it feeds it with (an effect_input's effect_output, or a stream
+ * named after it, or EasyEffects' own); for an idle EasyEffects, the device
+ * it's set to feed. Itself when nothing is found, or when it's hardware. */
+static int
+volumesink(int def)
+{
+	const char *virt = sinks[def].d.name;
+	char output[256], *path, *conf = NULL, *line;
+	uint32_t selected = PA_INVALID_INDEX, fallback = PA_INVALID_INDEX;
+	int i, j;
+
+	if (!strncmp(virt, "alsa_output.", 12) || !strncmp(virt, "bluez_output.", 13))
+		return def;
+	snprintf(output, sizeof output, "%s", virt);
+	if (!strncmp(virt, "effect_input.", 13))
+		snprintf(output, sizeof output, "effect_output.%s", virt + 13);
+	for (i = 0; i < ninputs && selected == PA_INVALID_INDEX; i++) {
+		if (!strcmp(inputs[i].node, output) ||
+		    (!strcmp(output, virt) && !strncmp(inputs[i].node, virt, strlen(virt))))
+			selected = inputs[i].sink;
+		else if (fallback == PA_INVALID_INDEX && *inputs[i].node && !strncmp(inputs[i].node, virt, strlen(virt)))
+			fallback = inputs[i].sink;
+		if (!strcmp(virt, "easyeffects_sink") && !strcmp(inputs[i].app, "EasyEffects"))
+			selected = inputs[i].sink;
+	}
+	if (selected == PA_INVALID_INDEX)
+		selected = fallback;
+	for (j = 0; selected != PA_INVALID_INDEX && j < nsinks; j++)
+		if (sinks[j].d.index == selected)
+			return j;
+	/* EasyEffects 8 links its ports straight to the device, which this
+	 * doesn't see; its settings name the device it feeds */
+	if (!strcmp(virt, "easyeffects_sink")) {
+		path = g_build_filename(g_get_user_config_dir(), "easyeffects", "db", "easyeffectsrc", NULL);
+		if (g_file_get_contents(path, &conf, NULL, NULL) && (line = strstr(conf, "\noutputDevice="))) {
+			line += 14;
+			line[strcspn(line, "\n")] = '\0';
+			for (j = 0; j < nsinks; j++)
+				if (!strcmp(sinks[j].d.name, line)) {
+					g_free(conf);
+					g_free(path);
+					return j;
+				}
+		}
+		g_free(conf);
+		g_free(path);
+	}
+	return def;
+}
+
 static void
 finish(void)
 {
-	int i, n;
+	int i, n, def = -1, vol;
 
 	if (--pending > 0)
 		return;
+	for (i = 0; i < nsinks; i++)
+		if (!strcmp(sinks[i].d.name, defsink))
+			def = i;
+	vol = def >= 0 ? volumesink(def) : -1;
+	volindex = vol >= 0 ? sinks[vol].d.index : PA_INVALID_INDEX;
+	volch = vol >= 0 ? sinks[vol].channels : 0;
 	au.nsinks = au.nsources = 0;
 	au.sink = au.source = -1;
 	au.outvol = au.invol = 0;
@@ -104,12 +172,12 @@ finish(void)
 			continue;
 		n = au.nsinks++;
 		au.sinks[n] = sinks[i].d;
-		sinkch[n] = sinks[i].channels;
-		if (current) {
+		if (current)
 			au.sink = n;
-			au.outvol = sinks[i].volume;
-			au.outmuted = sinks[i].muted;
-		}
+	}
+	if (vol >= 0) {
+		au.outvol = sinks[vol].volume;
+		au.outmuted = sinks[vol].muted;
 	}
 	for (i = 0; i < nsources; i++) {
 		int current = !strcmp(sources[i].d.name, defsource);
@@ -250,6 +318,13 @@ gotstream(pa_context *c, const pa_sink_input_info *i, int eol, void *data)
 		finish();
 		return;
 	}
+	if (ninputs < (int)(sizeof inputs / sizeof *inputs)) {
+		inputs[ninputs].sink = i->sink;
+		snprintf(inputs[ninputs].node, sizeof inputs[0].node, "%s", prop(i->proplist, "node.name") ? prop(i->proplist, "node.name") : "");
+		snprintf(inputs[ninputs].app, sizeof inputs[0].app, "%s",
+		         prop(i->proplist, PA_PROP_APPLICATION_NAME) ? prop(i->proplist, PA_PROP_APPLICATION_NAME) : "");
+		ninputs++;
+	}
 	if (nstreams >= MAXSTREAMS || !i->has_volume)
 		return;
 	/* a tuning's output is processing, not an app */
@@ -277,7 +352,7 @@ query(void)
 		again = 1;
 		return;
 	}
-	nsinks = nsources = nstreams = 0;
+	nsinks = nsources = nstreams = ninputs = 0;
 	pending = 4;
 	if ((o = pa_context_get_server_info(ctx, gotserver, NULL)))
 		pa_operation_unref(o);
@@ -363,9 +438,8 @@ setoutvol(double v)
 {
 	pa_cvolume cv;
 
-	if (au.sink >= 0)
-		done(pa_context_set_sink_volume_by_index(ctx, au.sinks[au.sink].index, level(&cv, sinkch[au.sink], v, 1),
-		                                         NULL, NULL));
+	if (volindex != PA_INVALID_INDEX)
+		done(pa_context_set_sink_volume_by_index(ctx, volindex, level(&cv, volch, v, 1), NULL, NULL));
 }
 
 static void
@@ -381,8 +455,8 @@ setinvol(double v)
 static void
 setoutmute(int muted)
 {
-	if (au.sink >= 0)
-		done(pa_context_set_sink_mute_by_index(ctx, au.sinks[au.sink].index, muted, NULL, NULL));
+	if (volindex != PA_INVALID_INDEX)
+		done(pa_context_set_sink_mute_by_index(ctx, volindex, muted, NULL, NULL));
 }
 
 static void

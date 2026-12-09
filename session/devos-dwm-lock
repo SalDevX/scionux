@@ -20,6 +20,11 @@ release() {
   for pid in $(pgrep -u "$USER" -x 'devos-menu|devos-picker|devos-mission|devos-network|devos-agents|devos-power|devos-audio|devos-bluetooth|devos-calendar|devos-display|dmenu|slop|xcolor'); do
     ondisplay "$pid" && kill "$pid"
   done
+  # The media card, not the media daemon that shares its name.
+  for pid in $(pgrep -u "$USER" -x devos-media); do
+    [[ $(tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | sed -n 2p) == daemon ]] && continue
+    ondisplay "$pid" && kill "$pid"
+  done
   # The polkit dialog is the session's agent: told to cancel, not killed.
   for pid in $(pgrep -u "$USER" -x devos-polkit); do
     ondisplay "$pid" && kill -USR1 "$pid"

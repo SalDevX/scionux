@@ -11,7 +11,7 @@ button=$2
 # A plugin of the user's (~/.config/devos/bar/plugins/<name>/click), given the
 # button; the bar never names one after a module of its own.
 case $module in
-  menu | clock | audio | agents | network | bluetooth | display | battery | nightlight | silence | awake) ;;
+  menu | clock | media | audio | agents | network | bluetooth | display | battery | nightlight | silence | awake) ;;
   *)
     plugin="${XDG_CONFIG_HOME:-$HOME/.config}/devos/bar/plugins/$module"
     [[ $module =~ ^[A-Za-z0-9._-]+$ && -x $plugin/click ]] && cd "$plugin" && exec ./click "$button"
@@ -25,10 +25,28 @@ case $module:$button in
 
   clock:1) exec devos-panel calendar ;;
 
+  # What's playing, as Omarchy's media widget: play or pause, skip, the card.
+  media:1) exec devos-media play-pause ;;
+  media:2) exec devos-media next ;;
+  media:3) exec devos-panel media ;;
+  media:4) exec devos-media previous ;;
+  media:5) exec devos-media next ;;
+
   audio:1) exec devos-panel audio ;;
-  audio:3) exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle ;;
-  audio:4) exec wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+ ;;
-  audio:5) exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- ;;
+  # Omarchy's: the right button mutes output and input together (unmutes both
+  # if neither is audible), the wheel steps the volume with the OSD.
+  audio:3)
+    sink="$(devos-audio-output-sink)"
+    mute=0
+    for state in "$(LC_ALL=C pactl get-sink-mute "$sink" 2>/dev/null)" \
+      "$(LC_ALL=C pactl get-source-mute @DEFAULT_SOURCE@ 2>/dev/null)"; do
+      [[ $state == *no ]] && mute=1
+    done
+    [[ -n $sink ]] && pactl set-sink-mute "$sink" "$mute"
+    pactl set-source-mute @DEFAULT_SOURCE@ "$mute" 2>/dev/null
+    ;;
+  audio:4) exec devos-volume +5 ;;
+  audio:5) exec devos-volume -5 ;;
 
   agents:1) exec devos-panel agents ;;
   agents:2) exec "$(dirname "$(realpath "$0")")/../agents/devos-agent-usage" --force ;;

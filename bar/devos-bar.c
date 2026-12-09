@@ -24,6 +24,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <math.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,18 +52,19 @@
 enum { NetCurrentDesktop, NetNumberOfDesktops, NetActiveWindow, NetWMWindowType,
 	NetWMWindowTypeDock, DevosBarState, DevosLayout, DevosCycleLayout, DevosTheme,
 	ComptonShadow, Utf8String, TraySelection, TrayOpcode, TrayOrientation, TrayVisual,
-	Manager, XembedInfo, Xembed, DevosWorkspaces, AtomLast };
+	Manager, XembedInfo, Xembed, DevosWorkspaces, DevosMedia, AtomLast };
 static const char *atomnames[AtomLast] = {
 	"_NET_CURRENT_DESKTOP", "_NET_NUMBER_OF_DESKTOPS", "_NET_ACTIVE_WINDOW",
 	"_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DOCK", "_DEVOS_BAR_STATE", "_DEVOS_LAYOUT",
 	"_DEVOS_CYCLE_LAYOUT", "_DEVOS_THEME", "_COMPTON_SHADOW", "UTF8_STRING",
 	"_NET_SYSTEM_TRAY_S0", "_NET_SYSTEM_TRAY_OPCODE", "_NET_SYSTEM_TRAY_ORIENTATION",
 	"_NET_SYSTEM_TRAY_VISUAL", "MANAGER", "_XEMBED_INFO", "_XEMBED", "_DEVOS_WORKSPACES",
+	"_DEVOS_MEDIA",
 };
 
 /* _DEVOS_BAR_STATE, as dwm's config.h writes it */
 enum { BarOn, BarOccupied, BarUrgent, BarView, BarFullscreen, BarLast };
-enum { RegMenu, RegTag, RegModule, RegClock, RegTray };
+enum { RegMenu, RegTag, RegModule, RegClock, RegTray, RegMedia };
 
 typedef struct { const char *name; char glyph[64]; char label[128]; int urgent; } Module;
 typedef struct { int x0, x1, kind, arg; } Hit;
@@ -98,6 +100,15 @@ static TrayIcon tray[MAXTRAY];
 static int ntray, trayopen;
 static double trayclose;   /* when the drawer closes, once the pointer has left it */
 static int trayx0, trayx1; /* the drawer's span: the chevron, or the icons */
+
+/* what's playing: the active player's glyph and label, and where the label
+ * was drawn, for its scroll */
+static int mediaon, mediaplaying;
+static char medialabel[600];
+static int mediaclipx, mediaclipw, medialabelpx;
+static double scrollstart;   /* when the scroll's pass began; 0 while still */
+static cairo_surface_t *labelpic; /* the label drawn once, which a frame copies */
+static int scrollat;         /* the label's offset last drawn */
 
 static pid_t statuspid;
 static int statusfd = -1;
@@ -208,6 +219,32 @@ sendroot(Atom type, long data)
 	ev.xclient.data.l[0] = data;
 	ev.xclient.data.l[1] = CurrentTime;
 	XSendEvent(dpy, root, False, SubstructureNotifyMask | SubstructureRedirectMask, &ev);
+}
+
+/* The active player, from the root's _DEVOS_MEDIA: shown once it has a
+ * title or an artist; the label is the title, with the artist after it. */
+static void
+readmedia(void)
+{
+	DvMedia m;
+	DvPlayer *p;
+	char label[sizeof medialabel] = "";
+	int on, playing;
+
+	dv_xmedia(dpy, root, &m);
+	p = m.active >= 0 ? &m.p[m.active] : NULL;
+	on = p && (*p->title || *p->artist);
+	playing = on && p->flags & DV_MPLAYING;
+	if (on && *p->title)
+		snprintf(label, sizeof label, "%s%s%s", p->title, *p->artist ? "  \u00b7  " : "", p->artist);
+	if (on != mediaon || playing != mediaplaying || strcmp(label, medialabel)) {
+		if (strcmp(label, medialabel) || playing != mediaplaying)
+			scrollstart = 0; /* stopped, it reads from its start again */
+		mediaon = on;
+		mediaplaying = playing;
+		snprintf(medialabel, sizeof medialabel, "%s", label);
+		needdraw = 1;
+	}
 }
 
 /* --------------------------------------------------------------- the theme */
@@ -607,6 +644,87 @@ updateclock(void)
 	strftime(clocktext, sizeof clocktext, altclock ? clockaltformat : clockformat, &tm);
 }
 
+/* The label's scroll: from the clip's right edge out past its left, a pass
+ * taking medialabelms a pixel (Omarchy's NumberAnimation on x), only while
+ * it plays and the bar shows. */
+static int
+scrolls(void)
+{
+	return mediaon && mediaplaying && mapped > 0 && medialabelpx > mediaclipw;
+}
+
+static double
+passms(void)
+{
+	return MAX(6000, medialabelpx * medialabelms);
+}
+
+static int
+scrolloffset(void)
+{
+	double t;
+
+	if (!scrollstart)
+		return 0;
+	t = fmod(now() - scrollstart, passms()) / passms();
+	return (int)floor(mediaclipw - t * (mediaclipw + medialabelpx));
+}
+
+/* The label alone, at offset in its clip: a scroll's frame repaints only
+ * this, copying the label from a picture made at the full draw. */
+static void
+drawlabel(cairo_t *cr, int offset)
+{
+	cairo_t *lc;
+
+	if (!labelpic) {
+		labelpic = cairo_surface_create_similar_image(surface, CAIRO_FORMAT_ARGB32, medialabelpx + 2, barheight);
+		lc = cairo_create(labelpic);
+		text(lc, 0, 0, medialabel, textfont, theme.fg, 1);
+		cairo_destroy(lc);
+	}
+	cairo_save(cr);
+	cairo_rectangle(cr, mediaclipx, 0, mediaclipw, barheight);
+	cairo_clip(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_rgba(cr, theme.bg[0], theme.bg[1], theme.bg[2], bgalpha);
+	cairo_paint(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+	cairo_set_source_surface(cr, labelpic, mediaclipx + offset, 0);
+	cairo_paint(cr);
+	cairo_restore(cr);
+	scrollat = offset;
+}
+
+/* Moves the scroll on a pixel when it's due; the time to the next one, or
+ * -1 while it's still. */
+static double
+tickscroll(void)
+{
+	cairo_t *cr;
+	int at;
+
+	if (!scrolls()) {
+		if (scrollstart) {
+			scrollstart = 0;
+			needdraw = 1;
+		}
+		return -1;
+	}
+	if (!scrollstart) {
+		scrollstart = now();
+		needdraw = 1;
+		return 0;
+	}
+	if ((at = scrolloffset()) != scrollat) {
+		cr = cairo_create(surface);
+		drawlabel(cr, at);
+		cairo_destroy(cr);
+		cairo_surface_flush(surface);
+	}
+	return MAX(1.0, passms() / (mediaclipw + medialabelpx));
+}
+
 static void
 draw(void)
 {
@@ -659,6 +777,28 @@ draw(void)
 		x -= iconslot;
 		text(cr, x, iconslot, m->glyph, glyphfont, theme.fg, 1);
 		addregion(x, x + iconslot, RegModule, m - modules);
+	}
+
+	/* Before them, what's playing: its glyph, dimmed while paused, and the
+	 * label clipped to medialabelw, 7px in from either side. */
+	if (mediaon) {
+		const char *g = mediaplaying ? mediapause : mediaplay;
+		double k = mediaplaying ? 1 : 1.5, dim[3] = { theme.fg[0] / k, theme.fg[1] / k, theme.fg[2] / k };
+		int gw = measure(cr, g, textfont);
+
+		medialabelpx = *medialabel ? measure(cr, medialabel, textfont) : 0;
+		if (labelpic) { /* drawn again: the label or the theme may have changed */
+			cairo_surface_destroy(labelpic);
+			labelpic = NULL;
+		}
+		mediaclipw = MIN(medialabelw, medialabelpx);
+		w = 7 + gw + (mediaclipw ? 6 + mediaclipw : 0) + 7;
+		x -= w;
+		text(cr, x + 7, 0, g, textfont, dim, 1);
+		mediaclipx = x + 7 + gw + 6;
+		if (mediaclipw)
+			drawlabel(cr, scrolloffset());
+		addregion(x, x + w, RegMedia, 0);
 	}
 
 	/* Right, from the edge in: the modules, then the tray. */
@@ -792,6 +932,9 @@ click(int x, unsigned int button)
 	case RegModule:
 		action(modules[r->arg].name, button, (r->x0 + r->x1) / 2);
 		break;
+	case RegMedia:
+		action("media", button, (r->x0 + r->x1) / 2);
+		break;
 	case RegTray:
 		if (traydrawer)
 			settrayopen(1);
@@ -892,6 +1035,8 @@ handle(XEvent *ev)
 				XRaiseWindow(dpy, barwin); /* above a floating window that came forward */
 			} else if (ev->xproperty.atom == atom[DevosTheme]) {
 				loadcolors();
+			} else if (ev->xproperty.atom == atom[DevosMedia]) {
+				readmedia();
 			}
 		} else if ((t = findicon(ev->xproperty.window)) && ev->xproperty.atom == atom[XembedInfo]) {
 			xembedinfo(t);
@@ -950,6 +1095,7 @@ setup(void)
 	XSelectInput(dpy, root, PropertyChangeMask | StructureNotifyMask);
 	loadcolors();
 	readstate();
+	readmedia();
 	setuptray();
 	place();
 	startstatus();
@@ -962,7 +1108,7 @@ main(int argc, char *argv[])
 	struct timespec ts;
 	fd_set fds;
 	int xfd, maxfd;
-	double wake, t;
+	double wake, t, scrollwake;
 	time_t minute = 0;
 	XEvent ev;
 
@@ -1009,6 +1155,7 @@ main(int argc, char *argv[])
 			minute = ts.tv_sec / 60;
 			needdraw = 1;
 		}
+		scrollwake = tickscroll();
 		if (needdraw && mapped > 0)
 			draw();
 		XFlush(dpy);
@@ -1019,6 +1166,8 @@ main(int argc, char *argv[])
 			wake = trayclose - t;
 		if (!statuspid && statusrestart && statusrestart - t < wake)
 			wake = statusrestart - t;
+		if (scrollwake >= 0 && scrollwake < wake)
+			wake = scrollwake;
 		/* events already read into Xlib's queue don't wake select */
 		if (wake < 0 || QLength(dpy))
 			wake = 0;

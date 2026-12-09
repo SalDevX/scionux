@@ -176,3 +176,22 @@ dv_xwatch(Display *dpy, void (*fn)(XEvent *, void *), void *data)
 	g_source_unref(&w->source);
 	return id;
 }
+
+int
+dv_xmedia(Display *dpy, Window root, DvMedia *m)
+{
+	Atom type;
+	int format, n;
+	unsigned long len, after;
+	unsigned char *data = NULL;
+
+	if (XGetWindowProperty(dpy, root, XInternAtom(dpy, "_DEVOS_MEDIA", False), 0, 1 << 20, False,
+	                       AnyPropertyType, &type, &format, &len, &after, &data) != Success || !data || format != 8) {
+		if (data)
+			XFree(data);
+		return dv_mediaparse(NULL, m);
+	}
+	n = dv_mediaparse((char *)data, m);
+	XFree(data);
+	return n;
+}

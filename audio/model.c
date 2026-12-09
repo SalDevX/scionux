@@ -1,4 +1,5 @@
 /* What both backends share: Omarchy's labels and glyph kinds (Model.js). */
+#define _GNU_SOURCE
 #include <ctype.h>
 #include <string.h>
 #include <strings.h>
@@ -75,4 +76,148 @@ devkind(int sink, const char *blob)
 	if (has(blob, "webcam") || has(blob, "camera"))
 		return DEV_CAMERA;
 	return DEV_MIC;
+}
+
+/* ------------------------------------------------------- names from players */
+
+#include <stdio.h>
+#include "devos.h"
+
+/* friendlyStreamLabel: trimmed, Spotify's own lower case put right */
+static void
+friendlystream(const char *in, char *out, size_t size)
+{
+	size_t l;
+
+	while (isspace((unsigned char)*in))
+		in++;
+	snprintf(out, size, "%s", in);
+	l = strlen(out);
+	while (l && isspace((unsigned char)out[l - 1]))
+		out[--l] = '\0';
+	if (!strcasecmp(out, "spotify"))
+		snprintf(out, size, "Spotify");
+}
+
+static int
+generic(const char *label)
+{
+	char key[128];
+
+	friendlystream(label, key, sizeof key);
+	return !strcasecmp(key, "audio-src");
+}
+
+/* mprisPlayerLabel */
+static void
+playerlabel(const DvPlayer *p, char *out, size_t size)
+{
+	friendlystream(*p->identity ? p->identity : p->desktop, out, size);
+}
+
+/* streamRepresentsMprisPlayer: one name inside the other, case aside */
+static int
+represents(const char *stream, const char *player)
+{
+	char s[128], q[128];
+
+	friendlystream(stream, s, sizeof s);
+	friendlystream(player, q, sizeof q);
+	if (!*s || !*q)
+		return 0;
+	return !strcasecmp(s, q) || strcasestr(s, q) || strcasestr(q, s);
+}
+
+typedef int (*Pred)(const char *playerlabel, const void *data);
+
+/* mprisLabelsFor: of the players playing or able to play that match, the one
+ * playing, else the one there is; proxies (playerctld) only when no player
+ * of its own is there; "" when it can't tell */
+static void
+labelsfor(const DvMedia *m, Pred pred, const void *data, char *out, size_t size)
+{
+	char label[128];
+	int i, playing = -1, nplaying = 0, cand = -1, ncand = 0, pproxy = -1, npproxy = 0, proxy = -1, nproxy = 0, pick;
+
+	*out = '\0';
+	for (i = 0; m && i < m->n; i++) {
+		const DvPlayer *p = &m->p[i];
+
+		if (!(p->flags & (DV_MPLAYING | DV_MPLAY)))
+			continue;
+		playerlabel(p, label, sizeof label);
+		if (!*label || !pred(label, data))
+			continue;
+		if (p->flags & DV_MPROXY) {
+			if (p->flags & DV_MPLAYING)
+				pproxy = i, npproxy++;
+			proxy = i, nproxy++;
+		} else {
+			if (p->flags & DV_MPLAYING)
+				playing = i, nplaying++;
+			cand = i, ncand++;
+		}
+	}
+	if (nplaying == 1)
+		pick = playing;
+	else if (!nplaying && npproxy == 1)
+		pick = pproxy;
+	else if (ncand == 1)
+		pick = cand;
+	else if (!ncand && nproxy == 1)
+		pick = proxy;
+	else
+		return;
+	playerlabel(&m->p[pick], out, size);
+}
+
+static int
+matches(const char *playerlabel, const void *stream)
+{
+	return represents(stream, playerlabel);
+}
+
+/* no other stream, one with a name of its own, is already this player's */
+static int
+unclaimed(const char *playerlabel, const void *data)
+{
+	int i;
+
+	for (i = 0; i < au.nstreams; i++)
+		if (!generic(au.streams[i].label) && represents(au.streams[i].label, playerlabel))
+			return 0;
+	return 1;
+}
+
+void
+streamlabel(int i, const void *players, char *out, size_t size)
+{
+	const DvMedia *m = players;
+	const char *raw = au.streams[i].label;
+	char name[128] = "";
+
+	if (!generic(raw))
+		labelsfor(m, matches, raw, name, sizeof name);   /* matchingMprisStreamLabel */
+	else
+		labelsfor(m, unclaimed, NULL, name, sizeof name); /* unmatchedMprisStreamLabel */
+	friendlystream(*name ? name : raw, out, size);
+	if (!*out)
+		snprintf(out, size, "Stream");
+}
+
+int
+streamactive(int i, const void *players)
+{
+	const DvMedia *m = players;
+	char player[128], label[128];
+
+	if (!m || m->active < 0)
+		return 0;
+	playerlabel(&m->p[m->active], player, sizeof player);
+	if (!*player)
+		return 0;
+	if (!generic(au.streams[i].label))
+		return represents(au.streams[i].label, player);
+	streamlabel(i, players, label, sizeof label);
+	return represents(label, player);
 }

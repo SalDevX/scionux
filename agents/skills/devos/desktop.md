@@ -18,6 +18,7 @@ ones in step with what's beside them.
 | `polkit/` | the administrator password dialog |
 | `picker/` | the theme and background pickers |
 | `mission/` | Mission Control (F3) |
+| `media/` | what's playing: the daemon behind the bar's now-playing button and the media keys, and its card |
 | `network/`, `audio/`, `bluetooth/`, `power/`, `calendar/`, `display/`, `agents/` | the bar's panels, one program each (`--demo` shows invented devices) |
 
 ## The bar
@@ -32,6 +33,11 @@ ones in step with what's beside them.
   `~/.config/devos/bar/plugins/<name>/` and needs no rebuild.
 - The clock's formats, the font and sizes, the see-through background
   (`bgalpha`) and the tray drawer are in `bar/config.h`.
+- What's playing shows left of the clock, drawn by the bar itself from the
+  root's `_DEVOS_MEDIA`, which `devos-media daemon` writes from the MPRIS
+  players. `devos-media play-pause|next|previous|select <player>` controls
+  them (the media keys run these), `devos-media status` prints the players,
+  and `devos-panel media` opens the card.
 
 ## The dock and the app grid
 

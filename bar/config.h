@@ -40,6 +40,16 @@ static const char *clockaltformat = "%-d %B W%V %Y";
 static const char *centermodules[] = { "nightlight", "silence", "awake" };
 static const char *rightmodules[]  = { "agents", "bluetooth", "audio", "network", "display", "battery" };
 
+/* What's playing (Omarchy's omarchy.media widget, from devos-media's daemon):
+ * the play or pause glyph and "title · artist", left of the middle modules.
+ * A longer label scrolls while it plays, at medialabelms per pixel of its
+ * width (6 s at least for a pass). Left plays or pauses, middle skips, the
+ * wheel goes back or on, right opens the card (devos-bar-action media). */
+static const int medialabelw  = 180;
+static const int medialabelms = 25;
+static const char *mediaplay  = "\U000f040a";
+static const char *mediapause = "\U000f03e4";
+
 /* The tray: icons stay tucked behind a chevron until the pointer comes to it,
  * as in Omarchy; 0 shows them all the time. */
 static const int traydrawer  = 1;

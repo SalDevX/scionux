@@ -214,6 +214,33 @@ cairo_surface_t *dv_square(cairo_surface_t *src, int w, int h, int px, int crop)
  * be drawn in the theme's own. */
 int dv_iconmono(cairo_surface_t *s);
 
+/* ----------------------------------------------------------------- image.c */
+
+/* A JPEG, WebP or PNG file, by its first bytes; a JPEG at the smallest of
+ * libjpeg's scales that still covers minw x minh. NULL if it can't be read.
+ * Needs libjpeg and libwebp. */
+cairo_surface_t *dv_image(const char *path, int minw, int minh);
+
+/* ----------------------------------------------------------------- media.c */
+
+/* What's playing: the root's _DEVOS_MEDIA, which devos-media's daemon writes
+ * from the MPRIS players on the session bus (see media.c for the format). */
+#define DV_MAXPLAYERS 16
+enum { DV_MPLAYING = 1, DV_MPROXY = 2, DV_MNEXT = 4, DV_MPREV = 8, DV_MPLAY = 16, DV_MPAUSE = 32,
+       DV_MTOGGLE = 64, DV_MMETA = 128 };
+typedef struct {
+	char key[128];           /* the bus name, org.mpris.MediaPlayer2.<name> */
+	unsigned flags;
+	char identity[128], desktop[128];
+	char title[256], artist[256], album[256], art[1024];
+} DvPlayer;
+typedef struct {
+	DvPlayer p[DV_MAXPLAYERS];
+	int n, active;           /* active: an index into p, -1 none */
+} DvMedia;
+int dv_mediaparse(const char *text, DvMedia *m);
+void dv_medialine(const DvPlayer *p, char *out, size_t size, const char *fallback);
+
 /* ------------------------------------------------------------------- X11 */
 
 #ifdef _X11_XLIB_H_
@@ -254,6 +281,8 @@ int dv_xgrab(Display *dpy, Window win, unsigned int pointermask, Cursor cursor);
 /* Runs fn on each X event from GLib's main loop, so a program can wait on
  * D-Bus, children and X at once. Returns the GLib source id. */
 unsigned int dv_xwatch(Display *dpy, void (*fn)(XEvent *ev, void *data), void *data);
+/* the root's _DEVOS_MEDIA, read into m; returns the players' count */
+int dv_xmedia(Display *dpy, Window root, DvMedia *m);
 
 #endif /* _X11_XLIB_H_ */
 

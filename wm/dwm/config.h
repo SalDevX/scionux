@@ -1081,10 +1081,10 @@ static const Key keys[] = {
 	{ CTRL,                      XF86XK_MonBrightnessDown, spawn, SHCMD(KBD_LIGHT "10%-") },
 
 	/* Media */
-	{ 0,                         XF86XK_AudioPlay,         spawn, SHCMD("playerctl play-pause") },
-	{ 0,                         XF86XK_AudioPause,        spawn, SHCMD("playerctl play-pause") },
-	{ 0,                         XF86XK_AudioNext,         spawn, SHCMD("playerctl next") },
-	{ 0,                         XF86XK_AudioPrev,         spawn, SHCMD("playerctl previous") },
+	{ 0,                         XF86XK_AudioPlay,         spawn, SHCMD("devos-media play-pause") },
+	{ 0,                         XF86XK_AudioPause,        spawn, SHCMD("devos-media play-pause") },
+	{ 0,                         XF86XK_AudioNext,         spawn, SHCMD("devos-media next") },
+	{ 0,                         XF86XK_AudioPrev,         spawn, SHCMD("devos-media previous") },
 	{ 0,                         XF86XK_Eject,             spawn, SHCMD("eject") },
 
 	/* Leaving: Ctrl + Alt + Backspace quits dwm at once, as X used to.

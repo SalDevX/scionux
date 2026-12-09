@@ -1,21 +1,42 @@
 #!/bin/bash
 # Changes the output volume and shows it on the OSD, as Omarchy's
-# omarchy-audio-output-volume does: any change unmutes, and the volume stays
-# within 0 and 100%.
+# omarchy-audio-output-volume does: through any speaker tuning or EasyEffects
+# to the hardware behind it (devos-audio-output-sink), stepping the loudest
+# channel and keeping the balance, any change unmuting, within 0 and 100%.
 #   devos-volume raise|lower|+N|-N|mute-toggle
 
-sink=@DEFAULT_AUDIO_SINK@
 action="${1:-}"
+sink="$(devos-audio-output-sink)"
+if [[ -z $sink ]]; then
+  echo "devos-volume: no output to control" >&2
+  exit 1
+fi
 
-# Sets percent and muted from wpctl's "Volume: 0.55 [MUTED]".
+# The channels' raw volumes, the loudest one's and its percentage, from
+# pactl's "Volume: front-left: 36044 /  55% / ..., front-right: ..." (read
+# in the C locale: pactl translates its words).
 read_volume() {
-  local out
-  out="$(wpctl get-volume "$sink" 2>/dev/null)" || return 1
-  [[ $out =~ ^Volume:\ ([0-9.]+) ]] || return 1
-  percent="$(awk -v v="${BASH_REMATCH[1]}" 'BEGIN { printf "%d", v * 100 + 0.5 }')"
-  muted=0
-  [[ $out == *MUTED* ]] && muted=1
-  return 0
+  local line channel raw
+  local -a channels
+  line="$(LC_ALL=C pactl get-sink-volume "$sink" 2>/dev/null)" || return 1
+  line=${line%%$'\n'*}
+  IFS=, read -r -a channels <<<"${line#Volume:}"
+  channel_volumes=()
+  peak=-1
+  for channel in "${channels[@]}"; do
+    [[ $channel =~ ^[[:space:]]*[^:]+:[[:space:]]+([0-9]+)[[:space:]]+/[[:space:]]+([0-9]+)% ]] || return 1
+    raw=${BASH_REMATCH[1]}
+    channel_volumes+=("$raw")
+    if (( raw > peak )); then
+      peak=$raw
+      percent=${BASH_REMATCH[2]}
+    fi
+  done
+  (( peak >= 0 ))
+}
+
+muted() {
+  [[ $(LC_ALL=C pactl get-sink-mute "$sink" 2>/dev/null) == *yes ]]
 }
 
 case $action in
@@ -31,24 +52,44 @@ if [[ $action == mute-toggle ]]; then
   [[ -r $stamp ]] && read -r last <"$stamp"
   (( now - last < 250 )) && exit 0
   echo "$now" >"$stamp"
-  wpctl set-mute "$sink" toggle
-elif [[ $action =~ ^([+-])([0-9]+)$ ]]; then
-  if [[ ${BASH_REMATCH[1]} == + ]]; then
-    wpctl set-volume -l 1 "$sink" "${BASH_REMATCH[2]}%+"
+  pactl set-sink-mute "$sink" toggle
+  read_volume || percent=0
+  (( percent > 100 )) && percent=100
+  if muted || (( percent == 0 )); then
+    icon=volume-muted
   else
-    wpctl set-volume "$sink" "${BASH_REMATCH[2]}%-"
+    icon=volume-high
   fi
-  wpctl set-mute "$sink" 0
+elif [[ $action =~ ^([+-])([0-9]+)$ ]]; then
+  read_volume || exit 1
+  if [[ ${BASH_REMATCH[1]} == + ]]; then
+    next=$(( percent + BASH_REMATCH[2] ))
+    (( next <= 100 )) || next=100
+  else
+    next=$(( percent - BASH_REMATCH[2] ))
+    (( next >= 0 )) || next=0
+  fi
+  if (( peak == 0 || ${#channel_volumes[@]} > 31 )); then
+    # a silent sink has no balance to keep; pactl takes at most 31 values
+    volumes=("${next}%")
+  else
+    target=$(( next * 65536 / 100 ))
+    volumes=()
+    for raw in "${channel_volumes[@]}"; do
+      volumes+=("$(( (raw * target + peak / 2) / peak ))")
+    done
+  fi
+  pactl set-sink-volume "$sink" "${volumes[@]}" || exit 1
+  pactl set-sink-mute "$sink" 0 || exit 1
+  percent=$next
+  if (( percent == 0 )); then
+    icon=volume-muted
+  else
+    icon=volume-high
+  fi
 else
   echo "usage: devos-volume raise|lower|+N|-N|mute-toggle" >&2
   exit 2
 fi
 
-read_volume || exit 1
-(( percent > 100 )) && percent=100
-if (( muted || percent == 0 )); then
-  icon=volume-muted
-else
-  icon=volume-high
-fi
 devos-osd -i "$icon" -p "$percent"
