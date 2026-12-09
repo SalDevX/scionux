@@ -389,8 +389,9 @@ cyclelayout(const Arg *arg)
 
 /* Requests from the bar (bar/devos-bar) and the dock (dock/devos-dock), what
  * dwm takes as client messages to the root: a line each, "view <tag>" (from
- * 0), "layout <+1|-1>", "cycle <window>..." or "close <window>" (windows by
- * their ext-foreign-toplevel identifier), written to the FIFO "request" in
+ * 0), "layout <+1|-1>", "cycle <window>...", "close <window>", "send
+ * <window> <tag>" (windows by their ext-foreign-toplevel identifier) or
+ * "windows" (Mission Control's snapshot), written to the FIFO "request" in
  * the runtime folder,
  * $XDG_RUNTIME_DIR/devos-<WAYLAND_DISPLAY>/ (lib/run.c). A FIFO rather than
  * a file so that two clicks close together are both read. The folder's name
@@ -450,6 +451,53 @@ cycle(char *ids)
 	focusclient(pick, 1);
 }
 
+/* Mission Control's view of the windows (mission/devos-mission), written
+ * to the runtime folder's "windows" when it asks: a first line with the
+ * tags in view, then the selected monitor's box, then a line a window,
+ * bottom to top (the least recently focused first), as
+ *   identifier TAB tags TAB x y w h TAB border TAB floating fullscreen TAB title
+ * boxes in layout coordinates, the border included. Replaced whole. */
+static void
+writewindows(void)
+{
+	const char *run = getenv("XDG_RUNTIME_DIR"), *display = getenv("WAYLAND_DISPLAY");
+	char path[PATH_MAX], tmp[PATH_MAX + 8], *t;
+	Client *c;
+	FILE *f;
+
+	if (!run || !display || strchr(display, '/') || !selmon)
+		return;
+	snprintf(path, sizeof(path), "%s/devos-%s/windows", run, display);
+	snprintf(tmp, sizeof(tmp), "%s.new", path);
+	if (!(f = fopen(tmp, "w")))
+		return;
+	fprintf(f, "view %u\nmonitor %d %d %d %d\n", selmon->tagset[selmon->seltags],
+		selmon->m.x, selmon->m.y, selmon->m.width, selmon->m.height);
+	wl_list_for_each_reverse(c, &fstack, flink) {
+		if (!c->foreign_toplevel_handle || !c->foreign_toplevel_handle->identifier || !c->mon)
+			continue;
+		fprintf(f, "%s\t%u\t%d %d %d %d\t%u\t%d %d\t", c->foreign_toplevel_handle->identifier, c->tags,
+			c->geom.x, c->geom.y, c->geom.width, c->geom.height, c->bw, c->isfloating, c->isfullscreen);
+		for (t = c->foreign_toplevel_handle->title; t && *t; t++)
+			fputc(*t == '\t' || *t == '\n' ? ' ' : *t, f);
+		fputc('\n', f);
+	}
+	if (fclose(f) == 0)
+		rename(tmp, path);
+}
+
+/* A window to another workspace, as tag() does for the focused one. */
+static void
+sendto(Client *c, unsigned int tag)
+{
+	if (tag >= TAGCOUNT)
+		return;
+	c->tags = 1u << tag;
+	focusclient(focustop(selmon), 1);
+	arrange(c->mon);
+	printstatus();
+}
+
 static void
 request(const char *line)
 {
@@ -468,6 +516,10 @@ request(const char *line)
 	} else if (!strncmp(line, "cycle ", 6)) {
 		snprintf(ids, sizeof(ids), "%s", line + 6);
 		cycle(ids);
+	} else if (!strcmp(line, "windows")) {
+		writewindows();
+	} else if (sscanf(line, "send %63s %u", ids, &tag) == 2 && (c = clientbyid(ids))) {
+		sendto(c, tag);
 	} else if (!strncmp(line, "close ", 6) && (c = clientbyid(line + 6))) {
 		/* client.h's client_send_close, which comes after this file */
 #ifdef XWAYLAND
