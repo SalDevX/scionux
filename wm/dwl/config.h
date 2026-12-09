@@ -390,8 +390,9 @@ cyclelayout(const Arg *arg)
 /* Requests from the bar (bar/devos-bar) and the dock (dock/devos-dock), what
  * dwm takes as client messages to the root: a line each, "view <tag>" (from
  * 0), "layout <+1|-1>", "cycle <window>...", "close <window>", "send
- * <window> <tag>" (windows by their ext-foreign-toplevel identifier) or
- * "windows" (Mission Control's snapshot), written to the FIFO "request" in
+ * <window> <tag>" (windows by their ext-foreign-toplevel identifier),
+ * "windows" (Mission Control's snapshot) or "captured" (it has begun
+ * capturing windows), written to the FIFO "request" in
  * the runtime folder,
  * $XDG_RUNTIME_DIR/devos-<WAYLAND_DISPLAY>/ (lib/run.c). A FIFO rather than
  * a file so that two clicks close together are both read. The folder's name
@@ -505,6 +506,7 @@ request(const char *line)
 	int dir;
 	char ids[sizeof(requestbuf)];
 	Client *c;
+	Monitor *m;
 	Arg a;
 
 	if (sscanf(line, "view %u", &tag) == 1 && tag < TAGCOUNT) {
@@ -518,6 +520,11 @@ request(const char *line)
 		cycle(ids);
 	} else if (!strcmp(line, "windows")) {
 		writewindows();
+	} else if (!strcmp(line, "captured")) {
+		/* Mission Control has captures on windows now: dwl lets a hidden
+		 * window draw for one, but only decides so when it arranges */
+		wl_list_for_each(m, &mons, link)
+			arrange(m);
 	} else if (sscanf(line, "send %63s %u", ids, &tag) == 2 && (c = clientbyid(ids))) {
 		sendto(c, tag);
 	} else if (!strncmp(line, "close ", 6) && (c = clientbyid(line + 6))) {
