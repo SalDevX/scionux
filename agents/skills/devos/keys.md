@@ -71,12 +71,35 @@ in a terminal and then clicking the window.
   `~/.config/picom.conf`, which Xfce shares: ask before changing it.
 - `barheight` (26) must match `bar/config.h`'s, or windows go under the bar.
 
+## Resizing with the pointer
+
+dwm's own `resizemouse()` only moves the bottom right corner; `config.h`
+replaces it (`resizeedge`, `dragedges`). Super + right drag takes the edge or
+corner nearest the pointer. A plain drag within `bordergrab` (8) px outside a
+floating window's edge takes that edge, or the corner within `cornergrab` (24)
+px of one: twelve input-only windows around each floating window catch it
+(`synchandles()`, run after every event). In the gap between dwindle's or
+tile's main window and the rest, a drag moves that split (mfact). Other tiled
+edges belong to the layout and do nothing.
+
 ## Layouts
 
-`layouts[]`, cycled with Super + L in that order: dwindle (Omarchy's tiling),
-dwm's main and stack, monocle, floating. The bar shows the glyph for each
+`layouts[]`, cycled with Super + L in that order: dwindle (Omarchy's tiling,
+and the one every workspace starts in),
+dwm's main and stack, monocle, zones, floating. The bar shows the glyph for each
 symbol, from `layoutglyphs[]` in `$devos/bar/config.h`: a new layout's symbol
-needs a glyph there too.
+needs a glyph there too. Mission Control picks a layout by its place in
+`layouts[]` (`builtins[]` and `zoneslayout` in `$devos/mission/config.h`):
+keep the two in step when the order changes. Each workspace keeps its own
+layout (`viewtag()` and `synctaglayout()` in `config.h`), saved in
+`~/.local/state/devos/layouts` (a symbol a tag) for the next login.
+
+Zones (`[#]`) is a layout the user draws: Mission Control's Layout mode (E, or
+Edit layout) gives each workspace its own zones, from presets (`presets[]` in
+`mission/config.h`) or by splitting, removing and resizing, and drags windows
+into them. They are kept in `~/.local/state/devos/zones` (`<tag> <tree>` a
+line) and changed from Mission Control, not by hand: a new preset goes in
+`presets[]`.
 
 ## Workspaces
 

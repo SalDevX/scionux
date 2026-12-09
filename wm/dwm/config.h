@@ -145,6 +145,133 @@ monoclegaps(Monitor *m)
 		place(c, m->wx + g, m->wy + g, m->ww - 2 * g, m->wh - 2 * g);
 }
 
+/* Zones: a layout drawn in Mission Control's Layout mode (devos-mission).
+ * Each tag has its own set of zones, boxes in ten-thousandths of the area
+ * inside the gaps, which Mission Control writes to the root as _DEVOS_ZONES
+ * (CARDINALs: for each of the nine tags, a count and then x, y, width and
+ * height per zone) and saves for the next login. A window's _DEVOS_ZONE
+ * (CARDINAL) says which zone it goes in. Windows without one fill the empty
+ * zones in order, then share the largest; windows sharing a zone split it
+ * along its longer side. A tag nobody drew uses a main area and two stacked. */
+#define MAXZONES 16
+static long zonetab[LENGTH(tags)][1 + 4 * MAXZONES];
+static int zonesread;
+static Atom zonesatom, zoneatom;
+
+static void
+zoneatoms(void)
+{
+	if (zonesatom)
+		return;
+	zonesatom = XInternAtom(dpy, "_DEVOS_ZONES", False);
+	zoneatom = XInternAtom(dpy, "_DEVOS_ZONE", False);
+}
+
+static void
+readzones(void)
+{
+	Atom real;
+	int format, t, k;
+	unsigned long n = 0, extra, i = 0;
+	long *v = NULL, cnt;
+
+	zoneatoms();
+	memset(zonetab, 0, sizeof zonetab);
+	if (XGetWindowProperty(dpy, root, zonesatom, 0L, LENGTH(tags) * (1 + 4 * MAXZONES), False,
+		XA_CARDINAL, &real, &format, &n, &extra, (unsigned char **)&v) == Success && v) {
+		for (t = 0; t < (int)LENGTH(tags) && i < n; t++) {
+			cnt = v[i++];
+			if (cnt < 0 || cnt > MAXZONES || i + 4 * cnt > n)
+				break;
+			zonetab[t][0] = cnt;
+			for (k = 0; k < 4 * cnt; k++, i++)   /* MAX and MIN read twice */
+				zonetab[t][1 + k] = MAX(0, MIN(10000, v[i]));
+		}
+		XFree(v);
+	}
+	zonesread = 1;
+}
+
+static long
+clientzone(Client *c)
+{
+	Atom real;
+	int format;
+	unsigned long n = 0, extra;
+	long *v = NULL, z = -1;
+
+	zoneatoms();
+	if (XGetWindowProperty(dpy, c->win, zoneatom, 0L, 1L, False, XA_CARDINAL, &real, &format,
+		&n, &extra, (unsigned char **)&v) == Success && v) {
+		if (n == 1)
+			z = (long)(int)(unsigned int)*v;
+		XFree(v);
+	}
+	return z;
+}
+
+static void
+zones(Monitor *m)
+{
+	static const long fallback[] = { 3, 0, 0, 6000, 10000, 6000, 0, 4000, 5000, 6000, 5000, 4000, 5000 };
+	int g = gaps ? gappx : 0, n = 0, nz, i, z, big = 0, cnt[MAXZONES] = { 0 }, at[MAXZONES] = { 0 };
+	int ax = m->wx + g, ay = m->wy + g, aw = m->ww - 2 * g, ah = m->wh - 2 * g;
+	int x0, y0, x1, y1, w, h, pw, ph;
+	int want[256];
+	unsigned int tag = 0, ts = m->tagset[m->seltags];
+	const long *tab, *r;
+	Client *c;
+
+	if (!zonesread)
+		readzones();
+	while (tag < LENGTH(tags) - 1 && !(ts & 1u << tag))
+		tag++;
+	tab = zonetab[tag][0] ? zonetab[tag] : fallback;
+	nz = (int)tab[0];
+	for (z = 1; z < nz; z++)
+		if (tab[1 + 4 * z + 2] * tab[1 + 4 * z + 3] > tab[1 + 4 * big + 2] * tab[1 + 4 * big + 3])
+			big = z;
+	for (c = nexttiled(m->clients); c && n < (int)LENGTH(want); c = nexttiled(c->next), n++) {
+		z = (int)clientzone(c);
+		want[n] = z >= 0 && z < nz ? z : -1;
+		if (want[n] >= 0)
+			cnt[want[n]]++;
+	}
+	for (i = 0; i < n; i++)
+		if (want[i] < 0) {
+			for (z = 0; z < nz && cnt[z]; z++);
+			want[i] = z < nz ? z : big;
+			cnt[want[i]]++;
+		}
+	for (c = nexttiled(m->clients), i = 0; c && i < n; c = nexttiled(c->next), i++) {
+		z = want[i];
+		r = &tab[1 + 4 * z];
+		x0 = ax + (int)((long long)aw * r[0] / 10000);
+		x1 = ax + (int)((long long)aw * (r[0] + r[2]) / 10000);
+		y0 = ay + (int)((long long)ah * r[1] / 10000);
+		y1 = ay + (int)((long long)ah * (r[1] + r[3]) / 10000);
+		if (r[0] > 0)
+			x0 += (g + 1) / 2;
+		if (r[0] + r[2] < 10000)
+			x1 -= g / 2;
+		if (r[1] > 0)
+			y0 += (g + 1) / 2;
+		if (r[1] + r[3] < 10000)
+			y1 -= g / 2;
+		w = MAX(1, x1 - x0);
+		h = MAX(1, y1 - y0);
+		/* sharing: side by side in a wide zone, stacked in a tall one */
+		if (w >= h) {
+			pw = (w - g * (cnt[z] - 1)) / cnt[z];
+			place(c, x0 + at[z] * (pw + g), y0, at[z] == cnt[z] - 1 ? x0 + w - (x0 + at[z] * (pw + g)) : pw, h);
+		} else {
+			ph = (h - g * (cnt[z] - 1)) / cnt[z];
+			place(c, x0, y0 + at[z] * (ph + g), w, at[z] == cnt[z] - 1 ? y0 + h - (y0 + at[z] * (ph + g)) : ph);
+		}
+		at[z]++;
+	}
+}
+
 static void
 togglegaps(const Arg *arg)
 {
@@ -158,8 +285,130 @@ static const Layout layouts[] = {
 	{ "[@]",      dwindle },     /* Omarchy's tiling */
 	{ "[]=",      tilegaps },    /* dwm's main-and-stack */
 	{ "[M]",      monoclegaps },
+	{ "[#]",      zones },       /* drawn in Mission Control's Layout mode */
 	{ "><>",      NULL },        /* no layout function means floating behavior */
 };
+
+/* Each tag keeps its own layout, as Omarchy's workspaces do; dwm alone has
+ * one a monitor. A tag starts in the first, dwindle. The tag a layout belongs
+ * to is the lowest in view. viewtag() puts the next tag's layout in place
+ * before view() arranges, so windows move once; synctaglayout(), after every
+ * event, keeps the layout of the tag in view and catches the other ways a tag
+ * comes into view. They are kept in ~/.local/state/devos/layouts, a symbol a
+ * tag, for the next login. */
+static const Layout *taglt[LENGTH(tags)];
+static int ltag = -1;
+
+static int
+lowesttag(unsigned int ts)
+{
+	int i = 0;
+
+	while (i < (int)LENGTH(tags) - 1 && !(ts & 1u << i))
+		i++;
+	return i;
+}
+
+static const Layout *
+layoutfor(int t)
+{
+	return taglt[t] ? taglt[t] : &layouts[0];
+}
+
+static char *
+taglayoutfile(void)
+{
+	static char path[4096];
+	const char *s = getenv("XDG_STATE_HOME"), *h = getenv("HOME");
+
+	if (s && *s)
+		snprintf(path, sizeof path, "%s/devos/layouts", s);
+	else
+		snprintf(path, sizeof path, "%s/.local/state/devos/layouts", h ? h : ".");
+	return path;
+}
+
+static void
+loadtaglayouts(void)
+{
+	FILE *f = fopen(taglayoutfile(), "r");
+	char sym[16];
+	unsigned int t, i;
+
+	for (t = 0; f && t < LENGTH(tags) && fscanf(f, "%15s", sym) == 1; t++)
+		for (i = 0; i < LENGTH(layouts); i++)
+			if (!strcmp(sym, layouts[i].symbol))
+				taglt[t] = &layouts[i];
+	if (f)
+		fclose(f);
+}
+
+static void
+savetaglayouts(void)
+{
+	FILE *f = fopen(taglayoutfile(), "w");
+	unsigned int t;
+
+	if (!f)
+		return;
+	for (t = 0; t < LENGTH(tags); t++)
+		fprintf(f, "%s%c", layoutfor(t)->symbol, t + 1 < LENGTH(tags) ? ' ' : '\n');
+	fclose(f);
+}
+
+/* The layout tag t keeps, made the monitor's without arranging. */
+static void
+puttaglayout(int t)
+{
+	const Layout *l = layoutfor(t);
+
+	if (l != selmon->lt[selmon->sellt]) {
+		selmon->sellt ^= 1;
+		selmon->lt[selmon->sellt] = (Layout *)l;
+	}
+	ltag = t;
+}
+
+static void
+synctaglayout(void)
+{
+	int t = lowesttag(selmon->tagset[selmon->seltags]);
+	const Layout *l = selmon->lt[selmon->sellt];
+	Arg a;
+
+	if (ltag < 0) {   /* the first event: the layouts kept from last time */
+		loadtaglayouts();
+		ltag = t;
+		if (layoutfor(t) != l) {
+			a.v = layoutfor(t);
+			setlayout(&a);
+		}
+		return;
+	}
+	if (t != ltag) {   /* in view some other way than viewtag() */
+		ltag = t;
+		if (layoutfor(t) != l) {
+			a.v = layoutfor(t);
+			setlayout(&a);
+		}
+		return;
+	}
+	if (layoutfor(t) != l) {
+		taglt[t] = l;
+		savetaglayouts();
+	}
+}
+
+/* view(), with the tag's own layout. */
+static void
+viewtag(const Arg *arg)
+{
+	unsigned int ts = arg->ui & TAGMASK ? arg->ui & TAGMASK : selmon->tagset[selmon->seltags ^ 1];
+
+	if (ts != selmon->tagset[selmon->seltags])
+		puttaglayout(lowesttag(ts));
+	view(arg);
+}
 
 /* Theme. devos-theme renders the theme's colours to
  * ~/.local/state/devos/theme/dwm-colors, one "<name> #rrggbb" a line, then
@@ -229,7 +478,401 @@ themepropertynotify(XEvent *e)
 		reloadtheme();
 		return;
 	}
+	zoneatoms();
+	if (ev->window == root && ev->atom == zonesatom) {
+		readzones();
+		arrange(NULL);
+		return;
+	}
+	if (ev->atom == zoneatom) {
+		Client *c = wintoclient(ev->window);
+
+		if (c && c->mon->lt[c->mon->sellt]->arrange == zones)
+			arrange(c->mon);
+		return;
+	}
 	propertynotify(e);
+}
+
+/* Resizing from any edge or corner. dwm's own resizemouse() only moves the
+ * bottom right corner, warping the pointer there. Here:
+ *   - Super + right drag takes the edge or corner nearest the pointer (the
+ *     window in thirds; from the middle, the nearest corner), as Omarchy's
+ *     Super + right drag does, without moving the pointer.
+ *   - A plain left drag within bordergrab px outside a window's edge, in the
+ *     gap (which is the root window), is Omarchy's resize_on_border with its
+ *     extend_border_grab_area of 8. On a floating window (or in the floating
+ *     layout) it takes that edge, near a corner the corner; on the edge
+ *     between dwindle's or tile's main window and the rest it moves that
+ *     split (mfact). Other tiled edges do nothing: they belong to the layout.
+ *     The pointer turns into the matching arrow over a place that resizes.
+ * The opposite edges stay where they are, size hints included. */
+static const int bordergrab = 8;    /* px outside a window's edge that take it */
+static const int cornergrab = 24;   /* px along an edge from a corner that make it the corner */
+
+enum { EdgeL = 1, EdgeR = 2, EdgeT = 4, EdgeB = 8, EdgeSplit = 16 };
+
+static Cursor
+edgecursor(int edges)
+{
+	static Cursor cur[17];
+	static const unsigned int shape[17] = {
+		[EdgeL] = XC_left_side, [EdgeR] = XC_right_side,
+		[EdgeT] = XC_top_side, [EdgeB] = XC_bottom_side,
+		[EdgeL|EdgeT] = XC_top_left_corner, [EdgeR|EdgeT] = XC_top_right_corner,
+		[EdgeL|EdgeB] = XC_bottom_left_corner, [EdgeR|EdgeB] = XC_bottom_right_corner,
+		[EdgeSplit] = XC_sb_h_double_arrow,
+	};
+
+	if (edges <= 0 || edges > 16 || !shape[edges])
+		return cursor[CurNormal]->cursor;
+	if (!cur[edges])
+		cur[edges] = XCreateFontCursor(dpy, shape[edges]);
+	return cur[edges];
+}
+
+static int
+floatlike(Client *c)
+{
+	return c->isfloating || !c->mon->lt[c->mon->sellt]->arrange;
+}
+
+/* The split between the main window and the rest, in dwindle and tile:
+ * whether c's edge on that side is it. */
+static int
+ismainsplit(Client *c, int edges)
+{
+	Monitor *m = c->mon;
+	Client *main = nexttiled(m->clients);
+	void (*arr)(Monitor *) = m->lt[m->sellt]->arrange;
+	int g = gaps ? gappx : 0;
+
+	if (floatlike(c) || (arr != dwindle && arr != tilegaps) || !main || tiledcount(m) < 2 || !m->nmaster)
+		return 0;
+	if (c == main)
+		return edges == EdgeR;
+	return edges == EdgeL && abs(c->x - (main->x + WIDTH(main) + g)) <= 2;
+}
+
+/* What a press at (x, y) on the root, in a gap, would resize: the main
+ * split, from the windows either side of it. Floating windows have their
+ * own handles (below), since another window, not a gap, is usually under
+ * their edges. */
+static Client *
+edgeat(int x, int y, int *edges)
+{
+	Client *c;
+	int e, l, r, t, b;
+
+	*edges = 0;
+	for (c = selmon->clients; c; c = c->next) {
+		if (!ISVISIBLE(c) || c->isfullscreen || floatlike(c))
+			continue;
+		l = c->x;
+		t = c->y;
+		r = c->x + WIDTH(c);
+		b = c->y + HEIGHT(c);
+		if (y < t || y >= b)
+			continue;
+		e = x < l && x >= l - bordergrab ? EdgeL : x >= r && x < r + bordergrab ? EdgeR : 0;
+		if (e && ismainsplit(c, e)) {
+			*edges = EdgeSplit;
+			return c;
+		}
+	}
+	return NULL;
+}
+
+/* Handles: around each floating window on screen, twelve input-only windows
+ * bordergrab px wide just outside its edges (each edge's middle, and each
+ * corner as two pieces cornergrab px along its edges), stacked right above
+ * it, each with its arrow. They take a press beside a window that has
+ * another window under it, and draw nothing. synchandles() keeps them in
+ * place after every event dwm handles. */
+#define NHANDLE 12
+#define MAXHANDLED 64
+static struct {
+	Window client, h[NHANDLE];
+	int x, y, w, hgt, shown;
+} handled[MAXHANDLED];
+static int nhandled;
+static const int handleedge[NHANDLE] = {
+	EdgeT, EdgeB, EdgeL, EdgeR,
+	EdgeT|EdgeL, EdgeT|EdgeL, EdgeT|EdgeR, EdgeT|EdgeR,
+	EdgeB|EdgeL, EdgeB|EdgeL, EdgeB|EdgeR, EdgeB|EdgeR,
+};
+
+static int
+handleof(Window w, Client **c)
+{
+	int i, k;
+
+	for (i = 0; i < nhandled; i++)
+		for (k = 0; k < NHANDLE; k++)
+			if (handled[i].h[k] == w) {
+				*c = wintoclient(handled[i].client);
+				return handleedge[k];
+			}
+	return 0;
+}
+
+static void
+handlebox(int k, int X, int Y, int W, int H, int *x, int *y, int *w, int *h)
+{
+	int g = bordergrab, kw = MIN(cornergrab, W / 2), kh = MIN(cornergrab, H / 2);
+
+	switch (k) {
+	case 0: *x = X + kw; *y = Y - g; *w = W - 2 * kw; *h = g; break;       /* top */
+	case 1: *x = X + kw; *y = Y + H; *w = W - 2 * kw; *h = g; break;       /* bottom */
+	case 2: *x = X - g; *y = Y + kh; *w = g; *h = H - 2 * kh; break;       /* left */
+	case 3: *x = X + W; *y = Y + kh; *w = g; *h = H - 2 * kh; break;       /* right */
+	case 4: *x = X - g; *y = Y - g; *w = g + kw; *h = g; break;            /* top left, along the top */
+	case 5: *x = X - g; *y = Y; *w = g; *h = kh; break;                    /* and along the left */
+	case 6: *x = X + W - kw; *y = Y - g; *w = kw + g; *h = g; break;       /* top right */
+	case 7: *x = X + W; *y = Y; *w = g; *h = kh; break;
+	case 8: *x = X - g; *y = Y + H; *w = g + kw; *h = g; break;            /* bottom left */
+	case 9: *x = X - g; *y = Y + H - kh; *w = g; *h = kh; break;
+	case 10: *x = X + W - kw; *y = Y + H; *w = kw + g; *h = g; break;      /* bottom right */
+	case 11: *x = X + W; *y = Y + H - kh; *w = g; *h = kh; break;
+	}
+}
+
+static void
+hidehandles(int i)
+{
+	int k;
+
+	if (!handled[i].shown)
+		return;
+	for (k = 0; k < NHANDLE; k++)
+		XUnmapWindow(dpy, handled[i].h[k]);
+	handled[i].shown = 0;
+}
+
+/* restack: put them above their windows again, after anything that may have
+ * changed the stacking order */
+static void
+synchandles(int restack_)
+{
+	XSetWindowAttributes wa = { .override_redirect = True, .event_mask = ButtonPressMask };
+	XWindowChanges wc;
+	Monitor *m;
+	Client *c;
+	int i, k, x, y, w, h, want, moved;
+
+	for (i = 0; i < nhandled; i++)   /* windows gone */
+		if (!wintoclient(handled[i].client)) {
+			for (k = 0; k < NHANDLE; k++)
+				XDestroyWindow(dpy, handled[i].h[k]);
+			handled[i--] = handled[--nhandled];
+		}
+	for (m = mons; m; m = m->next)
+		for (c = m->clients; c; c = c->next) {
+			want = ISVISIBLE(c) && floatlike(c) && !c->isfullscreen;
+			for (i = 0; i < nhandled && handled[i].client != c->win; i++);
+			if (i == nhandled) {
+				if (!want || nhandled == MAXHANDLED)
+					continue;
+				handled[nhandled].client = c->win;
+				handled[nhandled].shown = 0;
+				handled[nhandled].w = -1;
+				for (k = 0; k < NHANDLE; k++) {
+					wa.cursor = edgecursor(handleedge[k]);
+					handled[nhandled].h[k] = XCreateWindow(dpy, root, 0, 0, 1, 1, 0, 0, InputOnly,
+						CopyFromParent, CWOverrideRedirect|CWEventMask|CWCursor, &wa);
+				}
+				nhandled++;
+			}
+			if (!want) {
+				hidehandles(i);
+				continue;
+			}
+			moved = handled[i].x != c->x || handled[i].y != c->y ||
+			        handled[i].w != WIDTH(c) || handled[i].hgt != HEIGHT(c);
+			if (!moved && !restack_ && handled[i].shown)
+				continue;
+			handled[i].x = c->x;
+			handled[i].y = c->y;
+			handled[i].w = WIDTH(c);
+			handled[i].hgt = HEIGHT(c);
+			wc.sibling = c->win;
+			wc.stack_mode = Above;
+			for (k = 0; k < NHANDLE; k++) {
+				handlebox(k, c->x, c->y, WIDTH(c), HEIGHT(c), &x, &y, &w, &h);
+				if (w <= 0 || h <= 0) {
+					XUnmapWindow(dpy, handled[i].h[k]);
+					continue;
+				}
+				wc.x = x;
+				wc.y = y;
+				wc.width = w;
+				wc.height = h;
+				XConfigureWindow(dpy, handled[i].h[k], CWX|CWY|CWWidth|CWHeight|CWSibling|CWStackMode, &wc);
+				XMapWindow(dpy, handled[i].h[k]);
+			}
+			handled[i].shown = 1;
+		}
+}
+
+/* Drags the main split to follow the pointer, as dwindle and tile use mfact. */
+static void
+dragsplit(Monitor *m)
+{
+	int g = gaps ? gappx : 0, x0 = m->wx + g, w = m->ww - 2 * g;
+	Time lasttime = 0;
+	XEvent ev;
+	float f;
+
+	if (XGrabPointer(dpy, root, False, MOUSEMASK, GrabModeAsync, GrabModeAsync,
+		None, edgecursor(EdgeSplit), CurrentTime) != GrabSuccess)
+		return;
+	do {
+		XMaskEvent(dpy, MOUSEMASK|ExposureMask|SubstructureRedirectMask, &ev);
+		switch (ev.type) {
+		case ConfigureRequest:
+		case Expose:
+		case MapRequest:
+			handler[ev.type](&ev);
+			break;
+		case MotionNotify:
+		case ButtonRelease:   /* where it ends, though motion was skipped */
+			if (ev.type == MotionNotify && (ev.xmotion.time - lasttime) <= (1000 / refreshrate))
+				continue;
+			lasttime = ev.xmotion.time;
+			f = (float)(ev.xmotion.x_root - x0 - g / 2) / MAX(1, w - g);
+			m->mfact = MAX(0.05, MIN(0.95, f));   /* setmfact()'s range */
+			arrange(m);
+			break;
+		}
+	} while (ev.type != ButtonRelease);
+	XUngrabPointer(dpy, CurrentTime);
+	while (XCheckMaskEvent(dpy, EnterWindowMask, &ev));
+}
+
+/* Drags c's given edges, the opposite ones staying put. A tiled window
+ * becomes floating once pulled past snap, as with dwm's resizemouse(). */
+static void
+dragedges(Client *c, int edges)
+{
+	int ox = c->x, oy = c->y, ow = c->w, oh = c->h, px, py, x, y, w, h;
+	Time lasttime = 0;
+	Monitor *m;
+	XEvent ev;
+
+	if (!getrootptr(&px, &py))
+		return;
+	if (XGrabPointer(dpy, root, False, MOUSEMASK, GrabModeAsync, GrabModeAsync,
+		None, edgecursor(edges), CurrentTime) != GrabSuccess)
+		return;
+	do {
+		XMaskEvent(dpy, MOUSEMASK|ExposureMask|SubstructureRedirectMask, &ev);
+		switch (ev.type) {
+		case ConfigureRequest:
+		case Expose:
+		case MapRequest:
+			handler[ev.type](&ev);
+			break;
+		case MotionNotify:
+		case ButtonRelease:   /* where it ends, though motion was skipped */
+			if (ev.type == MotionNotify && (ev.xmotion.time - lasttime) <= (1000 / refreshrate))
+				continue;
+			lasttime = ev.xmotion.time;
+			w = ow + (edges & EdgeR ? ev.xmotion.x_root - px : edges & EdgeL ? px - ev.xmotion.x_root : 0);
+			h = oh + (edges & EdgeB ? ev.xmotion.y_root - py : edges & EdgeT ? py - ev.xmotion.y_root : 0);
+			w = MAX(w, 1);
+			h = MAX(h, 1);
+			if (!floatlike(c)) {
+				if (abs(w - ow) <= (int)snap && abs(h - oh) <= (int)snap)
+					break;
+				togglefloating(NULL);   /* c is selmon->sel: focused below */
+				ox = c->x;
+				oy = c->y;
+			}
+			x = ox;
+			y = oy;
+			applysizehints(c, &x, &y, &w, &h, 1);
+			x = edges & EdgeL ? ox + ow - w : ox;
+			y = edges & EdgeT ? oy + oh - h : oy;
+			if (x != c->x || y != c->y || w != c->w || h != c->h) {
+				resizeclient(c, x, y, w, h);
+				synchandles(0);
+			}
+			break;
+		}
+	} while (ev.type != ButtonRelease);
+	XUngrabPointer(dpy, CurrentTime);
+	while (XCheckMaskEvent(dpy, EnterWindowMask, &ev));
+	if ((m = recttomon(c->x, c->y, c->w, c->h)) != selmon) {
+		sendmon(c, m);
+		selmon = m;
+		focus(NULL);
+	}
+}
+
+/* Super + right drag: the edge or corner nearest the pointer. */
+static void
+resizeedge(const Arg *arg)
+{
+	Client *c = selmon->sel;
+	int px, py, e = 0, fx, fy;
+
+	if (!c || c->isfullscreen || !getrootptr(&px, &py))
+		return;
+	restack(selmon);
+	fx = 3 * (px - c->x) / MAX(1, WIDTH(c));   /* 0, 1 or 2: which third */
+	fy = 3 * (py - c->y) / MAX(1, HEIGHT(c));
+	e |= fx <= 0 ? EdgeL : fx >= 2 ? EdgeR : 0;
+	e |= fy <= 0 ? EdgeT : fy >= 2 ? EdgeB : 0;
+	if (!e)   /* the middle: the nearest corner */
+		e = (px < c->x + WIDTH(c) / 2 ? EdgeL : EdgeR) | (py < c->y + HEIGHT(c) / 2 ? EdgeT : EdgeB);
+	dragedges(c, e);
+}
+
+/* A left press in the gap next to an edge resizes from it. */
+static void
+edgebuttonpress(XEvent *e)
+{
+	XButtonPressedEvent *ev = &e->xbutton;
+	Client *c;
+	int edges;
+
+	if (ev->button == Button1 && !CLEANMASK(ev->state) &&
+	    ((edges = handleof(ev->window, &c)) ? c != NULL :
+	     ev->window == root && (c = edgeat(ev->x_root, ev->y_root, &edges)))) {
+		if (edges == EdgeSplit) {
+			dragsplit(c->mon);
+		} else {
+			if (c->mon != selmon) {
+				unfocus(selmon->sel, 1);
+				selmon = c->mon;
+			}
+			focus(c);
+			restack(selmon);
+			dragedges(c, edges);
+		}
+		return;
+	}
+	buttonpress(e);
+}
+
+/* Over the gaps, the pointer shows what a press would resize. */
+static void
+edgemotion(XEvent *e)
+{
+	static Cursor shown;
+	XMotionEvent *ev = &e->xmotion;
+	Cursor cur;
+	int edges = 0;
+
+	motionnotify(e);
+	if (ev->window != root)
+		return;
+	edgeat(ev->x_root, ev->y_root, &edges);
+	cur = edgecursor(edges);
+	if (cur != shown) {
+		XDefineCursor(dpy, root, cur);
+		shown = cur;
+	}
 }
 
 static void consolemaprequest(XEvent *e);
@@ -246,12 +889,14 @@ setuphooks(void)
 	handler[MapRequest] = consolemaprequest;
 	handler[ConfigureRequest] = overviewconfigurerequest;
 	handler[ClientMessage] = dockclientmessage;
+	handler[ButtonPress] = edgebuttonpress;
+	handler[MotionNotify] = edgemotion;
 	/* Every event that can add, drop or move a window, or change the tags in
 	 * view, is followed by ewmhevent()'s update; see below. Property changes
 	 * mark windows urgent, the first Expose is dwm's bar appearing at start,
 	 * and ConfigureNotify brings new bars when monitors change. */
 	static const int changes[] = { KeyPress, ButtonPress, MapRequest, UnmapNotify,
-		DestroyNotify, ClientMessage, PropertyNotify, Expose, ConfigureNotify };
+		DestroyNotify, ClientMessage, PropertyNotify, Expose, ConfigureNotify, ConfigureRequest };
 	unsigned int i;
 	for (i = 0; i < LENGTH(changes); i++) {
 		ewmhnext[changes[i]] = handler[changes[i]];
@@ -275,7 +920,7 @@ setuphooks(void)
  * adds dwm's own tag tricks: show a second tag alongside, or put a window on
  * two tags. */
 #define TAGKEYS(KEY,TAG) \
-	{ MODKEY,                KEY, view,       {.ui = 1 << TAG} }, \
+	{ MODKEY,                KEY, viewtag,    {.ui = 1 << TAG} }, \
 	{ MODKEY|SHIFT,          KEY, tagfollow,  {.ui = 1 << TAG} }, \
 	{ MODKEY|SHIFT|ALT,      KEY, tag,        {.ui = 1 << TAG} }, \
 	{ MODKEY|CTRL,           KEY, toggleview, {.ui = 1 << TAG} }, \
@@ -289,7 +934,7 @@ static void
 tagfollow(const Arg *arg)
 {
 	tag(arg);
-	view(arg);
+	viewtag(arg);
 }
 
 /* Goes to the next (+1) or previous (-1) tag, wrapping around. With several
@@ -304,7 +949,7 @@ shiftview(const Arg *arg)
 	while (shown && !(shown & 1u << i))
 		i++;
 	next.ui = 1u << ((i + n + arg->i) % n);
-	view(&next);
+	viewtag(&next);
 }
 
 /* Steps through the layouts above, wrapping around, like Omarchy's Super + L. */
@@ -657,31 +1302,90 @@ wmclientmessage(XClientMessageEvent *cme, Client *c)
 	return 0;
 }
 
+/* Two windows trade places: their turns in the tiling order (dwindle, tile,
+ * monocle and a zone's share all follow it) and their zones. Mission Control
+ * sends _DEVOS_SWAP to the root with the two windows, when one is dropped on
+ * the other. */
+static void
+swapzoneprop(Client *a, Client *b)
+{
+	long za, zb;
+
+	zoneatoms();
+	za = clientzone(a);
+	zb = clientzone(b);
+	if (zb >= 0)
+		XChangeProperty(dpy, a->win, zoneatom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&zb, 1);
+	else
+		XDeleteProperty(dpy, a->win, zoneatom);
+	if (za >= 0)
+		XChangeProperty(dpy, b->win, zoneatom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&za, 1);
+	else
+		XDeleteProperty(dpy, b->win, zoneatom);
+}
+
+static void
+swapclients(Client *a, Client *b)
+{
+	Client **pa, **pb, *t;
+
+	if (!a || !b || a == b || a->mon != b->mon)
+		return;
+	for (pa = &a->mon->clients; *pa && *pa != a; pa = &(*pa)->next);
+	for (pb = &a->mon->clients; *pb && *pb != b; pb = &(*pb)->next);
+	if (!*pa || !*pb)
+		return;
+	/* what points at each now points at the other, then they trade what
+	 * follows; this holds when they're next to each other too */
+	t = *pa;
+	*pa = *pb;
+	*pb = t;
+	t = a->next;
+	a->next = b->next;
+	b->next = t;
+	swapzoneprop(a, b);
+	arrange(a->mon);
+}
+
 /* Clicking a running app in the dock asks for its window. dwm only marks a
  * window urgent when asked, so apps can't steal focus; a request from a
  * taskbar (source 2) goes to the window's tag and focuses it instead. */
 static void
 dockclientmessage(XEvent *e)
 {
-	static Atom cycle, desktop;
+	static Atom cycle, desktop, setlt, swap;
 	XClientMessageEvent *cme = &e->xclient;
 	Client *c = wintoclient(cme->window);
 	Arg go;
 
-	/* The top bar: a tag to view, or the next layout. */
+	/* The top bar: a tag to view, or the next layout. Mission Control: a
+	 * layout by its place in layouts[]. */
 	if (!cycle) {
 		cycle = XInternAtom(dpy, "_DEVOS_CYCLE_LAYOUT", False);
 		desktop = XInternAtom(dpy, "_NET_CURRENT_DESKTOP", False);
+		setlt = XInternAtom(dpy, "_DEVOS_SET_LAYOUT", False);
+		swap = XInternAtom(dpy, "_DEVOS_SWAP", False);
+	}
+	if (cme->window == root && cme->message_type == swap) {
+		swapclients(wintoclient((Window)cme->data.l[0]), wintoclient((Window)cme->data.l[1]));
+		return;
 	}
 	if (cme->window == root && cme->message_type == cycle) {
 		go.i = cme->data.l[0] < 0 ? -1 : +1;
 		cyclelayout(&go);
 		return;
 	}
+	if (cme->window == root && cme->message_type == setlt) {
+		if (cme->data.l[0] >= 0 && cme->data.l[0] < (long)LENGTH(layouts)) {
+			go.v = &layouts[cme->data.l[0]];
+			setlayout(&go);
+		}
+		return;
+	}
 	if (cme->window == root && cme->message_type == desktop) {
 		if (cme->data.l[0] >= 0 && cme->data.l[0] < (long)LENGTH(tags)) {
 			go.ui = 1u << cme->data.l[0];
-			view(&go);
+			viewtag(&go);
 		}
 		return;
 	}
@@ -702,7 +1406,7 @@ dockclientmessage(XEvent *e)
 	}
 	if (!ISVISIBLE(c)) {
 		go.ui = c->tags;
-		view(&go);
+		viewtag(&go);
 	}
 	focus(c);
 	restack(selmon);
@@ -884,10 +1588,17 @@ syncbar(void)
 static void
 ewmhevent(XEvent *e)
 {
+	Client *hc;
+
 	if (ewmhnext[e->type])
 		ewmhnext[e->type](e);
+	synctaglayout();
 	syncewmh();
 	syncbar();
+	/* the handles' own moves come back as ConfigureNotify: not again */
+	if (e->type == ConfigureNotify && handleof(e->xconfigure.window, &hc))
+		return;
+	synchandles(e->type != PropertyNotify && e->type != Expose);
 }
 
 /* Web apps (devos-webapp's --app windows, whose instance is the site, and
@@ -1072,8 +1783,8 @@ static const Key keys[] = {
 	/* Tags */
 	{ MODKEY,                    XK_Tab,                   shiftview,        {.i = +1} },
 	{ MODKEY|SHIFT,              XK_Tab,                   shiftview,        {.i = -1} },
-	{ MODKEY|CTRL,               XK_Tab,                   view,             {0} }, /* former tag */
-	{ MODKEY,                    XK_0,                     view,             {.ui = ~0} }, /* every tag */
+	{ MODKEY|CTRL,               XK_Tab,                   viewtag,          {0} }, /* former tag */
+	{ MODKEY,                    XK_0,                     viewtag,          {.ui = ~0} }, /* every tag */
 	{ MODKEY|SHIFT,              XK_0,                     tag,              {.ui = ~0} }, /* window on every tag */
 	TAGKEYS(                     XK_1,                     0)
 	TAGKEYS(                     XK_2,                     1)
@@ -1202,7 +1913,7 @@ static const Button buttons[] = {
 	{ ClkStatusText,        0,              Button1,        statusclick,    {0} },
 	{ ClkClientWin,         MODKEY,         Button1,        movemouse,      {0} },
 	{ ClkClientWin,         MODKEY,         Button2,        togglefloating, {0} },
-	{ ClkClientWin,         MODKEY,         Button3,        resizemouse,    {0} },
+	{ ClkClientWin,         MODKEY,         Button3,        resizeedge,     {0} }, /* the nearest edge or corner */
 	{ ClkTagBar,            0,              Button1,        view,           {0} },
 	{ ClkTagBar,            0,              Button3,        toggleview,     {0} },
 	{ ClkTagBar,            MODKEY,         Button1,        tag,            {0} },

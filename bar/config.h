@@ -26,6 +26,7 @@ static const struct { const char *symbol, *glyph; } layoutglyphs[] = {
 	{ "[@]", "\U000f14fb" }, /* tiling */
 	{ "[]=", "\U000f14fb" },
 	{ "[M]", "\U000f0293" }, /* monocle */
+	{ "[#]", "\U000f056e" }, /* zones, drawn in Mission Control */
 	{ "><>", "\U000f0536" }, /* floating */
 };
 
