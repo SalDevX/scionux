@@ -960,6 +960,17 @@ waited(gpointer data)
 
 /* ------------------------------------------------------------------ Wayland */
 
+/* the players, from the runtime folder's media */
+static gboolean
+runchanged(int fd, GIOCondition cond, gpointer data)
+{
+	if (dv_runchanged(fd, "media")) {
+		dv_runmedia(&media);
+		redraw();
+	}
+	return G_SOURCE_CONTINUE;
+}
+
 static void
 wconfigure(DvWsurface *s, int w, int h, void *data)
 {
@@ -1010,12 +1021,17 @@ winput(const DvWinput *e, void *data)
 static int
 wmain(void)
 {
+	int fd;
+
 	ox = oy = DV_POPUPBORDER + DV_POPUPPAD;
 	cw = width - 2 * ox;
 	winh = 100;
 	dv_winput(wl, winput, NULL);
 	dv_wwatch(wl);
 	wsurf = dv_wpanel(wl, "devos-audio", wconfigure, NULL);
+	dv_runmedia(&media);
+	if ((fd = dv_runwatch()) >= 0)
+		g_unix_fd_add(fd, G_IO_IN, runchanged, NULL);
 	g_unix_signal_add(SIGTERM, stop, NULL);
 	g_unix_signal_add(SIGINT, stop, NULL);
 	g_main_loop_run(g_main_loop_new(NULL, FALSE));
@@ -1045,7 +1061,6 @@ main(int argc, char *argv[])
 		}
 	}
 	if (getenv("WAYLAND_DISPLAY")) {
-		/* what's playing comes from the X media daemon: none here yet */
 		if (!(wl = dv_wopen())) {
 			fputs("devos-audio: can't open the Wayland display\n", stderr);
 			return 1;
