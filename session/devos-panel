@@ -25,7 +25,9 @@ if [[ -z $kind || -z ${panels[$kind]:-} ]]; then
   echo "usage: devos-panel audio|network|bluetooth|power|calendar|display|agents|media|elsewhen [x]" >&2
   exit 1
 fi
-pidfile=${XDG_RUNTIME_DIR:-/tmp}/devos-panel.pid
+# one a display under Wayland, so a nested or test compositor's panel never
+# closes the session's
+pidfile=${XDG_RUNTIME_DIR:-/tmp}/devos-panel${WAYLAND_DISPLAY:+-$WAYLAND_DISPLAY}.pid
 
 # the one open, if it's still the panel the file names
 if read -r pid open 2>/dev/null <"$pidfile" && [[ -n ${panels[$open]:-} ]] \
