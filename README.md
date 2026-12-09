@@ -8,7 +8,7 @@ A tiling session for DevOS on the MacBook, modelled on Omarchy's hotkeys, themes
 | `dwl/` | dwl v0.9, cloned by `tools/fetch-upstream`, for the Wayland session. Our changes live in `config.h` (a link to `wm/dwl/config.h`), plus one line in `dwl.c` (`setuptheme`) and XWayland in `config.mk`, applied from `wm/dwl/devos.patch` |
 | `wm/` | Our changes to dwm and dwl, kept here because their folders are other people's repositories |
 | `lib/` | libdevos, what the C programs share: the theme, drawing helpers, Omarchy's easing, the icon theme, pictures (JPEG, WebP and PNG, read by their first bytes), what's playing as the media daemon publishes it, Omarchy's panel controls (buttons, switch, text field, tooltip), and the X11 window, grab and monitor code. Linked into each statically |
-| `bar/` | The dwm session's top bar, Omarchy's bar in C; its layout and glyphs are in `bar/config.h` |
+| `bar/` | The top bar, Omarchy's bar in C, for both sessions (a layer surface under dwl, in place of dwlb); its layout and glyphs are in `bar/config.h` |
 | `dock/` | The dwm session's dock and app grid, Omarchy's, in C; their sizes and pins are in `dock/config.h` |
 | `lock/` | The lock screen, Omarchy's, in C, for both sessions (ext-session-lock under dwl); its sizes and text are in `lock/config.h` |
 | `menu/` | The dwm session's menus and launcher, Omarchy's select menu in C, in place of dmenu; its sizes are in `menu/config.h` |
