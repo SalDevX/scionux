@@ -651,6 +651,9 @@ keypress(XKeyEvent *e)
 	KeySym sym = XLookupKeysym(e, 0);
 	int dx = 0;
 
+	if (dv_xlevelkey(e))
+		return;
+
 	switch (sym) {
 	case XK_Escape:
 		quit();

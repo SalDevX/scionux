@@ -1710,6 +1710,9 @@ keypress(XKeyEvent *e)
 	Note *n = findnote(keyid), *list[MAXNOTES];
 	int len, at, count;
 
+	if (dv_xlevelkey(e))
+		return;
+
 	if (!keyboard || !n)
 		return;
 	len = XLookupString(e, text, sizeof text - 1, &ks, NULL);

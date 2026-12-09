@@ -602,6 +602,9 @@ keypress(XKeyEvent *e)
 {
 	KeySym sym = XLookupKeysym(e, 0);
 
+	if (dv_xlevelkey(e))
+		return;
+
 	switch (sym) {
 	case XK_Escape: quit(); return;
 	case XK_space: case XK_Return: case XK_KP_Enter: case XK_p: send("playPause", NULL); break;

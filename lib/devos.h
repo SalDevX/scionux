@@ -283,6 +283,10 @@ int dv_xgrab(Display *dpy, Window win, unsigned int pointermask, Cursor cursor);
 unsigned int dv_xwatch(Display *dpy, void (*fn)(XEvent *ev, void *data), void *data);
 /* the root's _DEVOS_MEDIA, read into m; returns the players' count */
 int dv_xmedia(Display *dpy, Window root, DvMedia *m);
+/* The volume, mute, brightness and keyboard light keys, run as dwm runs them
+ * (dwm/config.h), for a program holding the keyboard, which dwm then doesn't
+ * see. Call it first on each KeyPress; returns 1 when the key was one. */
+int dv_xlevelkey(XKeyEvent *e);
 
 #endif /* _X11_XLIB_H_ */
 

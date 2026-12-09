@@ -1524,6 +1524,9 @@ keypress(XKeyEvent *e)
 	int len = XLookupString(e, text, sizeof text - 1, &sym, NULL);
 	int busy = net.action == ACT_CONNECT && !strcmp(net.actionssid, promptssid);
 
+	if (dv_xlevelkey(e))
+		return;
+
 	text[len > 0 ? len : 0] = '\0';
 	if (qrstate != QR_OFF) {
 		if (sym == XK_Escape)

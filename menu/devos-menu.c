@@ -723,6 +723,9 @@ keypress(XKeyEvent *e)
 	Status status;
 	int n, page = listh / rowheight > 1 ? listh / rowheight - 1 : 1;
 
+	if (dv_xlevelkey(e))
+		return;
+
 	if (grid)
 		page = (listh / cellsize > 1 ? listh / cellsize : 1) * columns();
 

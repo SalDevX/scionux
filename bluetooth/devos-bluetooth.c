@@ -930,6 +930,9 @@ keypress(XKeyEvent *e)
 	int dx = 0, dy = 0;
 	Row *r;
 
+	if (dv_xlevelkey(e))
+		return;
+
 	switch (sym) {
 	case XK_Escape:
 		quit();

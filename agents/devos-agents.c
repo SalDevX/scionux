@@ -2510,6 +2510,9 @@ keypress(XKeyEvent *e)
 	char text[8];
 	int len = XLookupString(e, text, sizeof text - 1, &sym, NULL);
 
+	if (dv_xlevelkey(e))
+		return;
+
 	text[len > 0 ? len : 0] = '\0';
 	if (adding && (addstage == ADD_NAME || (signingin() && addneedspaste))) {
 		fieldkey(sym, text, len, e->state);

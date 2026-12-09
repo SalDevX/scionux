@@ -1020,6 +1020,11 @@ keypress(XKeyEvent *e)
 	int ctrl = e->state & ControlMask, dx = 0, dy = 0;
 	Disp *d = current();
 
+	if (!((sym == XF86XK_MonBrightnessUp || sym == XF86XK_MonBrightnessDown)
+	      && !(e->state & (ShiftMask | ControlMask | Mod1Mask | Mod4Mask)))
+	    && dv_xlevelkey(e))
+		return;
+
 	if (*rotname) {
 		switch (sym) {
 		case XK_Escape: *rotname = '\0'; break;

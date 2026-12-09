@@ -61,12 +61,15 @@ if [[ $action == mute-toggle ]]; then
     icon=volume-high
   fi
 elif [[ $action =~ ^([+-])([0-9]+)$ ]]; then
+  # kept before read_volume, whose own matching replaces BASH_REMATCH
+  sign=${BASH_REMATCH[1]}
+  step=$(( 10#${BASH_REMATCH[2]} ))
   read_volume || exit 1
-  if [[ ${BASH_REMATCH[1]} == + ]]; then
-    next=$(( percent + BASH_REMATCH[2] ))
+  if [[ $sign == + ]]; then
+    next=$(( percent + step ))
     (( next <= 100 )) || next=100
   else
-    next=$(( percent - BASH_REMATCH[2] ))
+    next=$(( percent - step ))
     (( next >= 0 )) || next=0
   fi
   if (( peak == 0 || ${#channel_volumes[@]} > 31 )); then

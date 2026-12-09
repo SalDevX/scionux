@@ -1341,6 +1341,9 @@ key(XKeyEvent *e)
 {
 	KeySym ks = XLookupKeysym(e, 0);
 
+	if (dv_xlevelkey(e))
+		return;
+
 	if (closing)
 		return;
 	if (ks == XK_Escape || ks == XF86XK_LaunchA || ks == XK_F3) {

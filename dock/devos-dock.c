@@ -2190,6 +2190,9 @@ gridkey(XKeyEvent *ke)
 	size_t len = strlen(gridfilter);
 	unsigned char c;
 
+	if (dv_xlevelkey(ke))
+		return;
+
 	/* The grid holds the keyboard, so dwm never sees its keys while it's
 	 * open: Super + Alt + Space, which opened it, closes it, and Super + Space
 	 * goes on to the launcher, as it would without the grid. */

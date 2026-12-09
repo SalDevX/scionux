@@ -736,6 +736,9 @@ keypress(XKeyEvent *e)
 	Status status;
 	int n;
 
+	if (dv_xlevelkey(e))
+		return;
+
 	if (xic)
 		n = Xutf8LookupString(xic, e, buf, sizeof buf - 1, &ks, &status);
 	else

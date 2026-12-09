@@ -1,7 +1,9 @@
 /* libdevos: the X11 half. The only part that knows about X. */
 #include <stdio.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
+#include <X11/XF86keysym.h>
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -194,4 +196,58 @@ dv_xmedia(Display *dpy, Window root, DvMedia *m)
 	n = dv_mediaparse((char *)data, m);
 	XFree(data);
 	return n;
+}
+
+/* dwm's table for these keys (dwm/config.h): Shift goes to the end of the
+ * range, Alt takes a smaller step, Ctrl with the screen keys is the keyboard
+ * light. Keep the two in step. */
+static const struct {
+	unsigned int mods;
+	KeySym sym;
+	const char *argv[4];
+} levelkeys[] = {
+	{ 0,           XF86XK_AudioRaiseVolume,  { "devos-volume", "+5" } },
+	{ 0,           XF86XK_AudioLowerVolume,  { "devos-volume", "-5" } },
+	{ Mod1Mask,    XF86XK_AudioRaiseVolume,  { "devos-volume", "+1" } },
+	{ Mod1Mask,    XF86XK_AudioLowerVolume,  { "devos-volume", "-1" } },
+	{ 0,           XF86XK_AudioMute,         { "devos-volume", "mute-toggle" } },
+	{ 0,           XF86XK_AudioMicMute,      { "devos-mic-mute" } },
+	{ 0,           XF86XK_MonBrightnessUp,   { "devos-brightness", "display", "5%+" } },
+	{ 0,           XF86XK_MonBrightnessDown, { "devos-brightness", "display", "5%-" } },
+	{ ShiftMask,   XF86XK_MonBrightnessUp,   { "devos-brightness", "display", "100%" } },
+	{ ShiftMask,   XF86XK_MonBrightnessDown, { "devos-brightness", "display", "1%" } },
+	{ Mod1Mask,    XF86XK_MonBrightnessUp,   { "devos-brightness", "display", "1%+" } },
+	{ Mod1Mask,    XF86XK_MonBrightnessDown, { "devos-brightness", "display", "1%-" } },
+	{ 0,           XF86XK_KbdBrightnessUp,   { "devos-brightness", "keyboard", "10%+" } },
+	{ 0,           XF86XK_KbdBrightnessDown, { "devos-brightness", "keyboard", "10%-" } },
+	{ ControlMask, XF86XK_MonBrightnessUp,   { "devos-brightness", "keyboard", "10%+" } },
+	{ ControlMask, XF86XK_MonBrightnessDown, { "devos-brightness", "keyboard", "10%-" } },
+};
+
+int
+dv_xlevelkey(XKeyEvent *e)
+{
+	KeySym sym = XLookupKeysym(e, 0);
+	unsigned int mods = e->state & (ShiftMask | ControlMask | Mod1Mask | Mod4Mask);
+	size_t i;
+	pid_t pid;
+
+	for (i = 0; i < sizeof levelkeys / sizeof *levelkeys; i++)
+		if (levelkeys[i].sym == sym && levelkeys[i].mods == mods)
+			break;
+	if (i == sizeof levelkeys / sizeof *levelkeys)
+		return 0;
+	/* twice, so the command is nobody's child to reap and outlives us */
+	if ((pid = fork()) == 0) {
+		close(ConnectionNumber(e->display));
+		setsid();
+		if (fork() == 0) {
+			execvp(levelkeys[i].argv[0], (char **)levelkeys[i].argv);
+			_exit(127);
+		}
+		_exit(0);
+	}
+	if (pid > 0)
+		waitpid(pid, NULL, 0);
+	return 1;
 }

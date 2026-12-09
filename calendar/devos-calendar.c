@@ -699,6 +699,9 @@ keypress(XKeyEvent *e)
 	KeySym sym;
 	int len = XLookupString(e, text, sizeof text - 1, &sym, NULL);
 
+	if (dv_xlevelkey(e))
+		return;
+
 	text[len > 0 ? len : 0] = '\0';
 	if (editing) {
 		editkey(sym, text);
