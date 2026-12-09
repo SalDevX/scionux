@@ -22,8 +22,27 @@ exec >"$state/dwm.log" 2>&1
 # screen at the size Xfce uses on it, rather than the panel's native
 # 2880x1800, so text is the size you're used to. The output is eDP-1 with the
 # modesetting driver and eDP1 with xf86-video-intel.
+#
+# A display already there is left alone, also at a rate within 0.1 Hz of the
+# saved one: X starts the built-in screen at the saved mode by name
+# (install.sh's xorg.conf.d file), and 1920x1200 comes at 59.88 and 59.95
+# Hz; a change only for that would blank the screen for a second.
+already() { # output mode rate rotate x y
+  local line cur pos rot active
+  line=$(grep -A99 "^$1 connected" <<<"$current" | sed -n '1p')
+  [[ $line =~ \ ([0-9]+x[0-9]+)\+(-?[0-9]+)\+(-?[0-9]+)\ (normal|left|right|inverted)?\ ?\( ]] || return 1
+  cur=${BASH_REMATCH[1]} pos="${BASH_REMATCH[2]} ${BASH_REMATCH[3]}" rot=${BASH_REMATCH[4]:-normal}
+  # turned on its side, the screen's size is the mode's the other way round
+  [[ $rot == left || $rot == right ]] && cur="${cur#*x}x${cur%x*}"
+  [[ $cur == "$2" && $pos == "$5 $6" && $rot == "$4" ]] || return 1
+  active=$(awk -v o="$1" '$1 == o { on = 1; next } /^[^ ]/ { on = 0 }
+    on && /\*/ { for (i = 2; i <= NF; i++) if ($i ~ /\*/) { gsub(/[*+]/, "", $i); print $i } }' <<<"$current")
+  [[ -n $active ]] && awk -v a="$active" -v b="$3" 'BEGIN { d = a - b; exit !(d < 0.1 && d > -0.1) }'
+}
 if [[ -s $state/displays ]]; then
+  current=$(xrandr --current 2>/dev/null)
   while read -r output mode rate rotate x y; do
+    already "$output" "$mode" "$rate" "$rotate" "$x" "$y" && continue
     xrandr --output "$output" --mode "$mode" --rate "$rate" --rotate "$rotate" --pos "${x}x${y}" 2>/dev/null
   done <"$state/displays"
 else
