@@ -17,7 +17,16 @@
  * draws the glyph in the urgent colour, as Omarchy lights its icons);
  * clicking them runs
  * devos-bar-action <module> <button>. Nothing is polled: it sleeps until X,
- * devos-bar-status or the next minute has something to say. */
+ * devos-bar-status or the next minute has something to say.
+ *
+ * Under dwl (WAYLAND_DISPLAY set) it is a layer surface across the top,
+ * keeping its height free as dwm's gap. dwl's state comes from the runtime
+ * folder's "bar" (devos-dwl-startup writes it from dwl's status lines: the
+ * five numbers of _DEVOS_BAR_STATE, then the layout's symbol), requests go
+ * to dwl as lines in the folder's "request" FIFO (wm/dwl/config.h), and the
+ * theme is reread when ~/.local/state/devos/theme.name changes. No tray and
+ * no media there yet; a fullscreen window covers the bar rather than
+ * hiding it, so the windows don't move. */
 
 #define _GNU_SOURCE
 #include <ctype.h>
@@ -26,10 +35,12 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <math.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/select.h>
 #include <time.h>
 #include <unistd.h>
@@ -113,6 +124,14 @@ static double scrollstart;   /* when the scroll's pass began; 0 while still */
 static cairo_surface_t *labelpic; /* the label drawn once, which a frame copies */
 static int scrollat;         /* the label's offset last drawn */
 
+/* Wayland: the bar's layer surface, the picture it's drawn into (surface,
+ * copied to a buffer to show), and the descriptors followed */
+static DvWl *wl;
+static DvWsurface *wsurf;
+static int wpending;          /* a frame waiting for a free buffer */
+static double wremake;        /* when to ask for a surface again, its output gone */
+static int runfd = -1, themefd = -1;
+
 static pid_t statuspid;
 static int statusfd = -1;
 static char statusbuf[4096];
@@ -178,6 +197,24 @@ getprop(Window w, Atom a, Atom type, unsigned long *n)
 	return data;
 }
 
+/* dwl's state, from the runtime folder's "bar". */
+static void
+wreadstate(void)
+{
+	char buf[256], *nl;
+	long v[BarLast];
+	int i;
+
+	if (dv_runread("bar", buf, sizeof buf) < 0)
+		return;
+	if (sscanf(buf, "%ld %ld %ld %ld %ld", &v[0], &v[1], &v[2], &v[3], &v[4]) == BarLast)
+		for (i = 0; i < BarLast; i++)
+			state[i] = v[i];
+	if ((nl = strchr(buf, '\n')))
+		snprintf(layout, sizeof layout, "%.*s", (int)strcspn(nl + 1, "\n"), nl + 1);
+	needdraw = 1;
+}
+
 static void
 readstate(void)
 {
@@ -185,6 +222,10 @@ readstate(void)
 	long *v;
 	char *s;
 
+	if (wl) {
+		wreadstate();
+		return;
+	}
 	if ((v = (long *)getprop(root, atom[DevosBarState], XA_CARDINAL, &n))) {
 		for (i = 0; i < n && i < BarLast; i++)
 			state[i] = v[i];
@@ -222,6 +263,31 @@ sendroot(Atom type, long data)
 	ev.xclient.data.l[0] = data;
 	ev.xclient.data.l[1] = CurrentTime;
 	XSendEvent(dpy, root, False, SubstructureNotifyMask | SubstructureRedirectMask, &ev);
+}
+
+/* Asks the window manager: dwm with a client message to the root, dwl with
+ * a line in its request FIFO ("view <tag>", "layout <+1|-1>"). */
+static void
+askwm(const char *what, Atom type, long data)
+{
+	char path[PATH_MAX], line[64];
+	const char *dir;
+	int fd, n;
+
+	if (!wl) {
+		sendroot(type, data);
+		return;
+	}
+	if (!(dir = dv_rundir()))
+		return;
+	snprintf(path, sizeof path, "%s/request", dir);
+	n = snprintf(line, sizeof line, "%s %ld\n", what, data);
+	/* Non-blocking: with no dwl reading, the open fails rather than waits. */
+	if ((fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC)) < 0)
+		return;
+	if (write(fd, line, n) < 0)
+		perror("devos-bar: request");
+	close(fd);
 }
 
 /* The active player, from the root's _DEVOS_MEDIA: shown once it has a
@@ -701,6 +767,26 @@ drawlabel(cairo_t *cr, int offset)
 	scrollat = offset;
 }
 
+/* Wayland: the picture drawn, copied into a free buffer and shown. */
+static void
+wshow(void)
+{
+	cairo_surface_t *buf;
+	cairo_t *cr;
+
+	if (!wsurf || !(buf = dv_wbuffer(wsurf))) {
+		wpending = 1; /* shown once the compositor lets a buffer go */
+		return;
+	}
+	cr = cairo_create(buf);
+	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_surface(cr, surface, 0, 0);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	dv_wpresent(wsurf);
+	wpending = 0;
+}
+
 /* Moves the scroll on a pixel when it's due; the time to the next one, or
  * -1 while it's still. */
 static double
@@ -726,6 +812,8 @@ tickscroll(void)
 		drawlabel(cr, at);
 		cairo_destroy(cr);
 		cairo_surface_flush(surface);
+		if (wl)
+			wshow();
 	}
 	return MAX(1.0, passms() / (mediaclipw + medialabelpx));
 }
@@ -854,7 +942,7 @@ draw(void)
 	trayx0 = x;
 	if (n)
 		addregion(trayx0, trayx1, RegTray, 0);
-	for (i = 0, x = trayx0 + 4; i < ntray; i++) {
+	for (i = 0, x = trayx0 + 4; !wl && i < ntray; i++) {
 		if (!tray[i].mapped || (traydrawer && !trayopen)) {
 			XUnmapWindow(dpy, tray[i].wrap);
 			continue;
@@ -870,6 +958,8 @@ draw(void)
 	cairo_destroy(cr);
 	cairo_surface_flush(surface);
 	needdraw = 0;
+	if (wl)
+		wshow();
 }
 
 /* Shown unless dwm's bar is off (Super + Ctrl + B) or a fullscreen window is
@@ -879,6 +969,8 @@ place(void)
 {
 	int show = state[BarOn] && !state[BarFullscreen];
 
+	if (wl)
+		return; /* shown once configured; dwl draws fullscreen over it */
 	if (show != mapped) {
 		mapped = show;
 		if (show) {
@@ -914,7 +1006,7 @@ steptag(int dir)
 	for (i = 1; i <= ntags; i++) {
 		t = ((cur + dir * i) % ntags + ntags) % ntags;
 		if (tagshown(t)) {
-			sendroot(atom[NetCurrentDesktop], t);
+			askwm("view", atom[NetCurrentDesktop], t);
 			return;
 		}
 	}
@@ -937,9 +1029,9 @@ click(int x, unsigned int button)
 		if (button == 4 || button == 5)
 			steptag(button == 4 ? -1 : +1);
 		else if (only && (button == 1 || button == 3))
-			sendroot(atom[DevosCycleLayout], button == 1 ? +1 : -1);
+			askwm("layout", atom[DevosCycleLayout], button == 1 ? +1 : -1);
 		else if (button == 1)
-			sendroot(atom[NetCurrentDesktop], r->arg);
+			askwm("view", atom[NetCurrentDesktop], r->arg);
 		break;
 	case RegClock:
 		if (button == 3) {
@@ -1067,21 +1159,12 @@ handle(XEvent *ev)
 
 /* --------------------------------------------------------------------- main */
 
+/* What both sessions set up: signals, fonts, modules. */
 static void
-setup(void)
+common(void)
 {
-	long noshadow = 0;
 	unsigned int i;
 	struct sigaction sa = { 0 };
-
-	screen = DefaultScreen(dpy);
-	root = RootWindow(dpy, screen);
-	sw = DisplayWidth(dpy, screen);
-	for (i = 0; i < AtomLast; i++)
-		atom[i] = XInternAtom(dpy, atomnames[i], False);
-	XSetErrorHandler(xerror);
-	XSetIOErrorHandler(xioerror);
-	fcntl(ConnectionNumber(dpy), F_SETFD, FD_CLOEXEC);
 
 	sa.sa_handler = quit;
 	sigaction(SIGTERM, &sa, NULL);
@@ -1091,14 +1174,6 @@ setup(void)
 	signal(SIGPIPE, SIG_IGN);
 
 	dv_themedefaults(&theme);
-	dv_xvisual(dpy, screen, &vis);
-	barwin = dv_xpopup(dpy, screen, &vis, 0, 0, sw, barheight, "devos-bar", "DOCK");
-	XSelectInput(dpy, barwin, ExposureMask | ButtonPressMask | PointerMotionMask | EnterWindowMask
-		| LeaveWindowMask);
-	XChangeProperty(dpy, barwin, atom[ComptonShadow], XA_CARDINAL, 32, PropModeReplace,
-		(unsigned char *)&noshadow, 1);
-	surface = cairo_xlib_surface_create(dpy, barwin, vis.visual, sw, barheight);
-
 	textfont = pango_font_description_from_string(font);
 	pango_font_description_set_absolute_size(textfont, textsize * PANGO_SCALE);
 	glyphfont = pango_font_description_from_string(font);
@@ -1111,6 +1186,31 @@ setup(void)
 	loadplugins();
 	sa.sa_handler = wantreload;
 	sigaction(SIGUSR1, &sa, NULL);
+}
+
+static void
+setup(void)
+{
+	long noshadow = 0;
+	unsigned int i;
+
+	screen = DefaultScreen(dpy);
+	root = RootWindow(dpy, screen);
+	sw = DisplayWidth(dpy, screen);
+	for (i = 0; i < AtomLast; i++)
+		atom[i] = XInternAtom(dpy, atomnames[i], False);
+	XSetErrorHandler(xerror);
+	XSetIOErrorHandler(xioerror);
+	fcntl(ConnectionNumber(dpy), F_SETFD, FD_CLOEXEC);
+
+	common();
+	dv_xvisual(dpy, screen, &vis);
+	barwin = dv_xpopup(dpy, screen, &vis, 0, 0, sw, barheight, "devos-bar", "DOCK");
+	XSelectInput(dpy, barwin, ExposureMask | ButtonPressMask | PointerMotionMask | EnterWindowMask
+		| LeaveWindowMask);
+	XChangeProperty(dpy, barwin, atom[ComptonShadow], XA_CARDINAL, 32, PropModeReplace,
+		(unsigned char *)&noshadow, 1);
+	surface = cairo_xlib_surface_create(dpy, barwin, vis.visual, sw, barheight);
 
 	XSelectInput(dpy, root, PropertyChangeMask | StructureNotifyMask);
 	loadcolors();
@@ -1121,20 +1221,202 @@ setup(void)
 	startstatus();
 }
 
+/* What's due between waits, on either session: the drawer, a reload, the
+ * status restarted, the minute, the scroll, a draw. The time to sleep, in ms. */
+static double
+step(void)
+{
+	static time_t minute;
+	struct timespec ts;
+	double wake, t, scrollwake;
+
+	t = now();
+	if (trayclose && t >= trayclose) {
+		trayclose = 0;
+		settrayopen(0);
+	}
+	if (reloadwanted) {
+		/* new plugins: read them, and start the status (and theirs) again */
+		reloadwanted = 0;
+		loadplugins();
+		if (statuspid) {
+			kill(-statuspid, SIGTERM);
+			statuspid = 0;
+		}
+		if (statusfd >= 0) {
+			close(statusfd);
+			statusfd = -1;
+		}
+		startstatus();
+		needdraw = 1;
+	}
+	if (!statuspid && statusrestart && t >= statusrestart)
+		startstatus();
+	clock_gettime(CLOCK_REALTIME, &ts);
+	if (ts.tv_sec / 60 != minute) {
+		minute = ts.tv_sec / 60;
+		needdraw = 1;
+	}
+	scrollwake = tickscroll();
+	if (needdraw && mapped > 0)
+		draw();
+
+	/* Sleep until the next minute, or sooner for the drawer or a restart. */
+	wake = (60 - ts.tv_sec % 60) * 1000.0 - ts.tv_nsec / 1e6 + 5;
+	if (trayclose && trayclose - t < wake)
+		wake = trayclose - t;
+	if (!statuspid && statusrestart && statusrestart - t < wake)
+		wake = statusrestart - t;
+	if (scrollwake >= 0 && scrollwake < wake)
+		wake = scrollwake;
+return wake;
+}
+
+/* ------------------------------------------------------------------ Wayland */
+
+static void wmake(void);
+
+/* The size to draw at; 0 by 0 when the output went away, and a surface is
+ * asked for again a second later, on whichever output there is then. */
+static void
+wconfigure(DvWsurface *s, int w, int h, void *data)
+{
+	(void)s;
+	(void)data;
+	if (!w || !h) {
+		dv_wdestroy(wsurf);
+		wsurf = NULL;
+		mapped = 0;
+		wremake = now() + 1000;
+		return;
+	}
+	if (!surface || w != sw || h != cairo_image_surface_get_height(surface)) {
+		if (surface)
+			cairo_surface_destroy(surface);
+		surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+		sw = w;
+	}
+	mapped = 1;
+	needdraw = 1;
+}
+
+static void
+wmake(void)
+{
+	wremake = 0;
+	wsurf = dv_wlayer(wl, DV_WTOP, DV_WANCHORTOP | DV_WANCHORLEFT | DV_WANCHORRIGHT, 0, barheight,
+		"devos-bar", wconfigure, NULL);
+	dv_wexclusive(wsurf, barheight);
+	dv_wcommit(wsurf);
+}
+
+static void
+winput(const DvWinput *e, void *data)
+{
+	(void)data;
+	switch (e->type) {
+	case DV_WPRESS:
+		click((int)e->x, e->button);
+		break;
+	case DV_WENTER:
+	case DV_WMOTION:
+		pointer((int)e->x, 1);
+		break;
+	case DV_WLEAVE:
+		pointer(0, 0);
+		break;
+	}
+}
+
+/* The theme's name changing, in ~/.local/state/devos (devos-theme writes it
+ * last, after the theme it names is in place, as dwl waits for it). */
+static int
+watchtheme(void)
+{
+	const char *home = getenv("HOME");
+	char path[PATH_MAX];
+	int fd;
+
+	if (!home || (fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC)) < 0)
+		return -1;
+	snprintf(path, sizeof path, "%s/.local/state/devos", home);
+	if (inotify_add_watch(fd, path, IN_MOVED_TO | IN_CLOSE_WRITE) < 0) {
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+
+static int
+wmain(void)
+{
+	struct pollfd p[3];
+	double wake;
+	int n, lockfd;
+
+	if ((lockfd = dv_runlock("bar")) < 0) {
+		fputs("devos-bar: already running\n", stderr);
+		return 0;
+	}
+	(void)lockfd; /* held while the bar runs */
+	common();
+	dv_winput(wl, winput, NULL);
+	runfd = dv_runwatch();
+	themefd = watchtheme();
+	loadcolors();
+	wreadstate();
+	wmake();
+	startstatus();
+
+	for (;;) {
+		if (wremake && now() >= wremake)
+			wmake();
+		wake = step();
+		if (wpending && !needdraw)
+			wshow();
+		if (wremake && wremake - now() < wake)
+			wake = MAX(0, wremake - now());
+		n = 0;
+		if (statusfd >= 0)
+			p[n++] = (struct pollfd){ .fd = statusfd, .events = POLLIN };
+		if (runfd >= 0)
+			p[n++] = (struct pollfd){ .fd = runfd, .events = POLLIN };
+		if (themefd >= 0)
+			p[n++] = (struct pollfd){ .fd = themefd, .events = POLLIN };
+		if (dv_wpoll(wl, p, n, wake < 0 ? 0 : (int)ceil(wake)) < 0)
+			quit(0); /* the compositor has gone */
+		for (n--; n >= 0; n--) {
+			if (!(p[n].revents & (POLLIN | POLLHUP)))
+				continue;
+			if (p[n].fd == statusfd)
+				readstatus();
+			else if (p[n].fd == runfd && dv_runchanged(runfd, "bar"))
+				wreadstate();
+			else if (p[n].fd == themefd && dv_runchanged(themefd, "theme.name"))
+				loadcolors();
+		}
+	}
+}
+
 int
 main(int argc, char *argv[])
 {
 	struct timeval tv;
-	struct timespec ts;
 	fd_set fds;
 	int xfd, maxfd;
-	double wake, t, scrollwake;
-	time_t minute = 0;
+	double wake;
 	XEvent ev;
 
 	if (argc > 1) {
 		fprintf(stderr, "usage: devos-bar\n");
 		return 1;
+	}
+	if (getenv("WAYLAND_DISPLAY")) {
+		if (!(wl = dv_wopen())) {
+			fprintf(stderr, "devos-bar: cannot open the Wayland display\n");
+			return 1;
+		}
+		return wmain();
 	}
 	if (!(dpy = XOpenDisplay(NULL))) {
 		fprintf(stderr, "devos-bar: cannot open display\n");
@@ -1148,46 +1430,8 @@ main(int argc, char *argv[])
 			XNextEvent(dpy, &ev);
 			handle(&ev);
 		}
-		t = now();
-		if (trayclose && t >= trayclose) {
-			trayclose = 0;
-			settrayopen(0);
-		}
-		if (reloadwanted) {
-			/* new plugins: read them, and start the status (and theirs) again */
-			reloadwanted = 0;
-			loadplugins();
-			if (statuspid) {
-				kill(-statuspid, SIGTERM);
-				statuspid = 0;
-			}
-			if (statusfd >= 0) {
-				close(statusfd);
-				statusfd = -1;
-			}
-			startstatus();
-			needdraw = 1;
-		}
-		if (!statuspid && statusrestart && t >= statusrestart)
-			startstatus();
-		clock_gettime(CLOCK_REALTIME, &ts);
-		if (ts.tv_sec / 60 != minute) {
-			minute = ts.tv_sec / 60;
-			needdraw = 1;
-		}
-		scrollwake = tickscroll();
-		if (needdraw && mapped > 0)
-			draw();
+		wake = step();
 		XFlush(dpy);
-
-		/* Sleep until the next minute, or sooner for the drawer or a restart. */
-		wake = (60 - ts.tv_sec % 60) * 1000.0 - ts.tv_nsec / 1e6 + 5;
-		if (trayclose && trayclose - t < wake)
-			wake = trayclose - t;
-		if (!statuspid && statusrestart && statusrestart - t < wake)
-			wake = statusrestart - t;
-		if (scrollwake >= 0 && scrollwake < wake)
-			wake = scrollwake;
 		/* events already read into Xlib's queue don't wake select */
 		if (wake < 0 || QLength(dpy))
 			wake = 0;
