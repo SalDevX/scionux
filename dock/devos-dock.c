@@ -1052,6 +1052,7 @@ spawn(const char *cmd)
 {
 	if (fork() == 0) {
 		setsid();
+		signal(SIGCHLD, SIG_DFL); /* else apps inherit it and can't wait for theirs */
 		execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
 		_exit(127);
 	}
@@ -1214,6 +1215,7 @@ openmenu(int slotno)
 	argv[i] = NULL;
 
 	if ((menu.pid = fork()) == 0) {
+		signal(SIGCHLD, SIG_DFL);
 		dup2(in[0], 0);
 		dup2(out[1], 1);
 		execvp(argv[0], (char *const *)argv);
@@ -1782,6 +1784,7 @@ startversions(void)
 		return;
 	}
 	if ((vscan.pid = fork()) == 0) {
+		signal(SIGCHLD, SIG_DFL);
 		dup2(out[1], 1);
 		if ((devnull = open("/dev/null", O_WRONLY)) >= 0)
 			dup2(devnull, 2); /* a file no package owns is no news */
