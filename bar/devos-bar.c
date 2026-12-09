@@ -6,8 +6,9 @@
  * goes there, clicking the one in view changes the layout, and scrolling
  * steps through them. Middle: the toggles that are on (nightlight, silenced
  * notifications, staying awake), then the clock; its right button shows the
- * date. Right: the tray, behind a chevron until the pointer comes to it,
- * then Bluetooth, audio, network, display and battery.
+ * date, and after it the plugins that asked for the middle. Right: the tray,
+ * behind a chevron until the pointer comes to it, then Bluetooth, audio,
+ * network, display and battery.
  *
  * dwm's config.h hides dwm's own bar, keeps its space free, and publishes the
  * tags and layout on root window properties; this asks dwm to change them
@@ -88,9 +89,11 @@ static char clocktext[128];
 static Module modules[LENGTH(centermodules) + LENGTH(rightmodules) + MAXPLUGINS];
 static int nmodules;
 /* The user's own modules, ~/.config/devos/bar/plugins/<name>/, shown left of
- * the right-hand ones; devos-bar-status runs each one's status, and
+ * the right-hand ones, or right of the clock when the folder holds a file
+ * called center; devos-bar-status runs each one's status, and
  * devos-bar-action its click. SIGUSR1 (devos-dwm-bar reload) reads them again. */
 static char pluginnames[MAXPLUGINS][64];
+static int plugincenter[MAXPLUGINS];
 static int nplugins;
 static volatile sig_atomic_t reloadwanted;
 static Hit regions[MAXREGIONS];
@@ -342,6 +345,8 @@ loadplugins(void)
 	closedir(d);
 	qsort(pluginnames, nplugins, sizeof pluginnames[0], cmpname);
 	for (i = 0; i < (unsigned int)nplugins; i++) {
+		snprintf(path, sizeof path, "%s/%s/center", dir, pluginnames[i]);
+		plugincenter[i] = access(path, F_OK) == 0;
 		memset(&modules[nmodules], 0, sizeof modules[0]);
 		modules[nmodules++].name = pluginnames[i];
 	}
@@ -770,6 +775,21 @@ draw(void)
 	x = (sw - cw) / 2;
 	text(cr, x, 0, clocktext, textfont, theme.fg, 1);
 	addregion(x - 4, x + cw + 4, RegClock, 0);
+
+	/* After the clock, the plugins that asked for the middle, in name order. */
+	w = x + cw + 4;
+	for (j = 0; j < (unsigned int)nplugins; j++) {
+		int pw;
+
+		if (!plugincenter[j] || !(m = findmodule(pluginnames[j])) || !*m->glyph)
+			continue;
+		pw = iconslot + (*m->label ? measure(cr, m->label, textfont) + 4 : 0);
+		text(cr, w, iconslot, m->glyph, glyphfont, m->urgent ? theme.urgent : theme.fg, 1);
+		if (*m->label)
+			text(cr, w + iconslot - 2, 0, m->label, textfont, theme.fg, 1);
+		addregion(w, w + pw, RegModule, m - modules);
+		w += pw;
+	}
 	x -= 4;
 	for (j = LENGTH(centermodules); j-- > 0;) {
 		if (!(m = findmodule(centermodules[j])) || !*m->glyph)
@@ -814,7 +834,7 @@ draw(void)
 		addregion(x, j == LENGTH(rightmodules) - 1 ? sw : x + w, RegModule, m - modules);
 	}
 	for (j = nplugins; j-- > 0;) {
-		if (!(m = findmodule(pluginnames[j])) || !*m->glyph)
+		if (plugincenter[j] || !(m = findmodule(pluginnames[j])) || !*m->glyph)
 			continue;
 		w = iconslot + (*m->label ? measure(cr, m->label, textfont) + 4 : 0);
 		x -= w;

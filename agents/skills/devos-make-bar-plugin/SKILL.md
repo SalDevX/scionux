@@ -19,6 +19,7 @@ battery), in the order of their names. A plugin is a folder:
 ~/.config/devos/bar/plugins/<name>/
   status   what it shows: runs all session, printing a line each time that changes
   click    what a click does (optional)
+  center   an empty file, if wanted: shows it in the middle, right after the clock
 ```
 
 The name is lowercase letters, digits, `.`, `_` and `-`, and can't be one of the
