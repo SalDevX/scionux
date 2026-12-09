@@ -1,7 +1,9 @@
 #!/bin/bash
 # A headless dwl for testing a program on Wayland, with no screen or input
 # devices of its own (one 1280x720 output). Screenshots with grim.
-#   tools/wl-test up            starts one; prints its socket (wayland-N)
+#   tools/wl-test up [command]  starts one; prints its socket (wayland-N);
+#                               dwl runs command as its startup, its status
+#                               on stdin (else it's thrown away)
 #   tools/wl-test down <socket> ends it and what runs on it, removes its
 #                               runtime folder
 # In a test script, with WAYLAND_DISPLAY set to the socket:
@@ -18,11 +20,11 @@ sockets() {
 }
 
 up() {
-  local before s i
+  local before s i startup=${1:-cat >/dev/null}
   before=$(sockets)
   WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 \
     DEVOS_WLTEST=1 env -u DISPLAY -u WAYLAND_DISPLAY \
-    setsid "$root/dwl/dwl" -s "cat >/dev/null" >"${TMPDIR:-/tmp}/devos-wl-test.log" 2>&1 &
+    setsid "$root/dwl/dwl" -s "$startup" >"${TMPDIR:-/tmp}/devos-wl-test.log" 2>&1 &
   for (( i = 0; i < 50; i++ )); do
     for s in $(sockets); do
       if [[ " $before " != *" $s "* ]]; then
@@ -63,8 +65,8 @@ POINTER
 }
 
 case ${1:-} in
-  up) up ;;
+  up) up "${2-}" ;;
   down) down "${2:-}" ;;
   pointer) pointer ;;
-  *) echo "usage: wl-test up | down wayland-N | pointer" >&2; exit 2 ;;
+  *) echo "usage: wl-test up [command] | down wayland-N | pointer" >&2; exit 2 ;;
 esac
