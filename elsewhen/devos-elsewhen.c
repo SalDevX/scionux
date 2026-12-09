@@ -59,6 +59,12 @@ static int winx, winy, winw, winh, anchor;
 static double ox, oy;
 static double px = -1, py = -1;
 static guint redrawid, tickid, frameid;
+
+/* Wayland: a surface over the output, the card drawn in its rectangle at
+ * winx, winy, so that a click outside it is seen and closes it */
+static DvWl *wl;
+static DvWsurface *wsurf;
+static int anchorset;
 static double dim[3], fainter[3];
 
 /* the clock */
@@ -711,6 +717,10 @@ notifysend(const char *title)
 static void
 grab(void)
 {
+	if (wl) {
+		dv_wpanelhold(wsurf, 1);
+		return;
+	}
 	if (!(dv_xgrab(dpy, win, ButtonPressMask | ButtonReleaseMask | PointerMotionMask | LeaveWindowMask, None)
 	      & DV_GRABKEYBOARD))
 		quit();
@@ -767,9 +777,13 @@ pick(int i)
 		const char *argv[] = { "timedatectl", "set-timezone", zone, NULL };
 		GSubprocess *p;
 
-		XUngrabKeyboard(dpy, CurrentTime);
-		XUngrabPointer(dpy, CurrentTime);
-		XFlush(dpy);
+		if (wl) {
+			dv_wpanelhold(wsurf, 0);
+		} else {
+			XUngrabKeyboard(dpy, CurrentTime);
+			XUngrabPointer(dpy, CurrentTime);
+			XFlush(dpy);
+		}
 		if ((p = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_NONE, NULL))) {
 			moving = 1;
 			g_subprocess_wait_check_async(p, NULL, moved, g_strdup(zone));
@@ -1292,8 +1306,10 @@ resize(void)
 	h = (int)viewh + 2 * (DV_POPUPPAD + DV_POPUPBORDER);
 	if (h != winh) {
 		winh = h;
-		XResizeWindow(dpy, win, winw, winh);
-		cairo_xlib_surface_set_size(surface, winw, winh);
+		if (!wl) {
+			XResizeWindow(dpy, win, winw, winh);
+			cairo_xlib_surface_set_size(surface, winw, winh);
+		}
 	}
 }
 
@@ -1335,12 +1351,19 @@ tooltip(cairo_t *cr)
 	dv_tooltip(cr, &theme, font, h->tip, h->r.x + h->r.w / 2, y, 4, winw - 4);
 }
 
+static gboolean redrawnow(gpointer data);
+
 static void
 draw(void)
 {
 	cairo_t *cr;
 
 	resize();
+	if (wl && !(surface = dv_wbufferpart(wsurf, winx, winy, winw, winh))) {
+		if (!redrawid) /* both buffers on screen: soon */
+			redrawid = g_timeout_add(8, redrawnow, NULL);
+		return;
+	}
 	cr = context(surface);
 	cairo_push_group(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
@@ -1365,7 +1388,10 @@ draw(void)
 	cairo_paint(cr);
 	cairo_destroy(cr);
 	cairo_surface_flush(surface);
-	XFlush(dpy);
+	if (wl)
+		dv_wpresent(wsurf);
+	else
+		XFlush(dpy);
 }
 
 static gboolean
@@ -1397,6 +1423,11 @@ changed(void)
 static void
 quit(void)
 {
+	if (wl) {
+		dv_wdestroy(wsurf);
+		dv_wroundtrip(wl);
+		exit(0);
+	}
 	XUngrabKeyboard(dpy, CurrentTime);
 	XUngrabPointer(dpy, CurrentTime);
 	XFlush(dpy);
@@ -1517,7 +1548,8 @@ removeat(int i)
 		chiprow = -1;
 }
 
-/* Text typed into a field: UTF-8, from what XLookupString gives (Latin-1). */
+/* Text typed into a field: UTF-8, from what XLookupString gives (Latin-1), or
+ * as it comes under Wayland. */
 static void
 typed(char *buf, size_t size, const char *text, int len)
 {
@@ -1525,7 +1557,7 @@ typed(char *buf, size_t size, const char *text, int len)
 
 	if (len <= 0 || (unsigned char)text[0] < 0x20 || text[0] == 0x7f)
 		return;
-	u = g_convert(text, len, "UTF-8", "ISO-8859-1", NULL, NULL, NULL);
+	u = wl ? g_utf8_make_valid(text, len) : g_convert(text, len, "UTF-8", "ISO-8859-1", NULL, NULL, NULL);
 	if (u && strlen(buf) + strlen(u) < size)
 		strcat(buf, u);
 	g_free(u);
@@ -1567,24 +1599,18 @@ fieldkey(char *buf, size_t size, KeySym sym, unsigned int state, const char *tex
 		typed(buf, size, text, len);
 }
 
+/* A key, with its text (len bytes, Latin-1 on X, UTF-8 under Wayland) and
+ * the modifiers as X's mask. */
 static void
-keypress(XKeyEvent *e)
+keyact(KeySym sym, const char *text, int len, unsigned int state)
 {
-	char text[16];
-	KeySym sym;
-	int len = XLookupString(e, text, sizeof text - 1, &sym, NULL);
-
-	if (dv_xlevelkey(e))
-		return;
-
-	text[len > 0 ? len : 0] = '\0';
 	if (peopleedit >= 0) {
 		if (sym == XK_Escape)
 			peopleedit = -1;
 		else if (sym == XK_Return || sym == XK_KP_Enter)
 			finishpeople();
 		else
-			fieldkey(peoplebuf, sizeof peoplebuf, sym, e->state, text, len);
+			fieldkey(peoplebuf, sizeof peoplebuf, sym, state, text, len);
 		redraw();
 		return;
 	}
@@ -1599,7 +1625,7 @@ keypress(XKeyEvent *e)
 		else if (sym == XK_Down || sym == XK_Tab)
 			selected = nmatches ? (selected + 1) % nmatches : 0;
 		else {
-			fieldkey(query, sizeof query, sym, e->state, text, len);
+			fieldkey(query, sizeof query, sym, state, text, len);
 			selected = 0;
 			fetchplaces(query);
 		}
@@ -1631,7 +1657,7 @@ keypress(XKeyEvent *e)
 	case XK_Delete: case XK_x: case XK_X: deletefocused(); break;
 	case XK_r: case XK_R: fetchfacts(); break;
 	case XK_t: case XK_T:
-		if (e->state & Mod1Mask)
+		if (state & Mod1Mask)
 			set.units = useunits() == 'C' ? 'F' : 'C';
 		else
 			set.hour24 = !use24();
@@ -1642,6 +1668,19 @@ keypress(XKeyEvent *e)
 	case XK_p: if (focusindex() >= 0) startpeople(focusindex()); break;
 	}
 	redraw();
+}
+
+static void
+keypress(XKeyEvent *e)
+{
+	char text[16];
+	KeySym sym;
+	int len = XLookupString(e, text, sizeof text - 1, &sym, NULL);
+
+	if (dv_xlevelkey(e))
+		return;
+	text[len > 0 ? len : 0] = '\0';
+	keyact(sym, text, len > 0 ? len : 0, e->state);
 }
 
 static gboolean
@@ -1687,25 +1726,26 @@ motion(double x, double y)
 	redraw();
 }
 
+/* A button at x, y on the card, at time ms. */
 static void
-press(XButtonEvent *e)
+press(int x, int y, unsigned int button, unsigned long time)
 {
 	int i, chipat = chiprow * 2 + chipslot;
 
 	if (moving)
 		return;
-	if (e->x < 0 || e->y < 0 || e->x >= winw || e->y >= winh) {
+	if (x < 0 || y < 0 || x >= winw || y >= winh) {
 		quit();
 		return;
 	}
-	i = hitat(e->x, e->y);
-	if (e->button == Button4 || e->button == Button5) {
+	i = hitat(x, y);
+	if (button == Button4 || button == Button5) {
 		scrolling = 0;
-		scrolly = fmax(0, fmin(contenth - viewh, scrolly + (e->button == Button4 ? -40 : 40)));
+		scrolly = fmax(0, fmin(contenth - viewh, scrolly + (button == Button4 ? -40 : 40)));
 		redraw();
 		return;
 	}
-	if (e->button != Button1)
+	if (button != Button1)
 		return;
 	/* leaving the people field keeps what was typed, as Return does */
 	if (peopleedit >= 0 && (i < 0 || hits[i].kind != H_PEOPLEFIELD))
@@ -1724,13 +1764,13 @@ press(XButtonEvent *e)
 			startsearch(S_HERE);
 		break;
 	case H_ROW:
-		pressrow = hits[i].index, pressy = e->y, armed = 0;
+		pressrow = hits[i].index, pressy = y, armed = 0;
 		break;
 	case H_STRIP:
 		if (scrubid)
 			g_source_remove(scrubid), scrubid = 0;
 		scrubrow = hits[i].index;
-		scrubto(scrubrow, e->x);
+		scrubto(scrubrow, x);
 		break;
 	case H_ARROW:
 		chiprow = chipat == hits[i].index * 2 + hits[i].slot ? -1 : hits[i].index;
@@ -1763,9 +1803,9 @@ press(XButtonEvent *e)
 }
 
 static void
-release(XButtonEvent *e)
+release(unsigned int button)
 {
-	if (e->button != Button1)
+	if (button != Button1)
 		return;
 	if (pressrow >= 0) {
 		if (armed) {
@@ -1809,10 +1849,10 @@ xevent(XEvent *ev, void *data)
 			keypress(&ev->xkey);
 		break;
 	case ButtonPress:
-		press(&ev->xbutton);
+		press(ev->xbutton.x, ev->xbutton.y, ev->xbutton.button, ev->xbutton.time);
 		break;
 	case ButtonRelease:
-		release(&ev->xbutton);
+		release(ev->xbutton.button);
 		break;
 	case MotionNotify:
 		motion(ev->xmotion.x, ev->xmotion.y);
@@ -1846,6 +1886,76 @@ landpath(const char *argv0)
 	return path;
 }
 
+/* ------------------------------------------------------------------ Wayland */
+
+static void
+wconfigure(DvWsurface *s, int w, int h, void *data)
+{
+	int x;
+
+	if (!w || !h)
+		quit(); /* its output went away */
+	if (!anchorset)
+		anchor = w / 2;
+	x = anchor - winw / 2;
+	if (x > w - winw - edge)
+		x = w - winw - edge;
+	if (x < edge)
+		x = edge;
+	winx = x;
+	winy = barheight + bargap;
+	redraw();
+}
+
+static void
+winput(const DvWinput *e, void *data)
+{
+	switch (e->type) {
+	case DV_WKEY:
+		if (!moving)
+			keyact(e->sym, e->text, strlen(e->text), e->mods);
+		break;
+	case DV_WPRESS:
+		press((int)floor(e->x) - winx, (int)floor(e->y) - winy, e->button, g_get_monotonic_time() / 1000);
+		break;
+	case DV_WRELEASE:
+		release(e->button);
+		break;
+	case DV_WENTER:
+	case DV_WMOTION:
+		motion(floor(e->x) - winx, floor(e->y) - winy);
+		break;
+	case DV_WLEAVE:
+		if (pressrow < 0 && scrubrow < 0) {
+			px = py = -1;
+			hoverrow = -1;
+			chiprow = -1;
+			redraw();
+		}
+		break;
+	}
+}
+
+static int
+wmain(void)
+{
+	ox = oy = DV_POPUPBORDER + DV_POPUPPAD;
+	winw = contentw + 2 * (DV_POPUPPAD + DV_POPUPBORDER);
+	winh = 100;
+	dv_winput(wl, winput, NULL);
+	dv_wwatch(wl);
+	wsurf = dv_wpanel(wl, "devos-elsewhen", wconfigure, NULL);
+	tick(NULL);
+	g_timeout_add_seconds(weatherpoll, weatherdue, NULL);
+	fetchfacts();
+	fetchprofiles();
+	startspin();
+	g_unix_signal_add(SIGTERM, stop, NULL);
+	g_unix_signal_add(SIGINT, stop, NULL);
+	g_main_loop_run(g_main_loop_new(NULL, FALSE));
+	return 0;
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -1864,12 +1974,15 @@ main(int argc, char *argv[])
 			return 2;
 		}
 	}
-	if (!(dpy = XOpenDisplay(NULL))) {
+	if (getenv("WAYLAND_DISPLAY")) {
+		if (!(wl = dv_wopen())) {
+			fputs("devos-elsewhen: can't open the Wayland display\n", stderr);
+			return 1;
+		}
+	} else if (!(dpy = XOpenDisplay(NULL))) {
 		fputs("devos-elsewhen: can't open the display\n", stderr);
 		return 1;
 	}
-	screen = DefaultScreen(dpy);
-	root = RootWindow(dpy, screen);
 	dv_themedefaults(&theme);
 	dv_themeload(&theme);
 	for (i = 0; i < 3; i++)
@@ -1884,6 +1997,13 @@ main(int argc, char *argv[])
 	seedfirstrun();
 	nowms = g_get_real_time() / 1000;
 	fetchinit(changed, weatherttl);
+	if (wl) {
+		anchorset = xarg >= 0 || barx;
+		anchor = xarg >= 0 ? xarg : barx ? atoi(barx) : 0;
+		return wmain();
+	}
+	screen = DefaultScreen(dpy);
+	root = RootWindow(dpy, screen);
 
 	XQueryPointer(dpy, root, &dummy, &dummy, &rx, &ry, &wx, &wy, &mask);
 	anchor = xarg >= 0 ? xarg : barx ? atoi(barx) : rx;
