@@ -33,6 +33,16 @@
  * dwm with _NET_ACTIVE_WINDOW (source 2), _NET_CURRENT_DESKTOP, _NET_WM_DESKTOP
  * and _NET_CLOSE_WINDOW. The pictures are the windows' own composite pixmaps,
  * redrawn when X Damage says a window changed; nothing polls.
+ *
+ * Under dwl (WAYLAND_DISPLAY set) it is an overlay layer surface below the
+ * bar holding the keyboard. The windows are dwl's snapshot, the runtime
+ * folder's "windows", written when it sends "windows" on dwl's request FIFO
+ * (asked again when the compositor's window list or dwl's state changes);
+ * the pictures come from ext-image-copy-capture (dv_wcapture), the content
+ * without dwl's border; the requests are view, cycle (going to a window),
+ * send and close. The wallpaper is devos-background's file. Layout mode is
+ * dwm's alone (dwl has no zones layout), and a second run asks this one to
+ * close through the folder's "mission-request" FIFO.
  */
 #define _GNU_SOURCE
 #include <X11/Xlib.h>
@@ -43,12 +53,14 @@
 #include <X11/extensions/Xcomposite.h>
 #include <X11/extensions/Xdamage.h>
 #include <X11/extensions/Xinerama.h>
+#include <sys/stat.h>
 #include <cairo/cairo.h>
 #include <cairo/cairo-xlib.h>
 #include <pango/pangocairo.h>
 #include <glib.h>
 #include <glib/gstdio.h>
 #include <math.h>
+#include <stdarg.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -84,6 +96,9 @@ typedef struct {
 	int area, wasarea;
 	double vw, vh;             /* its size for the layout, evened out */
 	Box from, to, now;         /* the move under way, and where it was last drawn */
+	char tid[64];              /* Wayland: the compositor's identifier for it */
+	DvWcapture *cap;           /* Wayland: its pictures, w->surf the last one */
+	char *capkey;              /* the capture's way back to it: its identifier */
 	int znode;                 /* Layout mode: the zone it's in, a leaf of the tree; -1 not known */
 } Win;
 
@@ -99,6 +114,16 @@ static int sw, sh, monx, mony, monw, monh, winx, winy, winw, winh;
 static int damagebase, damageerror;
 
 static DvTheme theme;
+
+/* Wayland: the surface, dwl's state, the fade on leaving (picom's opacity on
+ * X), and the identifiers' stand-in X ids, so the rest works on ids alike */
+static DvWl *wl;
+static DvWsurface *wsurf;
+static int runfd = -1, reqfd = -1, outw, outh;
+static double fadealpha = 1;
+static struct { char tid[64]; Window id; } idmap[MAXWIN * 4];
+static int nidmap;
+static Window nextid = 1;
 
 static Atom a_workspaces;
 static int count_ = 5;             /* workspaces there are, as the bar shows them */
@@ -265,20 +290,61 @@ text(cairo_t *cr, const char *s, int px, PangoWeight weight, int maxw)
 
 /* The desktop's wallpaper is the root's pixmap (feh sets _XROOTPMAP_ID). A
  * small copy of it, blurred as the lock's is, lies behind the overview. */
+static void blurwallpaper(void);
+
+/* Under Wayland: devos-background's file, filling the output as swaybg
+ * -m fill does, then blurred as on X. */
+static void
+wloadwallpaper(void)
+{
+	char *path = NULL;
+	cairo_surface_t *img;
+	cairo_t *cr;
+	double k;
+	int iw, ih;
+
+	if (!g_spawn_command_line_sync("devos-background current", &path, NULL, NULL, NULL) || !path)
+		return;
+	g_strstrip(path);
+	img = *path ? dv_image(path, monw, monh) : NULL;
+	g_free(path);
+	if (!img)
+		return;
+	iw = cairo_image_surface_get_width(img), ih = cairo_image_surface_get_height(img);
+	k = fmax((double)monw / iw, (double)monh / ih);
+	wallsurf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, monw, monh);
+	cr = cairo_create(wallsurf);
+	cairo_translate(cr, (monw - iw * k) / 2, (monh - ih * k) / 2);
+	cairo_scale(cr, k, k);
+	cairo_set_source_surface(cr, img, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	cairo_surface_destroy(img);
+	blurwallpaper();
+}
+
 static void
 loadwallpaper(void)
 {
 	Pixmap pm = (Pixmap)cardinal(root, a_rootpmap, 0);
 	Window r;
-	int x, y, i;
+	int x, y;
 	unsigned int w, h, b, d;
-	int cw = (monw + blurshrink - 1) / blurshrink, ch = (monh + blurshrink - 1) / blurshrink;
-	cairo_surface_t *mid, *small;
-	cairo_t *cr;
 
 	if (!pm || !XGetGeometry(dpy, pm, &r, &x, &y, &w, &h, &b, &d) || (int)d != DefaultDepth(dpy, screen))
 		return;
 	wallsurf = cairo_xlib_surface_create(dpy, pm, DefaultVisual(dpy, screen), w, h);
+	blurwallpaper();
+}
+
+/* The wallpaper, small, blurred and scaled up again once. */
+static void
+blurwallpaper(void)
+{
+	int cw = (monw + blurshrink - 1) / blurshrink, ch = (monh + blurshrink - 1) / blurshrink, i;
+	cairo_surface_t *mid, *small;
+	cairo_t *cr;
 
 	/* Shrunk on the server first, so only a small picture crosses over. */
 	mid = cairo_surface_create_similar(wallsurf, CAIRO_CONTENT_COLOR, cw * 4, ch * 4);
@@ -318,6 +384,10 @@ loadwallpaper(void)
 static void
 freepix(Win *w)
 {
+	if (wl) { /* the capture's own picture */
+		w->surf = NULL;
+		return;
+	}
 	if (w->surf)
 		cairo_surface_destroy(w->surf);
 	if (w->pix)
@@ -330,6 +400,9 @@ static void
 forget(Win *w)
 {
 	freepix(w);
+	if (w->cap)
+		dv_wcapturestop(w->cap);
+	free(w->capkey);
 	if (w->damage)
 		XDamageDestroy(dpy, w->damage);
 	free(w->title);
@@ -345,10 +418,35 @@ staletile(int desk)
 }
 
 /* The window's picture: its composite pixmap, named again after a resize. */
+static int findtid(const char *tid);
+
+/* A new picture of a window, from its capture. */
+static void
+picready(cairo_surface_t *pic, void *data)
+{
+	int i = findtid(data);
+
+	if (i < 0)
+		return;
+	wins[i].surf = pic;
+	wins[i].pw = cairo_image_surface_get_width(pic);
+	wins[i].ph = cairo_image_surface_get_height(pic);
+	staletile(wins[i].desk);
+	dirty = 1;
+}
+
 static void
 ensurepix(Win *w)
 {
 	XWindowAttributes wa;
+
+	if (wl) {
+		if (!w->cap && *w->tid) {
+			w->capkey = strdup(w->tid);
+			w->cap = dv_wcapture(wl, w->tid, picready, w->capkey);
+		}
+		return;
+	}
 
 	if (w->surf || !XGetWindowAttributes(dpy, w->id, &wa) || wa.map_state != IsViewable)
 		return;
@@ -488,6 +586,110 @@ loadmodel(void)
 		selected = -1;
 }
 
+/* The stand-in id for a compositor identifier, the same each time. */
+static Window
+idof(const char *tid)
+{
+	int i;
+
+	for (i = 0; i < nidmap; i++)
+		if (!strcmp(idmap[i].tid, tid))
+			return idmap[i].id;
+	if (nidmap == (int)LENGTH(idmap))
+		nidmap = 0; /* reused from the start: long gone by then */
+	snprintf(idmap[nidmap].tid, sizeof idmap[nidmap].tid, "%s", tid);
+	idmap[nidmap].id = nextid++;
+	return idmap[nidmap++].id;
+}
+
+static int
+lowbit(unsigned long m)
+{
+	int i;
+
+	for (i = 0; i < MAXTAGS; i++)
+		if (m & 1ul << i)
+			return i;
+	return 0;
+}
+
+/* dwl's snapshot (the runtime folder's "windows"), bottom to top, keeping
+ * what's known of those already seen. */
+static void
+wloadmodel(void)
+{
+	Win old[MAXWIN], *w, was;
+	char *text = malloc(1 << 17), *line, *next, *f[6];
+	unsigned long view = 1, tags;
+	int nold = nwins, j, k, found, mx = 0, my = 0, mw2, mh2, x, y, ww, hh, bw;
+	Window id;
+
+	if (!text)
+		return;
+	if (dv_runread("windows", text, 1 << 17) < 0)
+		*text = '\0';
+	memcpy(old, wins, sizeof wins);
+	memset(wins, 0, sizeof wins);
+	nwins = 0;
+	for (line = text; line && *line; line = next) {
+		if ((next = strchr(line, '\n')))
+			*next++ = '\0';
+		if (sscanf(line, "view %lu", &view) == 1 || sscanf(line, "monitor %d %d %d %d", &mx, &my, &mw2, &mh2) == 4)
+			continue;
+		for (k = 0, f[0] = line; k < 5 && f[k]; k++)
+			if ((f[k + 1] = strchr(f[k], '\t')))
+				*f[k + 1]++ = '\0';
+		if (k < 5 || !f[5] || nwins == MAXWIN || sscanf(f[2], "%d %d %d %d", &x, &y, &ww, &hh) != 4)
+			continue;
+		tags = strtoul(f[1], NULL, 10);
+		bw = atoi(f[3]);
+		id = idof(f[0]);
+		w = &wins[nwins++];
+		for (found = 0, j = 0; j < nold; j++)
+			if (old[j].id == id) {
+				*w = old[j];
+				old[j].id = None;
+				found = 1;
+				break;
+			}
+		w->id = id;
+		snprintf(w->tid, sizeof w->tid, "%s", f[0]);
+		free(w->title);
+		w->title = strdup(f[5]);
+		was = *w;
+		w->desk = (tags & 0x1ff) == 0x1ff ? -1 : lowbit(tags);
+		w->hidden = 0;
+		/* the picture is the content alone: dwl's border isn't in it */
+		w->home = (Box){ x - mx + bw - winx, y - my + bw - winy, ww - 2 * bw, hh - 2 * bw };
+		w->bw = 0;
+		if (!found || was.desk != w->desk || memcmp(&was.home, &w->home, sizeof w->home)) {
+			staletile(was.desk);
+			staletile(w->desk);
+		}
+	}
+	free(text);
+	for (j = 0; j < nold; j++)
+		if (old[j].id) {
+			staletile(old[j].desk);
+			forget(&old[j]);
+		}
+	cur = lowbit(view);
+	ndesk = 9;
+	if (selected >= nwins)
+		selected = -1;
+}
+
+static int
+findtid(const char *tid)
+{
+	int i;
+
+	for (i = 0; i < nwins; i++)
+		if (!strcmp(wins[i].tid, tid))
+			return i;
+	return -1;
+}
+
 static int
 find(Window id)
 {
@@ -507,7 +709,10 @@ reload(void)
 	Window s = selected >= 0 && selected < nwins ? wins[selected].id : None;
 	Window p = pressed >= 0 && pressed < nwins ? wins[pressed].id : None;
 
-	loadmodel();
+	if (wl)
+		wloadmodel();
+	else
+		loadmodel();
 	hover = h ? find(h) : -1;
 	selected = s ? find(s) : -1;
 	if (pressed >= 0 && (pressed = find(p)) < 0)
@@ -779,7 +984,7 @@ static void
 layoutstrip(void)
 {
 	unsigned long n, used = 0;
-	long *state = cardinals(root, a_barstate, &n);
+	long *state = wl ? NULL : cardinals(root, a_barstate, &n);
 	int i, plus = -1;
 	double total, x, room;
 
@@ -787,11 +992,28 @@ layoutstrip(void)
 		used = (unsigned long)state[1] | (unsigned long)state[2] | (unsigned long)state[3];
 	if (state)
 		XFree(state);
+	if (wl) { /* dwl's state, as the bar reads it */
+		char buf[256];
+		unsigned long on, occ, urg, view;
+
+		if (dv_runread("bar", buf, sizeof buf) >= 0 && sscanf(buf, "%lu %lu %lu %lu", &on, &occ, &urg, &view) == 4)
+			used = occ | urg | view;
+	}
 	for (i = 0; i < nwins; i++)   /* as dwm counts them, should the state lag */
 		if (!wins[i].hidden && wins[i].desk >= 0 && wins[i].desk < MAXTAGS)
 			used |= 1ul << wins[i].desk;
 	used |= 1ul << cur;
-	count_ = MAX(mintags, MIN(ndesk, (int)cardinal(root, a_workspaces, mintags)));
+	if (wl) { /* the count as it was saved; dwl's bar doesn't follow it yet */
+		char *path = g_build_filename(g_get_user_state_dir(), "devos", "workspaces", NULL), *t = NULL;
+
+		count_ = mintags;
+		if (g_file_get_contents(path, &t, NULL, NULL))
+			count_ = MAX(mintags, MIN(ndesk, atoi(t)));
+		g_free(t);
+		g_free(path);
+	} else {
+		count_ = MAX(mintags, MIN(ndesk, (int)cardinal(root, a_workspaces, mintags)));
+	}
 	tileh = round(monh * tilefrac);
 	tilew = round(tileh * monw / monh);
 	ntiles = 0;
@@ -815,6 +1037,8 @@ layoutstrip(void)
 		tiles[i].b = (Box){ x, stripmargin, tilew, tileh };
 	stripbottom = stripmargin + tileh + labelgap + labelsize + 4;
 	editbtn = (Box){ winw - margin - editbtnw, stripmargin + round((tileh - pillh) / 2), editbtnw, pillh };
+	if (wl)
+		editbtn = (Box){ -1, -1, 0, 0 }; /* layout mode is dwm's */
 }
 
 /* Minimized windows in a row along the bottom. */
@@ -1199,6 +1423,20 @@ drawwallpaper(cairo_t *cr, Box b, double alpha)
 	cairo_restore(cr);
 }
 
+static int
+picw(cairo_surface_t *s)
+{
+	return cairo_surface_get_type(s) == CAIRO_SURFACE_TYPE_XLIB ? cairo_xlib_surface_get_width(s)
+	                                                             : cairo_image_surface_get_width(s);
+}
+
+static int
+pich(cairo_surface_t *s)
+{
+	return cairo_surface_get_type(s) == CAIRO_SURFACE_TYPE_XLIB ? cairo_xlib_surface_get_height(s)
+	                                                             : cairo_image_surface_get_height(s);
+}
+
 /* The workspace's picture, the wallpaper and its windows, drawn again if a
  * window on it changed since. */
 static cairo_surface_t *
@@ -1210,8 +1448,7 @@ tilepic(Tile *t)
 	cairo_t *cr;
 	int i;
 
-	if (*pic && (cairo_xlib_surface_get_width(*pic) != (int)b.w ||
-	             cairo_xlib_surface_get_height(*pic) != (int)b.h)) {
+	if (*pic && (picw(*pic) != (int)b.w || pich(*pic) != (int)b.h)) {
 		cairo_surface_destroy(*pic);
 		*pic = NULL;
 	}
@@ -1419,6 +1656,9 @@ static void
 draweditbtn(cairo_t *cr)
 {
 	Box b = editbtn;
+
+	if (wl)
+		return; /* layout mode is dwm's */
 	PangoLayout *l;
 	Tree t;
 	int tw, th;
@@ -1735,13 +1975,66 @@ draw(void)
 
 	cairo_destroy(cr);
 	cairo_surface_flush(bufsurf);
-	XCopyArea(dpy, buf, win, gc, 0, 0, winw, winh, 0, 0);
-	XFlush(dpy);
+	if (wl) {
+		cairo_surface_t *out = dv_wbuffer(wsurf);
+
+		if (!out)
+			return; /* still dirty: drawn when a buffer comes back */
+		cr = cairo_create(out);
+		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+		cairo_set_source_surface(cr, bufsurf, 0, 0);
+		cairo_paint_with_alpha(cr, fadealpha);
+		cairo_destroy(cr);
+		dv_wpresent(wsurf);
+	} else {
+		XCopyArea(dpy, buf, win, gc, 0, 0, winw, winh, 0, 0);
+		XFlush(dpy);
+	}
 	dirty = 0;
 	lastdraw = now();
 }
 
 /* ------------------------------------------------------------------ actions */
+
+/* A request to dwl, on its FIFO. */
+static void
+ask(const char *fmt, ...)
+{
+	char line[256];
+	va_list ap;
+
+	va_start(ap, fmt);
+	vsnprintf(line, sizeof line - 1, fmt, ap);
+	va_end(ap);
+	strcat(line, "\n");
+	dv_runsend("request", line);
+}
+
+/* Captures begun for windows that had none: once dwl has seen them (the
+ * roundtrip), it is asked to arrange again, which lets a window on a hidden
+ * workspace draw for its capture (it stops drawing ones it hides). */
+static void
+startcaptures(void)
+{
+	int i, started = 0;
+
+	for (i = 0; i < nwins; i++)
+		if (!wins[i].cap) {
+			ensurepix(&wins[i]);
+			started |= wins[i].cap != NULL;
+		}
+	if (started) {
+		dv_wroundtrip(wl);
+		ask("captured");
+	}
+}
+
+/* dwl's snapshot again, after a change: read when the file comes. */
+static void
+refresh(void)
+{
+	ask("windows");
+}
 
 static void
 message(Window w, Atom type, long a, long b, long c)
@@ -1762,6 +2055,15 @@ message(Window w, Atom type, long a, long b, long c)
 static void
 finish(void)
 {
+	int i;
+
+	if (wl) {
+		dv_wdestroy(wsurf);
+		dv_wroundtrip(wl);
+		if (goto_ && (i = find(goto_)) >= 0)
+			ask("cycle %s", wins[i].tid); /* one window: dwl goes to it */
+		exit(0);
+	}
 	XUngrabKeyboard(dpy, CurrentTime);
 	XUngrabPointer(dpy, CurrentTime);
 	XDestroyWindow(dpy, win);
@@ -1784,7 +2086,10 @@ go(int i)
 static void
 view(int tag)
 {
-	message(root, a_current, tag, CurrentTime, 0);
+	if (wl)
+		ask("view %d", tag);
+	else
+		message(root, a_current, tag, CurrentTime, 0);
 	/* The overview fades off the workspace now in view: our own fade, picom
 	 * draws us at _NET_WM_WINDOW_OPACITY (picom.conf leaves us out of its own,
 	 * which would come in slowly over our opening as well). */
@@ -1803,6 +2108,12 @@ leave(void)
 
 	if (t >= 1)
 		finish();
+	if (wl) {
+		fadealpha = 1 - dv_easeout(t);
+		dirty = 1;
+		draw();
+		return;
+	}
 	opacity = (unsigned long)((1 - dv_easeout(t)) * 0xffffffffu);
 	XChangeProperty(dpy, win, a_opacity, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&opacity, 1);
 	XFlush(dpy);
@@ -1811,7 +2122,10 @@ leave(void)
 static void
 closewindow(int i)
 {
-	message(wins[i].id, a_close, CurrentTime, 2, 0);
+	if (wl)
+		ask("close %s", wins[i].tid);
+	else
+		message(wins[i].id, a_close, CurrentTime, 2, 0);
 }
 
 /* The number of workspaces, for the bar and the swipes, and for next time. */
@@ -1823,8 +2137,10 @@ setcount(int n)
 
 	n = MAX(mintags, MIN(ndesk, n));
 	v = n;
-	XChangeProperty(dpy, root, a_workspaces, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&v, 1);
-	XFlush(dpy);
+	if (!wl) {
+		XChangeProperty(dpy, root, a_workspaces, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&v, 1);
+		XFlush(dpy);
+	}
 	dir = g_build_filename(g_get_user_state_dir(), "devos", NULL);
 	path = g_build_filename(dir, "workspaces", NULL);
 	g_mkdir_with_parents(dir, 0755);
@@ -1844,11 +2160,17 @@ removeworkspace(int tag)
 
 	for (i = 0; i < nwins; i++)
 		if (wins[i].desk == tag) {
-			message(wins[i].id, a_desktop, tag - 1, 2, 0);
+			if (wl)
+				ask("send %s %d", wins[i].tid, tag - 1);
+			else
+				message(wins[i].id, a_desktop, tag - 1, 2, 0);
 			wins[i].desk = tag - 1;
 		}
 	if (cur == tag) {
-		message(root, a_current, tag - 1, CurrentTime, 0);
+		if (wl)
+			ask("view %d", tag - 1);
+		else
+			message(root, a_current, tag - 1, CurrentTime, 0);
 		cur = tag - 1;
 	}
 	hovertile = -1;
@@ -1860,7 +2182,14 @@ removeworkspace(int tag)
 static void
 move(int i, int tag)
 {
-	message(wins[i].id, a_desktop, tag, 2, 0);
+	if (wl)
+		ask("send %s %d", wins[i].tid, tag);
+	else
+		message(wins[i].id, a_desktop, tag, 2, 0);
+	/* both workspaces' pictures: the snapshot that follows won't show it
+	 * moved, as it's already moved here */
+	staletile(wins[i].desk);
+	staletile(tag);
 	wins[i].desk = tag;
 	relayout();
 }
@@ -2187,6 +2516,8 @@ setcursor(Cursor c)
 {
 	static Cursor last;
 
+	if (wl)
+		return; /* only layout mode changes it, which is dwm's */
 	if (c != last)
 		XDefineCursor(dpy, win, c);
 	last = c;
@@ -2258,75 +2589,75 @@ pointer(int x, int y)
 }
 
 static void
-press(XButtonEvent *e)
+press(int x, int y, unsigned int button)
 {
-	int i = winat(e->x, e->y), z, k;
+	int i = winat(x, y), z, k;
 
 	if (closing)
 		return;
-	if (e->button == Button1 && inbox(editbtn, e->x, e->y)) {
+	if (button == Button1 && inbox(editbtn, x, y)) {
 		pressed = -2;
 		pressededit = 1;
 		return;
 	}
-	if (e->button == Button1 && editing) {
-		if ((pressedchip = chipat(e->x, e->y)) >= 0) {
+	if (button == Button1 && editing) {
+		if ((pressedchip = chipat(x, y)) >= 0) {
 			pressed = -2;
 			return;
 		}
-		if ((z = zoneat(e->x, e->y)) >= 0)
+		if ((z = zoneat(x, y)) >= 0)
 			for (k = 1; k <= zonebtns(z); k++)
-				if (inbox(zonebtnbox(z, k), e->x, e->y)) {
+				if (inbox(zonebtnbox(z, k), x, y)) {
 					pressedzone = z;
 					pressedzbtn = k;
 					pressed = -2;
 					return;
 				}
-		if ((divdrag = dividerat(e->x, e->y)) >= 0) {
+		if ((divdrag = dividerat(x, y)) >= 0) {
 			pressed = -2;
 			dirty = 1;
 			return;
 		}
 	}
-	if (e->button == Button1) {
+	if (button == Button1) {
 		pressed = i;
-		pressx = e->x;
-		pressy = e->y;
+		pressx = x;
+		pressy = y;
 		if (i < 0) {
-			int t = tileat(e->x, e->y);
+			int t = tileat(x, y);
 
 			pressed = t >= 0 ? -3 - t : -2;   /* -2: nothing; -3 - t: tile t */
 		}
-	} else if (e->button == Button2 && i >= 0) {
+	} else if (button == Button2 && i >= 0) {
 		closewindow(i);
 	}
 }
 
 static void
-release(XButtonEvent *e)
+release(int x, int y, unsigned int button)
 {
 	int i = pressed, t;
 
-	if (e->button != Button1 || closing)
+	if (button != Button1 || closing)
 		return;
 	pressed = -1;
 	if (pressededit) {
 		pressededit = 0;
-		if (inbox(editbtn, e->x, e->y))
+		if (inbox(editbtn, x, y))
 			setediting(!editing);
 		return;
 	}
 	if (divdrag >= 0) {
 		divdrag = -1;
 		apply();
-		edithover(e->x, e->y);
+		edithover(x, y);
 		dirty = 1;
 		return;
 	}
 	if (pressedchip >= 0) {
 		t = pressedchip;
 		pressedchip = -1;
-		if (chipat(e->x, e->y) == t) {
+		if (chipat(x, y) == t) {
 			if (chips[t].preset >= 0)
 				pickpreset(chips[t].preset);
 			else
@@ -2339,12 +2670,12 @@ release(XButtonEvent *e)
 
 		pressedzbtn = 0;
 		pressedzone = -1;
-		if (zoneat(e->x, e->y) == z && inbox(zonebtnbox(z, b), e->x, e->y)) {
+		if (zoneat(x, y) == z && inbox(zonebtnbox(z, b), x, y)) {
 			if (b == 3)
 				removezone(z);
 			else
 				splitzone(z, b == 1 ? Across : Down);
-			edithover(e->x, e->y);
+			edithover(x, y);
 		}
 		return;
 	}
@@ -2352,17 +2683,17 @@ release(XButtonEvent *e)
 		int z;
 
 		dragging = 0;
-		t = tileat(e->x, e->y);
+		t = tileat(x, y);
 		if (t >= 0 && (tiles[t].plus || tiles[t].tag != wins[i].desk)) {
 			if (tiles[t].plus)
 				setcount(MAX(count_, tiles[t].tag + 1));   /* dropped on "+": a new one */
 			move(i, tiles[t].tag);
-		} else if (editing && t < 0 && (z = zoneat(e->x, e->y)) >= 0) {
+		} else if (editing && t < 0 && (z = zoneat(x, y)) >= 0) {
 			Box b;
-			int o = otherwinat(e->x, e->y, i);
+			int o = otherwinat(x, y, i);
 
-			mousex = e->x;
-			mousey = e->y;
+			mousex = x;
+			mousey = y;
 			b = dragbox(&wins[i]);
 			if (o >= 0 && wins[o].znode >= 0 && wins[i].znode >= 0 && wins[o].znode != wins[i].znode) {
 				z = wins[o].znode;   /* onto a window: they trade places */
@@ -2372,13 +2703,13 @@ release(XButtonEvent *e)
 			apply();
 			relayout();
 			wins[i].from = b;
-			edithover(e->x, e->y);
+			edithover(x, y);
 		} else {
 			Box b;
-			int o = t < 0 ? otherwinat(e->x, e->y, i) : -1;
+			int o = t < 0 ? otherwinat(x, y, i) : -1;
 
-			mousex = e->x;
-			mousey = e->y;
+			mousex = x;
+			mousey = y;
 			b = dragbox(&wins[i]);
 			/* onto another window here: dwm swaps them, and the overview
 			 * follows when their places come back */
@@ -2391,21 +2722,21 @@ release(XButtonEvent *e)
 		return;
 	}
 	if (i >= 0) {
-		if (winat(e->x, e->y) != i)
+		if (winat(x, y) != i)
 			return;
 		if (editing) {   /* picked for the keys; going there would end the editing */
 			selected = i;
 			keyboard_ = 0;
 			dirty = 1;
-		} else if (wins[i].area == Shown && inbox(closebox(&wins[i]), e->x, e->y))
+		} else if (wins[i].area == Shown && inbox(closebox(&wins[i]), x, y))
 			closewindow(i);
 		else
 			go(i);
 	} else if (i <= -3) {
 		t = -3 - i;
-		if (t != tileat(e->x, e->y))
+		if (t != tileat(x, y))
 			return;
-		if (tiles[t].removable && inbox(tileclosebox(&tiles[t]), e->x, e->y)) {
+		if (tiles[t].removable && inbox(tileclosebox(&tiles[t]), x, y)) {
 			removeworkspace(tiles[t].tag);
 		} else if (tiles[t].plus) {
 			/* "+" adds one and stays open, as macOS's does. */
@@ -2416,10 +2747,10 @@ release(XButtonEvent *e)
 		} else {
 			view(tiles[t].tag);
 		}
-	} else if (i == -2 && winat(e->x, e->y) < 0 && tileat(e->x, e->y) < 0) {
+	} else if (i == -2 && winat(x, y) < 0 && tileat(x, y) < 0) {
 		if (!editing)
 			beginclose();
-		else if (!inbox(canvas, e->x, e->y))
+		else if (!inbox(canvas, x, y))
 			setediting(0);
 	}
 }
@@ -2477,20 +2808,15 @@ cycle(int by)
 }
 
 static void
-key(XKeyEvent *e)
+keyact(KeySym ks, unsigned int state)
 {
-	KeySym ks = XLookupKeysym(e, 0);
-
-	if (dv_xlevelkey(e))
-		return;
-
 	if (closing)
 		return;
 	if (ks == XF86XK_LaunchA || ks == XK_F3 || (ks == XK_Escape && !editing)) {
 		beginclose();
 		return;
 	}
-	if (!editing && ks == XK_e) {
+	if (!editing && ks == XK_e && !wl) { /* layout mode is dwm's */
 		setediting(1);
 		return;
 	}
@@ -2514,7 +2840,7 @@ key(XKeyEvent *e)
 				pickpreset(ks - XK_1);
 			return;
 		}
-		if ((dx || dy) && (e->state & ShiftMask) && selected >= 0 && selected < nwins &&
+		if ((dx || dy) && (state & ShiftMask) && selected >= 0 && selected < nwins &&
 		    onworkspace(&wins[selected]) && wins[selected].znode >= 0) {
 			if ((z = zonetoward(wins[selected].znode, dx, dy)) >= 0) {
 				int o = zonewin(z, selected);
@@ -2540,7 +2866,7 @@ key(XKeyEvent *e)
 	case XK_Right: case XK_l: step(1, 0); break;
 	case XK_Up: case XK_k: step(0, -1); break;
 	case XK_Down: case XK_j: step(0, 1); break;
-	case XK_Tab: cycle(e->state & ShiftMask ? -1 : 1); break;
+	case XK_Tab: cycle(state & ShiftMask ? -1 : 1); break;
 	case XK_ISO_Left_Tab: cycle(-1); break;
 	case XK_Return: case XK_KP_Enter: case XK_space:
 		if (selected >= 0 && wins[selected].area != Off)
@@ -2554,6 +2880,14 @@ key(XKeyEvent *e)
 		break;
 	}
 	dirty = 1;
+}
+
+static void
+key(XKeyEvent *e)
+{
+	if (dv_xlevelkey(e))
+		return;
+	keyact(XLookupKeysym(e, 0), e->state);
 }
 
 /* ---------------------------------------------------------------------- main */
@@ -2589,10 +2923,10 @@ event(XEvent *ev)
 		key(&ev->xkey);
 		break;
 	case ButtonPress:
-		press(&ev->xbutton);
+		press(ev->xbutton.x, ev->xbutton.y, ev->xbutton.button);
 		break;
 	case ButtonRelease:
-		release(&ev->xbutton);
+		release(ev->xbutton.x, ev->xbutton.y, ev->xbutton.button);
 		break;
 	case MotionNotify:
 		pointer(ev->xmotion.x, ev->xmotion.y);
@@ -2637,6 +2971,147 @@ event(XEvent *ev)
 	}
 }
 
+/* ------------------------------------------------------------------ Wayland */
+
+static void
+wconfigure(DvWsurface *s, int w, int h, void *data)
+{
+	if (!w || !h)
+		exit(0); /* its output went away */
+	if (w == winw && h == winh)
+		return;
+	/* below the bar, as on X: the surface is the output less its zone */
+	winx = 0, winy = outh > h ? outh - h : 0;
+	winw = w, winh = h;
+	if (bufsurf)
+		cairo_surface_destroy(bufsurf);
+	bufsurf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, winw, winh);
+	dirty = 1;
+}
+
+static void
+winput(const DvWinput *e, void *data)
+{
+	switch (e->type) {
+	case DV_WKEY:
+		keyact(e->sym >= 'A' && e->sym <= 'Z' ? e->sym + 32 : e->sym, e->mods);
+		break;
+	case DV_WPRESS:
+		press((int)e->x, (int)e->y, e->button);
+		break;
+	case DV_WRELEASE:
+		release((int)e->x, (int)e->y, e->button);
+		break;
+	case DV_WENTER:
+	case DV_WMOTION:
+		pointer((int)e->x, (int)e->y);
+		break;
+	}
+}
+
+/* A window came, went or changed its title: dwl's snapshot again. */
+static void
+toplevelschanged(void *data)
+{
+	if (!closing)
+		refresh();
+}
+
+static int
+wmain(void)
+{
+	static const char *const names[] = { "windows", "bar" };
+	struct pollfd pfd[2];
+	int i, n, timeout, ow[4], oh[4], lockfd;
+	unsigned hits;
+	char buf[64];
+
+	if ((lockfd = dv_runlock("mission")) < 0) {
+		/* open already: this asks it to close */
+		return dv_runsend("mission-request", "close\n") < 0;
+	}
+	(void)lockfd;
+	reqfd = dv_runfifo("mission-request");
+	runfd = dv_runwatch();
+	if (!dv_wtoplevels(wl, toplevelschanged, NULL)) {
+		fputs("devos-mission: the compositor lists no windows\n", stderr);
+		return 1;
+	}
+	n = dv_woutputs(wl, ow, oh, 4);
+	outw = n > 0 ? ow[0] : 1280, outh = n > 0 ? oh[0] : 720;
+	sw = monw = outw, sh = monh = outh;
+	monx = mony = 0;
+	loadcolors();
+	dv_winput(wl, winput, NULL);
+	wsurf = dv_wlayer(wl, DV_WOVERLAY, DV_WANCHORTOP | DV_WANCHORBOTTOM | DV_WANCHORLEFT | DV_WANCHORRIGHT,
+		0, 0, "devos-mission", wconfigure, NULL);
+	dv_wkeyboard(wsurf, DV_WKEYEXCLUSIVE);
+	dv_wcommit(wsurf);
+	/* the size first, then dwl's snapshot: half a second at most for each */
+	for (i = 0; i < 50 && !dv_wconfigured(wsurf); i++)
+		dv_wpoll(wl, NULL, 0, 10);
+	if (!dv_wconfigured(wsurf))
+		return 1;
+	wloadwallpaper();
+	refresh();
+	pfd[0] = (struct pollfd){ runfd, POLLIN, 0 };
+	for (i = 0; i < 50; i++) {
+		if (dv_wpoll(wl, pfd, 1, 10) > 0 && pfd[0].revents & POLLIN && dv_runchanged(runfd, "windows"))
+			break;
+	}
+	wloadmodel();
+	layout();
+	for (i = 0; i < nwins; i++) {
+		wins[i].from = wins[i].area == Shown ? wins[i].home : wins[i].to;
+		wins[i].now = wins[i].from;
+	}
+	startcaptures();
+	/* the focused window, last in dwl's list, is the one selected */
+	for (i = nwins - 1; i >= 0; i--)
+		if (wins[i].area == Shown) {
+			selected = i;
+			break;
+		}
+	shown = 0;
+	draw();
+	animate(openms, 1);
+
+	for (;;) {
+		timeout = -1;
+		if (leaving) {
+			leave();
+			timeout = 16;
+		} else if (animating || dirty) {
+			long long since = (now() - lastdraw) / 1000;
+
+			if (since >= 16) {
+				draw();
+				if (!animating && closing)
+					finish();
+				timeout = animating || dirty ? 16 : -1;
+			} else {
+				timeout = 16 - since;
+			}
+		}
+		pfd[0] = (struct pollfd){ runfd, POLLIN, 0 };
+		pfd[1] = (struct pollfd){ reqfd, POLLIN, 0 };
+		if (dv_wpoll(wl, pfd, 2, timeout) < 0)
+			return 1;
+		if (runfd >= 0 && pfd[0].revents & POLLIN && !closing) {
+			hits = dv_runchanges(runfd, names, 2);
+			if (hits & 1) {
+				reload();
+				startcaptures();
+				relayout();
+			} else if (hits & 2) {
+				refresh(); /* workspaces changed: where the windows are now */
+			}
+		}
+		if (reqfd >= 0 && pfd[1].revents & POLLIN && read(reqfd, buf, sizeof buf) > 0 && !closing)
+			beginclose(); /* opened again: the key, the gesture or the dock */
+	}
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -2653,6 +3128,15 @@ main(int argc, char *argv[])
 	if (argc > 2 || (argc == 2 && strcmp(argv[1], "--restore"))) {
 		fputs("usage: devos-mission [--restore]\n", stderr);
 		return 2;
+	}
+	if (getenv("WAYLAND_DISPLAY")) {
+		if (argc == 2)
+			return 0; /* the zones are dwm's */
+		if (!(wl = dv_wopen())) {
+			fputs("devos-mission: can't open the Wayland display\n", stderr);
+			return 1;
+		}
+		return wmain();
 	}
 	if (!(dpy = XOpenDisplay(NULL))) {
 		fputs("devos-mission: can't open the display\n", stderr);
