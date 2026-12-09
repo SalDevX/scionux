@@ -344,6 +344,11 @@ int dv_wconfigured(DvWsurface *s);
  * on screen. */
 cairo_surface_t *dv_wbuffer(DvWsurface *s);
 void dv_wpresent(DvWsurface *s);
+/* For a card on a surface over the whole output (a panel, which must see a
+ * click outside it): the next buffer's rectangle x, y, w by h alone, to be
+ * drawn at its own origin; the rest of the surface stays clear, and
+ * dv_wpresent damages only this rectangle and the last one shown. */
+cairo_surface_t *dv_wbufferpart(DvWsurface *s, int x, int y, int w, int h);
 void dv_wdestroy(DvWsurface *s);
 
 /* Waits for the compositor to answer everything sent so far, running what

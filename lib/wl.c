@@ -67,6 +67,8 @@ typedef struct {
 	void *data;
 	size_t size;
 	int w, h, busy;
+	int part[4];            /* dv_wbufferpart's rectangle last drawn here (all
+	                           of it outside is clear); 0 wide when none */
 } Buffer;
 
 struct DvWsurface {
@@ -79,6 +81,8 @@ struct DvWsurface {
 	int reqw, reqh;         /* asked for; w and h are what was configured */
 	int cursor;             /* a DV_WCURSOR* shape */
 	Buffer buf[2], *current;
+	cairo_surface_t *part;  /* the rectangle handed out by dv_wbufferpart */
+	int partrect[4], shown[4]; /* it, and the one last presented */
 	void (*configure)(DvWsurface *s, int w, int h, void *data);
 	void *data;
 };
@@ -866,6 +870,38 @@ dv_wbuffer(DvWsurface *s)
 	return b->cairo;
 }
 
+cairo_surface_t *
+dv_wbufferpart(DvWsurface *s, int x, int y, int w, int h)
+{
+	Buffer *b;
+	cairo_t *cr;
+
+	if (!dv_wbuffer(s))
+		return NULL;
+	b = s->current;
+	/* What this buffer last held elsewhere goes: the rest stays clear (a new
+	 * buffer starts so). */
+	if (b->part[2] && (b->part[0] != x || b->part[1] != y || b->part[2] != w || b->part[3] != h)) {
+		cr = cairo_create(b->cairo);
+		cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+		cairo_rectangle(cr, b->part[0], b->part[1], b->part[2], b->part[3]);
+		cairo_fill(cr);
+		cairo_destroy(cr);
+	}
+	b->part[0] = x;
+	b->part[1] = y;
+	b->part[2] = w;
+	b->part[3] = h;
+	if (s->part)
+		cairo_surface_destroy(s->part);
+	s->part = cairo_surface_create_for_rectangle(b->cairo, x, y, w, h);
+	s->partrect[0] = x;
+	s->partrect[1] = y;
+	s->partrect[2] = w;
+	s->partrect[3] = h;
+	return s->part;
+}
+
 void
 dv_wpresent(DvWsurface *s)
 {
@@ -875,7 +911,19 @@ dv_wpresent(DvWsurface *s)
 		return;
 	cairo_surface_flush(b->cairo);
 	wl_surface_attach(s->surface, b->buffer, 0, 0);
-	wl_surface_damage_buffer(s->surface, 0, 0, b->w, b->h);
+	if (s->part) {
+		/* only what changed since the last frame: its rectangle and this one */
+		cairo_surface_flush(s->part);
+		cairo_surface_destroy(s->part);
+		s->part = NULL;
+		if (s->shown[2])
+			wl_surface_damage_buffer(s->surface, s->shown[0], s->shown[1], s->shown[2], s->shown[3]);
+		wl_surface_damage_buffer(s->surface, s->partrect[0], s->partrect[1], s->partrect[2], s->partrect[3]);
+		memcpy(s->shown, s->partrect, sizeof s->shown);
+	} else {
+		wl_surface_damage_buffer(s->surface, 0, 0, b->w, b->h);
+		memset(s->shown, 0, sizeof s->shown);
+	}
 	wl_surface_commit(s->surface);
 	b->busy = 1;
 	s->current = NULL;
@@ -893,6 +941,8 @@ dv_wdestroy(DvWsurface *s)
 	if (s->locksurface)
 		ext_session_lock_surface_v1_destroy(s->locksurface);
 	wl_surface_destroy(s->surface);
+	if (s->part)
+		cairo_surface_destroy(s->part);
 	bufferfree(&s->buf[0]);
 	bufferfree(&s->buf[1]);
 	free(s);
