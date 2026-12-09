@@ -377,6 +377,18 @@ void dv_wroundtrip(DvWl *wl);
  * count. Known once dv_wopen returns. */
 int dv_woutputs(DvWl *wl, int *w, int *h, int max);
 
+/* The compositor's windows (ext-foreign-toplevel-list), in the order they
+ * came: each one's identifier (stable while it lives; dwl's requests name
+ * windows by it), app id and title. dv_wtoplevels starts following them
+ * (0 when the compositor offers no list); changed runs after each window
+ * comes, changes or goes. dv_wtoplevellist gives them as they stand, valid
+ * until the next call or dispatch. */
+typedef struct {
+	char id[64], appid[256], title[256];
+} DvWtoplevel;
+int dv_wtoplevels(DvWl *wl, void (*changed)(void *data), void *data);
+int dv_wtoplevellist(DvWl *wl, const DvWtoplevel **list);
+
 /* The session lock (ext-session-lock): dv_wlock asks for it and waits for
  * the answer; NULL if refused (another locker holds it) or not offered.
  * Locked, every output has a lock surface (and one plugged in later gets

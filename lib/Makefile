@@ -5,7 +5,8 @@ CFLAGS  ?= -O2
 CFLAGS  += -std=c99 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-unused-parameter $(shell pkg-config --cflags $(PKGS)) -I.
 
 # The Wayland protocols beyond the core one, generated from protocols/.
-PROTO   = wlr-layer-shell-unstable-v1 xdg-shell cursor-shape-v1 tablet-unstable-v2 ext-session-lock-v1
+PROTO   = wlr-layer-shell-unstable-v1 xdg-shell cursor-shape-v1 tablet-unstable-v2 ext-session-lock-v1 \
+          ext-foreign-toplevel-list-v1
 PROTOH  = $(PROTO:%=%-client-protocol.h)
 PROTOO  = $(PROTO:%=%-protocol.o)
 

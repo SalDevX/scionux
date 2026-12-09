@@ -20,3 +20,8 @@ its own copyright notice and licence.
 - tablet-unstable-v2.xml: unstable/tablet from wayland-protocols 1.50, as
   above. Copyright 2014 Stephen "Lyude" Chandler Paul, 2015-2016 Red Hat;
   MIT (Expat). Needed because cursor-shape refers to the tablet tool.
+- ext-foreign-toplevel-list-v1.xml: staging/ext-foreign-toplevel-list from
+  wayland-protocols 1.50, as above. Copyright 2018 Ilia Bozhinov, 2020 Isaac
+  Freund, 2022 wb9688, 2023 i509VCB; the historical permission notice (an
+  MIT/X11-style licence) in the file. The compositor's list of windows, for
+  the dock.

@@ -21,6 +21,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include "cursor-shape-v1-client-protocol.h"
+#include "ext-foreign-toplevel-list-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "devos.h"
@@ -42,6 +43,19 @@ struct DvWl {
 	} outputs[16];
 	int noutputs;
 	DvWlock *lock;                  /* the session lock, while we hold one */
+
+	/* The compositor's windows, bound only once dv_wtoplevels asks. */
+	uint32_t toplevelname;
+	struct ext_foreign_toplevel_list_v1 *toplevellist;
+	struct Toplevel {
+		struct ext_foreign_toplevel_handle_v1 *handle;
+		DvWtoplevel now, next;  /* as last done, and as changing */
+		int done;
+	} *toplevels;
+	int ntoplevels, toplevelcap;
+	DvWtoplevel *toplevelview;      /* the done ones, for dv_wtoplevellist */
+	void (*toplevelchanged)(void *data);
+	void *topleveldata;
 
 	/* The seat: one pointer and one keyboard, as dwl has. */
 	struct wl_seat *seat;
@@ -142,6 +156,8 @@ global(void *data, struct wl_registry *registry, uint32_t name, const char *inte
 		wl->layershell = wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, version < 4 ? version : 4);
 	else if (!strcmp(interface, wp_cursor_shape_manager_v1_interface.name))
 		wl->shapes = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
+	else if (!strcmp(interface, ext_foreign_toplevel_list_v1_interface.name))
+		wl->toplevelname = name;
 	else if (!strcmp(interface, ext_session_lock_manager_v1_interface.name))
 		wl->lockmanager = wl_registry_bind(registry, name, &ext_session_lock_manager_v1_interface, 1);
 	else if (!strcmp(interface, wl_output_interface.name) && wl->noutputs < 16) {
@@ -535,6 +551,12 @@ dv_wclose(DvWl *wl)
 		wp_cursor_shape_manager_v1_destroy(wl->shapes);
 	if (wl->lockmanager)
 		ext_session_lock_manager_v1_destroy(wl->lockmanager);
+	while (wl->ntoplevels > 0)
+		ext_foreign_toplevel_handle_v1_destroy(wl->toplevels[--wl->ntoplevels].handle);
+	if (wl->toplevellist)
+		ext_foreign_toplevel_list_v1_destroy(wl->toplevellist);
+	free(wl->toplevels);
+	free(wl->toplevelview);
 	while (wl->noutputs > 0)
 		wl_output_destroy(wl->outputs[--wl->noutputs].output);
 	if (wl->layershell)
@@ -1132,4 +1154,147 @@ dv_woutputs(DvWl *wl, int *w, int *h, int max)
 		h[i] = wl->outputs[i].h;
 	}
 	return i;
+}
+
+/* ------------------------------------------------------- the window list */
+
+static struct Toplevel *
+toplevelof(DvWl *wl, struct ext_foreign_toplevel_handle_v1 *h)
+{
+	int i;
+
+	for (i = 0; i < wl->ntoplevels; i++)
+		if (wl->toplevels[i].handle == h)
+			return &wl->toplevels[i];
+	return NULL;
+}
+
+static void
+toplevelstr(char *dst, size_t size, const char *s)
+{
+	snprintf(dst, size, "%s", s ? s : "");
+}
+
+static void
+tlclosed(void *data, struct ext_foreign_toplevel_handle_v1 *h)
+{
+	DvWl *wl = data;
+	struct Toplevel *t = toplevelof(wl, h);
+	int was;
+
+	if (!t)
+		return;
+	was = t->done;
+	ext_foreign_toplevel_handle_v1_destroy(h);
+	/* the list keeps the order windows came in */
+	memmove(t, t + 1, (wl->toplevels + --wl->ntoplevels - t) * sizeof *t);
+	if (was && wl->toplevelchanged)
+		wl->toplevelchanged(wl->topleveldata);
+}
+
+static void
+tldone(void *data, struct ext_foreign_toplevel_handle_v1 *h)
+{
+	DvWl *wl = data;
+	struct Toplevel *t = toplevelof(wl, h);
+
+	if (!t)
+		return;
+	t->now = t->next;
+	t->done = 1;
+	if (wl->toplevelchanged)
+		wl->toplevelchanged(wl->topleveldata);
+}
+
+static void
+tltitle(void *data, struct ext_foreign_toplevel_handle_v1 *h, const char *title)
+{
+	struct Toplevel *t = toplevelof(data, h);
+
+	if (t)
+		toplevelstr(t->next.title, sizeof t->next.title, title);
+}
+
+static void
+tlappid(void *data, struct ext_foreign_toplevel_handle_v1 *h, const char *appid)
+{
+	struct Toplevel *t = toplevelof(data, h);
+
+	if (t)
+		toplevelstr(t->next.appid, sizeof t->next.appid, appid);
+}
+
+static void
+tlidentifier(void *data, struct ext_foreign_toplevel_handle_v1 *h, const char *id)
+{
+	struct Toplevel *t = toplevelof(data, h);
+
+	if (t)
+		toplevelstr(t->next.id, sizeof t->next.id, id);
+}
+
+static const struct ext_foreign_toplevel_handle_v1_listener tllistener = {
+	tlclosed, tldone, tltitle, tlappid, tlidentifier,
+};
+
+static void
+listtoplevel(void *data, struct ext_foreign_toplevel_list_v1 *list, struct ext_foreign_toplevel_handle_v1 *h)
+{
+	DvWl *wl = data;
+	struct Toplevel *grown;
+
+	if (wl->ntoplevels == wl->toplevelcap) {
+		if (!(grown = realloc(wl->toplevels, (wl->toplevelcap * 2 + 16) * sizeof *grown))) {
+			ext_foreign_toplevel_handle_v1_destroy(h);
+			return;
+		}
+		wl->toplevels = grown;
+		wl->toplevelcap = wl->toplevelcap * 2 + 16;
+	}
+	wl->toplevels[wl->ntoplevels++] = (struct Toplevel){ .handle = h };
+	ext_foreign_toplevel_handle_v1_add_listener(h, &tllistener, wl);
+}
+
+static void
+listfinished(void *data, struct ext_foreign_toplevel_list_v1 *list)
+{
+	DvWl *wl = data;
+
+	ext_foreign_toplevel_list_v1_destroy(list);
+	wl->toplevellist = NULL;
+}
+
+static const struct ext_foreign_toplevel_list_v1_listener listlistener = { listtoplevel, listfinished };
+
+int
+dv_wtoplevels(DvWl *wl, void (*changed)(void *data), void *data)
+{
+	if (!wl->toplevelname)
+		return 0;
+	wl->toplevelchanged = changed;
+	wl->topleveldata = data;
+	if (!wl->toplevellist) {
+		wl->toplevellist = wl_registry_bind(wl->registry, wl->toplevelname,
+			&ext_foreign_toplevel_list_v1_interface, 1);
+		ext_foreign_toplevel_list_v1_add_listener(wl->toplevellist, &listlistener, wl);
+	}
+	return 1;
+}
+
+int
+dv_wtoplevellist(DvWl *wl, const DvWtoplevel **list)
+{
+	DvWtoplevel *view;
+	int i, n = 0;
+
+	if (!(view = realloc(wl->toplevelview, (wl->ntoplevels ? wl->ntoplevels : 1) * sizeof *view))) {
+		*list = NULL;
+		return 0;
+	}
+	wl->toplevelview = view;
+	for (i = 0; i < wl->ntoplevels; i++)
+		if (wl->toplevels[i].done)
+			view[n++] = wl->toplevels[i].now;
+	*list = view;
+	return n;
 }
