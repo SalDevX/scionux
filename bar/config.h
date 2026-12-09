@@ -35,11 +35,11 @@ static const char *clockformat    = "%A %H:%M";
 static const char *clockaltformat = "%-d %B W%V %Y";
 
 /* Modules filled in by devos-bar-status, by name, in order. Middle ones sit
- * just before the clock and show only while on; right ones go after the
- * tray. Clicks on them, and on the menu button and clock, run
- * devos-bar-action <module> <button>. */
-static const char *centermodules[] = { "nightlight", "silence", "awake" };
-static const char *rightmodules[]  = { "elsewhen", "agents", "bluetooth", "audio", "network", "display", "battery" };
+ * just before the clock and show only while on (the world clock always is,
+ * right beside it); right ones go after the tray. Clicks on them, and on
+ * the menu button and clock, run devos-bar-action <module> <button>. */
+static const char *centermodules[] = { "nightlight", "silence", "awake", "elsewhen" };
+static const char *rightmodules[]  = { "agents", "bluetooth", "audio", "network", "display", "battery" };
 
 /* What's playing (Omarchy's omarchy.media widget, from devos-media's daemon):
  * the play or pause glyph and "title · artist", left of the middle modules.
