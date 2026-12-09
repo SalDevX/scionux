@@ -72,6 +72,33 @@ The panels become C programs on the library, `devos-panel` keeping its command l
 
 Testing as `CLAUDE.md` says: screenshots and mock data, never clicks on the real network, audio or Bluetooth.
 
+## Phase 2b: Wayland, with dwl as the main session (begun 2026-12-09)
+
+The user's call, ahead of "only on evidence" below: dwl becomes the main session, and dwm stays as the fallback until everything has been ported. Three rules for it:
+
+1. **Keep libdevos and all the cairo and pango drawing.** A program that draws onto a cairo surface doesn't care whether the window underneath is X11 or Wayland. Theme, draw, widgets, icons and images don't change.
+2. **Swap only the window and input layer.** X11's override-redirect windows become layer-shell surfaces (bar, dock, notifications, OSD, menus, panels), and the lock screen becomes ext-session-lock. foot and mako are the models in C. In the library that's `lib/wl.c`, beside `x11.c`, with its header half free of Wayland's types. The protocol XML is copied into `lib/protocols/` (see its `NOTICE`: wlr-layer-shell from dwl's copy, MIT/X11-style; xdg-shell from wayland-protocols, MIT).
+3. **One binary for both sessions while dwm is the fallback.** Each program picks its backend at run time (`WAYLAND_DISPLAY` set means Wayland), so the dwm session keeps working unchanged, and its X build is compared with the old one pixel for pixel, as in phase 1.
+
+What the root window does on X, Wayland has no place for. The programs leave each other files in a runtime folder instead (`lib/run.c`: `$XDG_RUNTIME_DIR/devos-<display>/`, replaced whole, followed with inotify, a lock file in place of the selection). dwl will write its state there from `config.h` and read requests the same way, as its theme already does.
+
+The order, smallest and most self-contained first:
+
+| | Program | Wayland needs | Replaces in dwl |
+| --- | --- | --- | --- |
+| 1 | OSD (done 2026-12-09, headless dwl only: a real login and key presses untested) | layer surface, no input | nothing (no OSD before) |
+| 2 | notifications | layer surface, input region for the decks, keyboard on demand | mako |
+| 3 | lock | ext-session-lock, the keyboard through xkbcommon | `devos-dwl-lock`'s locker |
+| 4 | bar | top layer with an exclusive zone; dwl's state in the runtime folder; StatusNotifierItem for the tray (XEmbed is X only) | dwlb |
+| 5 | menu, picker, panels | overlay layer with the keyboard exclusive; pointer and keyboard in the library | the dwl menu scripts |
+| 6 | polkit | as the panels | polkit-gnome |
+| 7 | dock and app grid | the window list (foreign-toplevel: dwl has none yet, a `config.h` or patch addition) | nothing |
+| 8 | Mission Control | window pictures (ext-image-copy-capture on toplevels) and dwl's zones | nothing |
+
+On the way: the pointer and keyboard (wl_seat, xkbcommon) and frame callbacks in `lib/wl.c` with the bar or the notifications, the output scale (this Mac runs scale 1 at 1680x1050 today) when a display needs it, and the dwm features dwl lacks (zones, per-tag layouts, edge resizing, `_DEVOS_*` messages) moved into `wm/dwl/config.h`. A level key needs no `dv_xlevelkey` there: dwl sees its bindings before any client.
+
+dwm becomes the fallback once the bar, notifications, lock, menus and panels run on dwl and the session has been used daily (phase 3) on it. Until then the login screen keeps both.
+
 ## Phase 3: daily use, stability first (30 days, overlapping phase 2)
 
 Use the session every day and change no architecture. Every crash, lost grab, stuck window or slow open goes in a list and is fixed before new features. At the end, re-run the baseline and decide what phase 4 and beyond really need.
@@ -88,7 +115,7 @@ This gives most of what Wayland's isolation would, without leaving X11.
 
 ## Later, and only on evidence
 
-- **Wayland.** dwl stays beside dwm. The library's drawing/window split makes a Wayland backend a contained job. Move only if X11 starts costing something real (apps dropping X11, a security need phase 4 can't meet) and dwl has become as trustworthy on this Mac as dwm. Benchmark both on the same hardware first.
+- **Wayland.** Moved up to phase 2b on 2026-12-09, at the user's call. Benchmark both sessions on the same hardware as the port goes, as phase 0's baseline does.
 - **Apple Silicon.** Through Asahi Linux, where X11 and dwm run. Keep the code free of x86 assumptions; testing it needs a contributor with an M1 or M2.
 - **Own kernel.** Not planned. Arch's kernels run this machine well; a custom one would need numbers from phase 0's baseline showing what it would gain, and it is a lot to maintain.
 
