@@ -104,9 +104,23 @@ display() {
 # At lowpercent or less the bar's battery turns urgent too.
 warnlevels=(20 10 5)
 lowpercent=10
+# One of these, picked at random under each warning's title, never the one
+# shown just before.
+lowphrases=(
+  "Running on fumes, plug in"
+  "Time to find an outlet"
+  "Find a charger, quick"
+  "Feed me electrons"
+  "Running low on juice"
+  "Charger, please"
+  "Running out of spark"
+  "Low on power, high on hope"
+  "Plug in before I nap"
+)
 lowwarned=""
+lowphrase=-1
 lowbattery() {
-  local cap=$1 status=$2 level reached=""
+  local cap=$1 status=$2 level reached="" pick
   local tag=string:x-canonical-private-synchronous:devos-battery
   if [[ $status != "Discharging" ]]; then
     [[ -n $lowwarned ]] && notify-send -u low -h "$tag" "Charging" "Battery at $cap%" 2>/dev/null
@@ -119,8 +133,12 @@ lowbattery() {
   [[ -n $reached ]] || { lowwarned=""; return; }
   [[ -n $lowwarned ]] && (( reached >= lowwarned )) && return
   lowwarned=$reached
+  pick=$(( RANDOM % (${#lowphrases[@]} - 1) ))
+  (( lowphrase >= 0 && pick >= lowphrase )) && (( pick++ ))
+  (( lowphrase < 0 )) && pick=$(( RANDOM % ${#lowphrases[@]} ))
+  lowphrase=$pick
   notify-send -u critical -h "$tag" --icon battery-caution \
-    "Battery low: $cap%" "Plug in soon, or your machine will shut down" 2>/dev/null
+    "Battery low: $cap%" "${lowphrases[pick]}" 2>/dev/null
 }
 
 # The percentage shows beside it once the battery's right button turns it on,
