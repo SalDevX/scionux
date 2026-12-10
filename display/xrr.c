@@ -160,9 +160,9 @@ readall(void)
 				d->w = m->width, d->h = m->height;
 				d->rate = moderate(m);
 				d->rotation = r == RR_Rotate_90 ? 1 : r == RR_Rotate_180 ? 2 : r == RR_Rotate_270 ? 3 : 0;
-				/* The built-in screen stays at its own mode and X scales the
-				 * resolution picked to it (setmode): its size is the crtc's
-				 * place on the screen, before rotation. */
+				/* The built-in screen's size is the crtc's place on the
+				 * screen, before rotation: a --scale-from left from before
+				 * makes it differ from the mode. */
 				if (d->builtin) {
 					d->w = d->rotation & 1 ? (int)ci->height : (int)ci->width;
 					d->h = d->rotation & 1 ? (int)ci->width : (int)ci->height;
@@ -412,31 +412,16 @@ settextsize(int px)
 	dsdone(NULL);
 }
 
-/* The built-in screen's own mode: its largest, the first of that size (X
- * lists the preferred one first). */
-static const DispMode *
-nativemode(const Disp *d)
-{
-	const DispMode *best = NULL;
-	int i;
-
-	for (i = 0; i < d->nmodes; i++)
-		if (!best || (long)d->modes[i].w * d->modes[i].h > (long)best->w * best->h)
-			best = &d->modes[i];
-	return best;
-}
-
-/* The built-in screen keeps its own mode and X scales the resolution picked
- * up to it (--scale-from), where another display changes mode: the text
- * console between two X servers is at the built-in screen's own mode, so a
- * logout and the login screen never change it, and changing it blanks the
- * screen for a second. */
+/* Every display, the built-in one included, changes to the mode picked, with
+ * no X scaling: X scaling the built-in screen (--scale-from) copied every
+ * frame through a transform outside vsync, so video tore. --scale 1x1 clears
+ * a scale left from before. */
 static void
 setmode(const char *name, unsigned long mode)
 {
 	GPtrArray *a = xrandr();
 	const Disp *d = NULL;
-	const DispMode *want = NULL, *native;
+	const DispMode *want = NULL;
 	int i;
 
 	for (i = 0; i < ds.n; i++)
@@ -448,17 +433,10 @@ setmode(const char *name, unsigned long mode)
 	add(a, "--output");
 	add(a, "%s", name);
 	add(a, "--mode");
-	if (d && d->builtin && want && (native = nativemode(d))) {
-		add(a, "0x%lx", native->id);
-		if (want->w == native->w && want->h == native->h) {
-			add(a, "--scale");
-			add(a, "1x1");
-		} else {
-			add(a, "--scale-from");
-			add(a, "%dx%d", want->w, want->h); /* before rotation, as the mode */
-		}
-	} else {
-		add(a, "0x%lx", mode);
+	add(a, "0x%lx", mode);
+	if (d && d->builtin && want) {
+		add(a, "--scale");
+		add(a, "1x1");
 	}
 	run(a);
 }

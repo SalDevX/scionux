@@ -22,11 +22,16 @@ exec >"$state/dwm.log" 2>&1
 # screen at the size Xfce uses on it, so text is the size you're used to. The
 # output is eDP-1 with the modesetting driver and eDP1 with xf86-video-intel.
 #
-# The built-in screen stays at its own mode, and X scales the size picked up
-# to it (--scale-from): the text console between two X servers, and so the
-# login screen, are at that mode, so a login and a logout never change it
-# (on this Iris Pro a change blanks the screen for a second and a half).
-# Asked again for what it already shows, xrandr does nothing.
+# The built-in screen runs at the mode of the size picked, with no X scaling,
+# so the panel's own scaler stretches it as under Xfce. X scaling it
+# (--scale-from) spared the 1.5 s blank of a mode change at login, but every
+# frame then went through a transformed copy outside vsync: video tore and
+# the Iris Pro worked hard. --scale-from stays for a size the panel has no
+# mode for. Asked again for what it already shows, xrandr does nothing.
+has() { # output size: the output offers that mode
+  awk -v o="$1" -v m="$2" '$1 == o { on = 1; next } /^[^ ]/ { on = 0 }
+    on && $1 == m { f = 1 } END { exit !f }' <<<"$current"
+}
 native() { # output: its largest mode
   awk -v o="$1" '$1 == o { on = 1; next } /^[^ ]/ { on = 0 }
     on && $1 ~ /^[0-9]+x[0-9]+$/ { split($1, s, "x"); if (s[1] * s[2] > best) { best = s[1] * s[2]; m = $1 } }
@@ -37,8 +42,9 @@ current=$(xrandr --current 2>/dev/null)
 if [[ -s $state/displays ]]; then
   while read -r output mode rate rotate x y; do
     if builtin "$output" && full=$(native "$output") && [[ -n $full ]]; then
-      if [[ $mode == "$full" ]]; then scale=(--scale 1x1); else scale=(--scale-from "$mode"); fi
-      xrandr --output "$output" --mode "$full" "${scale[@]}" --rotate "$rotate" --pos "${x}x${y}" 2>/dev/null
+      if [[ $mode == "$full" ]] || has "$output" "$mode"; then use=$mode scale=(--scale 1x1 --rate "$rate")
+      else use=$full scale=(--scale-from "$mode"); fi
+      xrandr --output "$output" --mode "$use" "${scale[@]}" --rotate "$rotate" --pos "${x}x${y}" 2>/dev/null
     else
       xrandr --output "$output" --mode "$mode" --rate "$rate" --rotate "$rotate" --pos "${x}x${y}" 2>/dev/null
     fi
@@ -46,7 +52,11 @@ if [[ -s $state/displays ]]; then
 else
   for output in eDP-1 eDP1; do
     full=$(native "$output")
-    [[ -n $full ]] && xrandr --output "$output" --mode "$full" --scale-from 1680x1050 2>/dev/null && break
+    if has "$output" 1680x1050; then
+      xrandr --output "$output" --mode 1680x1050 --scale 1x1 2>/dev/null && break
+    else
+      [[ -n $full ]] && xrandr --output "$output" --mode "$full" --scale-from 1680x1050 2>/dev/null && break
+    fi
   done
 fi
 # The display panel's text size, as Xft.dpi (12px is 96 dpi): GTK, Qt,
