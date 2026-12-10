@@ -46,6 +46,7 @@ static const char *wifiglyphs[] = { "\U000f092f", "\U000f091f", "\U000f0922", "\
 #define GL_EYE            "\U000f0208"
 #define GL_CHECK          "\U000f012c"
 #define GL_CANCEL         "✕"
+#define GL_SETTINGS       "\U000f0493"
 
 Net net;
 static const Backend *backend;
@@ -69,13 +70,13 @@ static int anchorset, outh;
 
 /* what can be pointed at, as drawn last */
 enum { H_QR, H_SPEED, H_SWITCH, H_PORTAL, H_COPYIP, H_COPYGW, H_BANDAUTO, H_BAND, H_DNS,
-       H_ROW, H_FORGET, H_REVEAL, H_SUBMIT, H_CANCEL, H_PASS, H_IDENT, H_LIST };
+       H_ROW, H_FORGET, H_GEAR, H_OPT, H_PRIO, H_REVEAL, H_SUBMIT, H_CANCEL, H_PASS, H_IDENT, H_LIST };
 typedef struct {
 	DvRect r;
 	int kind, index;
 	const char *tip;
 } Hit;
-static Hit hits[MAXNETS * 2 + 64];
+static Hit hits[MAXNETS * 3 + 64];
 static int nhits;
 static DvRect listbox;                /* the list's clip */
 static double listfull;               /* its whole height, scrolled or not */
@@ -84,13 +85,24 @@ static double listfull;               /* its whole height, scrolled or not */
  * pointer moves it too */
 enum { S_HEADER, S_PORTAL, S_BAND, S_DNS, S_WIFI };
 static int cursoron, section = S_DNS, headerindex, bandindex, bandauto = 1, dnsindex, selected = -1;
-static int forgetfocus;
+static int forgetfocus, gearfocus;
 
 /* the passphrase prompt, open under one row */
 static char promptssid[sizeof net.nets[0].ssid];
 static int promptopen, revealed, identfocus;
 static char pass[256], ident[256];
 static int failshown;                 /* the prompt's "Wrong password", for 2s */
+static int promptsave;                /* the prompt changes a saved password, without joining */
+
+/* a saved network's settings, open under its row: auto-connect, metered,
+ * priority and, for a secured one, its password; optfocus is the cursor in
+ * it (OPT_* for the switches and the priority, OPT_PASS for the button, -1
+ * on the row itself) and priofocus the priority pill under it */
+#define OPT_PASS 3
+static char drawerssid[sizeof net.nets[0].ssid];
+static int draweropen, optfocus = -1, priofocus;
+static const char *priolabels[] = { "Low", "Normal", "High" };
+static char shownsaved[sizeof net.savedssid];  /* the "Saved" being shown */
 
 /* the list's order while open: first seen first, so rows don't move under
  * the pointer; a network moves only between known and other */
@@ -124,6 +136,33 @@ static int
 needscreds(const Wifi *w)
 {
 	return w->security != SEC_OPEN && w->security != SEC_OWE;
+}
+
+/* a saved network whose settings drawer is open */
+static int
+draweron(const Wifi *w)
+{
+	return draweropen && !strcmp(drawerssid, w->ssid);
+}
+
+static int
+prompton(const Wifi *w)
+{
+	return promptopen && !strcmp(promptssid, w->ssid);
+}
+
+static int
+saving(const Wifi *w)
+{
+	return *net.savingssid && !strcmp(net.savingssid, w->ssid);
+}
+
+/* the drawer's items in order, for the cursor: the password's only for a
+ * network that has one */
+static int
+draweritems(const Wifi *w)
+{
+	return needscreds(w) ? 4 : 3;
 }
 
 static int
@@ -237,7 +276,9 @@ dnseffective(void)
 static int
 bysignal(const void *a, const void *b)
 {
-	return net.nets[*(const int *)b].signal - net.nets[*(const int *)a].signal;
+	const Wifi *x = &net.nets[*(const int *)a], *y = &net.nets[*(const int *)b];
+
+	return x->signal != y->signal ? y->signal - x->signal : strcmp(x->ssid, y->ssid);
 }
 
 static void
@@ -261,12 +302,12 @@ sortrows(void)
 	for (i = 0; i < nfresh && norder < MAXNETS; i++)
 		snprintf(order[norder++], sizeof order[0], "%s", net.nets[fresh[i]].ssid);
 	nrows = 0;
-	for (g = 0; g < 3; g++)
+	for (g = 0; g < 4; g++)
 		for (j = 0; j < norder; j++)
 			for (i = 0; i < net.nnets; i++) {
 				if (strcmp(order[j], net.nets[i].ssid))
 					continue;
-				group = net.nets[i].connected ? 0 : net.nets[i].known ? 1 : 2;
+				group = net.nets[i].connected ? 0 : !net.nets[i].inrange ? 3 : net.nets[i].known ? 1 : 2;
 				if (group == g)
 					rows[nrows++] = i;
 				break;
@@ -281,6 +322,15 @@ sortrows(void)
 		selected = nrows - 1;
 	if (forgetfocus && (selected < 0 || !net.nets[rows[selected]].known || net.nets[rows[selected]].connected))
 		forgetfocus = 0;
+	if (gearfocus && (selected < 0 || !net.nets[rows[selected]].known))
+		gearfocus = 0;
+	/* a forgotten network's drawer goes with it */
+	if (draweropen) {
+		for (i = 0; i < nrows && strcmp(net.nets[rows[i]].ssid, drawerssid); i++)
+			;
+		if (i == nrows || !net.nets[rows[i]].known)
+			draweropen = 0, optfocus = -1;
+	}
 }
 
 static const char *
@@ -288,6 +338,8 @@ sectiontitle(int r)
 {
 	Wifi *w = &net.nets[rows[r]], *prev = r > 0 ? &net.nets[rows[r - 1]] : NULL;
 
+	if (!w->inrange && !w->connected)
+		return r == 0 || prev->inrange || prev->connected ? "SAVED, OUT OF RANGE" : NULL;
 	if ((w->known || w->connected) && r == 0)
 		return "KNOWN NETWORKS";
 	if (!w->known && !w->connected && (r == 0 || prev->known || prev->connected))
@@ -672,8 +724,10 @@ rowstatus(Wifi *w, int *urgent, int *dim)
 	int failed = *net.failure && !strcmp(net.failssid, w->ssid);
 
 	*urgent = *dim = 0;
-	if (promptopen && !strcmp(promptssid, w->ssid))
+	if (prompton(w) && !promptsave)
 		return *dim = !busy && !failed && !w->connected, NULL;
+	if (saving(w))
+		return *dim = !w->connected, "Saving…";
 	if (busy)
 		return net.action == ACT_CONNECT ? "Connecting…" : net.action == ACT_DISCONNECT
 		       ? "Disconnecting…" : "Forgetting…";
@@ -681,11 +735,19 @@ rowstatus(Wifi *w, int *urgent, int *dim)
 		return *urgent = 1, net.failure;
 	if (w->connected && net.kind == KIND_WIFI && portal())
 		return *urgent = 1, "Sign-in required";
+	if (*net.savedssid && !strcmp(net.savedssid, w->ssid))
+		return *dim = !w->connected, w->connected ? "Connected · Saved" : "Saved";
 	if (w->connected)
 		return "Connected";
 	*dim = 1;
+	if (!w->inrange)
+		return w->known && !w->autoconnect ? "Out of range · Won't join automatically" : "Out of range";
+	if (w->known && !w->autoconnect)
+		return "Won't join automatically";
 	return NULL;
 }
+
+static double drawer(cairo_t *cr, Wifi *w, double x, double y, double width, int draw);
 
 static double
 rowheight(cairo_t *cr, Wifi *w)
@@ -696,9 +758,11 @@ rowheight(cairo_t *cr, Wifi *w)
 	if (rowstatus(w, &urgent, &dim))
 		info += 1 + dv_textheight(cr, font, DV_CAPTION);
 	h = fmax(dv_textheight(cr, font, DV_TITLE), info) + DV_ROWPADX;
-	if (promptopen && !strcmp(promptssid, w->ssid))
+	if (prompton(w))
 		h += 4 + (w->security == SEC_EAP ? dv_fieldheight(cr, font, DV_PADY) + 4 : 0)
 		     + dv_fieldheight(cr, font, DV_PADY) + DV_GAP + 6;
+	else if (draweron(w))
+		h += 4 + drawer(cr, w, 0, 0, 0, 0) + 8;
 	return h;
 }
 
@@ -708,7 +772,7 @@ static void
 prompt(cairo_t *cr, Wifi *w, double x, double y, double width)
 {
 	double fh = dv_fieldheight(cr, font, DV_PADY), b = dv_iconbuttonsize(DV_TITLE), aw = 3 * b + 4, ay;
-	int busy = net.action == ACT_CONNECT && !strcmp(net.actionssid, w->ssid);
+	int busy = promptsave ? saving(w) : net.action == ACT_CONNECT && !strcmp(net.actionssid, w->ssid);
 	DvRect r;
 
 	if (busy || failshown) {
@@ -718,7 +782,8 @@ prompt(cairo_t *cr, Wifi *w, double x, double y, double width)
 			r.y += (fh + 4) / 2;
 		dv_box(cr, r, DV_RADIUS, theme.fg, DV_FILLIDLE, DV_LINEIDLE);
 		dv_rgba(cr, failshown ? theme.urgent : theme.fg, 1);
-		dv_label(cr, font, failshown ? "Wrong password" : "Connecting…", DV_BODYSMALL, PANGO_WEIGHT_NORMAL,
+		dv_label(cr, font, failshown ? "Wrong password" : promptsave ? "Saving…" : "Connecting…", DV_BODYSMALL,
+		         PANGO_WEIGHT_NORMAL,
 		         x + width / 2, r.y + (r.h - th) / 2, 0, DV_CENTER);
 		return;
 	}
@@ -730,7 +795,7 @@ prompt(cairo_t *cr, Wifi *w, double x, double y, double width)
 		y += fh + 4;
 	}
 	r = (DvRect){ x, y, width - aw - 6, fh };
-	dv_field(cr, &theme, font, r, DV_GAP, pass, "Passphrase", !revealed,
+	dv_field(cr, &theme, font, r, DV_GAP, pass, promptsave ? "New passphrase" : "Passphrase", !revealed,
 	         (!identfocus ? DV_FOCUS : 0) | (dv_in(r, px, py) ? DV_HOT : 0));
 	addhit(r, H_PASS, 0, NULL);
 	ay = y + (fh - b) / 2;
@@ -741,10 +806,70 @@ prompt(cairo_t *cr, Wifi *w, double x, double y, double width)
 	dv_iconbutton(cr, &theme, font, r, GL_CHECK, DV_TITLE,
 	              (!*pass || (w->security == SEC_EAP && !*ident)) ? DV_DISABLED
 	              : pointed(H_SUBMIT, 0) ? DV_HOT : 0);
-	addhit(r, H_SUBMIT, 0, "Connect");
+	addhit(r, H_SUBMIT, 0, promptsave ? "Save password" : "Connect");
 	r.x += b + 2;
 	dv_iconbutton(cr, &theme, font, r, GL_CANCEL, DV_BODYSMALL, pointed(H_CANCEL, 0) ? DV_HOT : 0);
 	addhit(r, H_CANCEL, 0, "Cancel");
+}
+
+/* is the cursor or the pointer on a drawer item */
+static int
+optpointed(int option)
+{
+	return cursoron && section == S_WIFI && optfocus == option;
+}
+
+/* The settings drawer under a saved network's row: Join automatically and
+ * Metered as switches, Priority as three pills, and Change password for a
+ * secured network. Returns its height; with draw 0 it only measures. */
+static double
+drawer(cairo_t *cr, Wifi *w, double x, double y, double width, int draw)
+{
+	/* in OPT_* order, which is the cursor's */
+	static const char *labels[] = { "Join automatically", "Priority", "Metered connection" };
+	double sw, sh, pillh = dv_buttonheight(cr, font, DV_BODYSMALL, DV_PADY), th, ih, pill = 58, top = y;
+	int i, n = draweritems(w), busy = saving(w), state, on;
+
+	dv_switchsize(round(DV_CAPTION * 1.2), 3, &sw, &sh);
+	th = dv_textheight(cr, font, DV_BODYSMALL);
+	ih = fmax(th, fmax(sh, pillh));
+	if (!draw)
+		return n * ih + (n - 1) * 6;
+
+	for (i = 0; i < n; i++, y += ih + 6) {
+		int opt = i;
+		DvRect line = { x, y, width, ih };
+
+		if (opt == OPT_PASS) {
+			state = DV_BORDERED | (busy ? DV_DISABLED : 0) | (optpointed(OPT_PASS) ? DV_HOT : 0);
+			dv_button(cr, &theme, font, line, "Change password…", DV_BODYSMALL, state);
+			addhit(line, H_OPT, OPT_PASS, NULL);
+			continue;
+		}
+		dv_rgba(cr, theme.fg, busy ? 0.5 : 1);
+		dv_label(cr, font, labels[opt], DV_BODYSMALL, PANGO_WEIGHT_NORMAL, x, y + (ih - th) / 2,
+		         width - (opt == OPT_PRIORITY ? 3 * pill + 8 : sw) - 8, DV_LEFT);
+		if (opt == OPT_PRIORITY) {
+			for (int k = 0; k < 3; k++) {
+				DvRect r = { x + width - (3 - k) * pill - (2 - k) * 4, y + (ih - pillh) / 2, pill, pillh };
+
+				state = DV_BORDERED | (busy ? DV_DISABLED : 0);
+				if (w->priority == k - 1)
+					state |= DV_ACTIVE;
+				if (optpointed(OPT_PRIORITY) && priofocus == k)
+					state |= DV_HOT;
+				dv_button(cr, &theme, font, r, priolabels[k], DV_BODYSMALL, state);
+				addhit(r, H_PRIO, k, k == 2 ? "Join before other saved networks"
+				                     : k == 0 ? "Join only when nothing better is around" : NULL);
+			}
+			continue;
+		}
+		on = opt == OPT_AUTOCONNECT ? w->autoconnect : w->metered;
+		state = (busy ? DV_DISABLED : 0) | (optpointed(opt) ? DV_HOT : 0);
+		dv_switch(cr, &theme, x + width - sw, y + (ih - sh) / 2, round(DV_CAPTION * 1.2), 3, on, state);
+		addhit(line, H_OPT, opt, opt == OPT_METERED ? "Apps and updates go easy on data" : NULL);
+	}
+	return y - 6 - top;
 }
 
 static void
@@ -754,22 +879,32 @@ drawrow(cairo_t *cr, int r, double y, double h)
 	int urgent, dim, state = 0, isselected = section == S_WIFI && selected == r;
 	int canforget = w->known && !w->connected;
 	int forgetfocused = isselected && forgetfocus && canforget;
-	int forgetvisible, rightvisible = needscreds(w) || canforget;
+	int gearfocused = isselected && cursoron && gearfocus && w->known;
+	int forgetvisible, rightvisible = needscreds(w) || canforget, gearvisible;
 	const char *status = rowstatus(w, &urgent, &dim), *glyph;
 	double bodyh = h, gh = dv_textheight(cr, font, DV_TITLE), nameh = dv_textheight(cr, font, DV_BODY);
 	double infoh = nameh + (status ? 1 + dv_textheight(cr, font, DV_CAPTION) : 0), gw, x, infow;
-	DvRect body, right;
+	DvRect body, right, gear;
 
-	if (promptopen && !strcmp(promptssid, w->ssid))
+	if (prompton(w) || draweron(w))
 		bodyh = fmax(gh, infoh) + DV_ROWPADX;
 	body = (DvRect){ ox, y, cw, bodyh };
 	right = (DvRect){ ox + cw - 10 - 22, y + (bodyh - 22) / 2, 22, 22 };
+	gear = right;
+	if (rightvisible)
+		gear.x -= 22 + 4;
 	forgetvisible = canforget && (!needscreds(w) || forgetfocused || dv_in(right, px, py));
+	/* the settings button shows on a saved network under the cursor or
+	 * pointer, and while its drawer is open */
+	gearvisible = w->known && (draweron(w) || gearfocused || (cursoron && isselected) || dv_in(body, px, py));
 
-	if (cursoron && isselected && !forgetfocus)
+	if (cursoron && isselected && !forgetfocus && !gearfocus && optfocus < 0)
 		state |= DV_HOT;
 	if (w->connected)
 		state |= DV_CHOSEN;
+	/* an open drawer stays framed with its row while the cursor's in it */
+	if (draweron(w))
+		state |= DV_BORDERED;
 	dv_surface(cr, (DvRect){ ox, y, cw, h }, theme.fg, state);
 
 	/* the signal, in the status's colour */
@@ -793,11 +928,26 @@ drawrow(cairo_t *cr, int r, double y, double h)
 		dv_label(cr, font, forgetvisible ? GL_FORGET : GL_LOCK, DV_SUBTITLE, PANGO_WEIGHT_NORMAL,
 		         right.x + 11, right.y + (22 - dv_textheight(cr, font, DV_SUBTITLE)) / 2, 0, DV_CENTER);
 	}
+	/* the row first: what's drawn on it is found before it */
+	addhit(body, H_ROW, r, NULL);
 	if (canforget)
 		addhit(right, H_FORGET, r, "Forget network");
+	if (gearvisible) {
+		if (gearfocused || draweron(w))
+			dv_box(cr, gear, DV_RADIUS, theme.fg, gearfocused ? DV_FILLHOT : DV_FILLIDLE,
+			       gearfocused ? DV_LINEHOT : DV_LINEIDLE);
+		if (gearfocused || draweron(w) || dv_in(gear, px, py))
+			dv_rgba(cr, theme.fg, 1);
+		else
+			dv_darker(cr, theme.fg, 1.4, 1);
+		dv_label(cr, font, GL_SETTINGS, DV_SUBTITLE, PANGO_WEIGHT_NORMAL,
+		         gear.x + 11, gear.y + (22 - dv_textheight(cr, font, DV_SUBTITLE)) / 2, 0, DV_CENTER);
+	}
+	if (w->known)
+		addhit(gear, H_GEAR, r, draweron(w) ? "Hide settings" : "Network settings");
 
 	x = ox + 10 + gw + 10;
-	infow = ox + cw - 10 - (rightvisible ? 22 + 8 : 0) - x;
+	infow = ox + cw - 10 - (rightvisible ? 22 + 8 : 0) - (w->known ? 22 + 4 : 0) - x;
 	dv_rgba(cr, theme.fg, 1);
 	dv_label(cr, font, *w->ssid ? w->ssid : "Hidden", DV_BODY, PANGO_WEIGHT_NORMAL, x, y + (bodyh - infoh) / 2,
 	         infow, DV_LEFT);
@@ -809,9 +959,10 @@ drawrow(cairo_t *cr, int r, double y, double h)
 		dv_label(cr, font, status, DV_CAPTION, PANGO_WEIGHT_NORMAL, x, y + (bodyh - infoh) / 2 + nameh + 1,
 		         infow, DV_LEFT);
 	}
-	addhit(body, H_ROW, r, NULL);
-	if (promptopen && !strcmp(promptssid, w->ssid))
+	if (prompton(w))
 		prompt(cr, w, ox + 10, y + bodyh + 4, cw - 20);
+	else if (draweron(w))
+		drawer(cr, w, ox + 10, y + bodyh + 4, cw - 20, 1);
 }
 
 /* The networks: a scrolling list with Known and Other headers. */
@@ -1209,7 +1360,7 @@ togglewifi(void)
 static void
 cancelprompt(void)
 {
-	promptopen = revealed = identfocus = failshown = 0;
+	promptopen = revealed = identfocus = failshown = promptsave = 0;
 	*promptssid = '\0';
 	memset(pass, 0, sizeof pass);
 	memset(ident, 0, sizeof ident);
@@ -1241,12 +1392,93 @@ submit(void)
 	for (int i = 0; i < net.nnets; i++)
 		if (!strcmp(net.nets[i].ssid, promptssid))
 			w = &net.nets[i];
-	if (!w || net.action != ACT_NONE || !*pass)
+	if (!w || !*pass)
 		return;
-	if (w->security == SEC_EAP && !*ident)
+	if (promptsave) {
+		/* an enterprise network's identity stays as saved when left empty */
+		if (*net.savingssid)
+			return;
+		backend->setpass(promptssid, w->security == SEC_EAP ? ident : NULL, pass);
+		memset(pass, 0, sizeof pass);
+		return;
+	}
+	if (net.action != ACT_NONE || (w->security == SEC_EAP && !*ident))
 		return;
 	backend->connect(promptssid, w->security == SEC_EAP ? ident : NULL, pass);
 	memset(pass, 0, sizeof pass);
+}
+
+/* the row an SSID is on, or -1 */
+static int
+rowof(const char *ssid)
+{
+	for (int r = 0; r < nrows; r++)
+		if (!strcmp(net.nets[rows[r]].ssid, ssid))
+			return r;
+	return -1;
+}
+
+static void
+closedrawer(void)
+{
+	draweropen = 0;
+	optfocus = -1;
+}
+
+/* Opens or closes a saved network's settings under its row. */
+static void
+toggledrawer(int r)
+{
+	Wifi *w;
+
+	if (r < 0 || r >= nrows || !net.nets[rows[r]].known)
+		return;
+	w = &net.nets[rows[r]];
+	if (draweron(w)) {
+		closedrawer();
+	} else {
+		if (promptopen)
+			cancelprompt();
+		draweropen = 1;
+		snprintf(drawerssid, sizeof drawerssid, "%s", w->ssid);
+		priofocus = w->priority + 1;
+	}
+	section = S_WIFI, selected = r, forgetfocus = 0;
+	keepinview();
+}
+
+/* A drawer item done: a switch flips, the priority takes the pill under the
+ * cursor, the password button opens the prompt to change it. */
+static void
+optact(int option, int level)
+{
+	Wifi *w;
+	int r = rowof(drawerssid);
+
+	if (!draweropen || r < 0 || *net.savingssid)
+		return;
+	w = &net.nets[rows[r]];
+	switch (option) {
+	case OPT_AUTOCONNECT:
+		backend->setoption(w->ssid, OPT_AUTOCONNECT, !w->autoconnect);
+		break;
+	case OPT_METERED:
+		backend->setoption(w->ssid, OPT_METERED, !w->metered);
+		break;
+	case OPT_PRIORITY:
+		if (level - 1 != w->priority)
+			backend->setoption(w->ssid, OPT_PRIORITY, level - 1);
+		break;
+	case OPT_PASS:
+		if (!needscreds(w))
+			break;
+		closedrawer();
+		openprompt(w->ssid);
+		promptsave = 1;
+		/* the identity's kept unless a new one's typed */
+		identfocus = 0;
+		break;
+	}
 }
 
 static void
@@ -1257,8 +1489,13 @@ activaterow(int r)
 	if (r < 0 || r >= nrows || net.action != ACT_NONE)
 		return;
 	w = &net.nets[rows[r]];
-	if (promptopen && !strcmp(promptssid, w->ssid))
+	if (prompton(w))
 		return;
+	/* out of reach, the row can only show its settings */
+	if (!w->inrange && !w->connected) {
+		toggledrawer(r);
+		return;
+	}
 	if (w->connected)
 		backend->disconnect(w->ssid);
 	else if (needscreds(w) && !w->known)
@@ -1396,7 +1633,11 @@ activate(void)
 		setdns(dnsproviders[dnsindex]);
 		break;
 	case S_WIFI:
-		if (forgetfocus)
+		if (optfocus >= 0)
+			optact(optfocus, priofocus);
+		else if (gearfocus)
+			toggledrawer(selected);
+		else if (forgetfocus)
 			forgetrow(selected);
 		else
 			activaterow(selected);
@@ -1494,15 +1735,31 @@ move(int dx, int dy)
 					selected = 0;
 			}
 			break;
-		case S_WIFI:
-			if (dy < 0 && selected <= 0) {
+		case S_WIFI: {
+			/* the open drawer's items are stops between its row and the next */
+			int dr = draweropen ? rowof(drawerssid) : -1;
+			int items = dr >= 0 ? draweritems(&net.nets[rows[dr]]) : 0;
+
+			forgetfocus = gearfocus = 0;
+			if (optfocus >= 0 && selected == dr) {
+				optfocus += dy;
+				if (optfocus >= items) {
+					optfocus = -1;
+					if (selected + 1 < nrows)
+						selected++;
+				}
+				/* back above the first item is the row itself (-1) */
+			} else if (dy > 0 && selected == dr && dr >= 0) {
+				optfocus = 0;
+			} else if (dy < 0 && selected <= 0) {
 				section = S_DNS;
-				forgetfocus = 0;
 			} else {
 				selected = selected + dy < 0 ? 0 : selected + dy >= nrows ? nrows - 1 : selected + dy;
-				forgetfocus = 0;
+				if (dy < 0 && selected == dr && dr >= 0)
+					optfocus = items - 1;
 			}
 			break;
+		}
 		}
 	}
 	if (dx) {
@@ -1513,8 +1770,25 @@ move(int dx, int dy)
 		else if (section == S_DNS)
 			dnsindex = dnsindex + dx < 0 ? 0 : dnsindex + dx >= (int)LENGTH(dnsproviders)
 			           ? (int)LENGTH(dnsproviders) - 1 : dnsindex + dx;
-		else if (section == S_WIFI && selected >= 0 && selected < nrows)
-			forgetfocus = dx > 0 && net.nets[rows[selected]].known && !net.nets[rows[selected]].connected;
+		else if (section == S_WIFI && optfocus == OPT_PRIORITY)
+			priofocus = priofocus + dx < 0 ? 0 : priofocus + dx > 2 ? 2 : priofocus + dx;
+		else if (section == S_WIFI && optfocus < 0 && selected >= 0 && selected < nrows) {
+			/* sideways along the row: itself, its settings, Forget */
+			Wifi *w = &net.nets[rows[selected]];
+			int stops[3], n = 0, at = 0;
+
+			stops[n++] = 0;
+			if (w->known)
+				stops[n++] = 1;
+			if (w->known && !w->connected)
+				stops[n++] = 2;
+			for (int i = 0; i < n; i++)
+				if (stops[i] == (forgetfocus ? 2 : gearfocus ? 1 : 0))
+					at = i;
+			at = at + dx < 0 ? 0 : at + dx >= n ? n - 1 : at + dx;
+			gearfocus = stops[at] == 1;
+			forgetfocus = stops[at] == 2;
+		}
 	}
 	keepinview();
 }
@@ -1557,7 +1831,8 @@ promptkey(KeySym sym, const char *text, int len, unsigned int mods)
 static void
 keyact(KeySym sym, const char *text, int len, unsigned int state)
 {
-	int busy = net.action == ACT_CONNECT && !strcmp(net.actionssid, promptssid);
+	int busy = promptsave ? *net.savingssid && !strcmp(net.savingssid, promptssid)
+	                      : net.action == ACT_CONNECT && !strcmp(net.actionssid, promptssid);
 
 	if (qrstate != QR_OFF) {
 		if (sym == XK_Escape)
@@ -1576,7 +1851,16 @@ keyact(KeySym sym, const char *text, int len, unsigned int state)
 	}
 	switch (sym) {
 	case XK_Escape:
-		quit();
+		/* an open drawer closes before the panel does */
+		if (draweropen) {
+			int r = rowof(drawerssid);
+
+			closedrawer();
+			if (r >= 0)
+				section = S_WIFI, selected = r;
+		} else {
+			quit();
+		}
 		break;
 	case XK_Down: case XK_j:
 		move(0, 1);
@@ -1681,10 +1965,21 @@ motion(double x, double y)
 		cursoron = 1, section = S_DNS, dnsindex = h->index;
 		break;
 	case H_ROW:
-		cursoron = 1, section = S_WIFI, selected = h->index, forgetfocus = 0;
+		cursoron = 1, section = S_WIFI, selected = h->index, forgetfocus = gearfocus = 0, optfocus = -1;
 		break;
 	case H_FORGET:
-		cursoron = 1, section = S_WIFI, selected = h->index, forgetfocus = 1;
+		cursoron = 1, section = S_WIFI, selected = h->index, forgetfocus = 1, gearfocus = 0, optfocus = -1;
+		break;
+	case H_GEAR:
+		cursoron = 1, section = S_WIFI, selected = h->index, gearfocus = 1, forgetfocus = 0, optfocus = -1;
+		break;
+	case H_OPT: case H_PRIO:
+		cursoron = 1, section = S_WIFI, forgetfocus = gearfocus = 0;
+		if (rowof(drawerssid) >= 0)
+			selected = rowof(drawerssid);
+		optfocus = h->kind == H_PRIO ? OPT_PRIORITY : h->index;
+		if (h->kind == H_PRIO)
+			priofocus = h->index;
 		break;
 	}
 	(void)hc;
@@ -1756,6 +2051,15 @@ press(int x, int y, unsigned int button, unsigned long time)
 	case H_FORGET:
 		forgetrow(h->index);
 		break;
+	case H_GEAR:
+		toggledrawer(h->index);
+		break;
+	case H_OPT:
+		optact(h->index, priofocus);
+		break;
+	case H_PRIO:
+		optact(OPT_PRIORITY, h->index);
+		break;
 	case H_REVEAL:
 		revealed = !revealed;
 		break;
@@ -1812,6 +2116,26 @@ failtimeout(gpointer data)
 
 static int lastwifion = -1;
 
+static gboolean
+savedtimeout(gpointer data)
+{
+	/* only the "Saved" this timer was for */
+	if (!strcmp(net.savedssid, shownsaved))
+		*net.savedssid = '\0';
+	*shownsaved = '\0';
+	redraw();
+	return G_SOURCE_REMOVE;
+}
+
+static gboolean
+savefailtimeout(gpointer data)
+{
+	if (!strcmp(net.failure, "Couldn't save"))
+		*net.failure = *net.failssid = '\0';
+	redraw();
+	return G_SOURCE_REMOVE;
+}
+
 void
 netchanged(void)
 {
@@ -1835,8 +2159,21 @@ netchanged(void)
 		failshown = 1;
 		g_timeout_add(2000, failtimeout, NULL);
 	}
+	/* a saved setting or password says so for two seconds; a password
+	 * changed closes its prompt */
+	if (*net.savedssid && strcmp(net.savedssid, shownsaved)) {
+		snprintf(shownsaved, sizeof shownsaved, "%s", net.savedssid);
+		g_timeout_add(2000, savedtimeout, NULL);
+		if (promptopen && promptsave && !strcmp(promptssid, net.savedssid))
+			cancelprompt();
+	}
+	if (*net.failure && !strcmp(net.failure, "Couldn't save") && !*net.savingssid) {
+		if (promptopen && promptsave && !strcmp(promptssid, net.failssid))
+			cancelprompt();
+		g_timeout_add(3000, savefailtimeout, NULL);
+	}
 	/* a network that joined closes its prompt */
-	if (promptopen)
+	if (promptopen && !promptsave)
 		for (int i = 0; i < net.nnets; i++)
 			if (net.nets[i].connected && !strcmp(net.nets[i].ssid, promptssid))
 				cancelprompt();

@@ -87,6 +87,8 @@ security(NMAccessPoint *ap)
 	return SEC_OPEN;
 }
 
+static int joinable(NMConnection *c);
+
 /* The most recently used saved profile for an SSID, if any. */
 static NMRemoteConnection *
 saved(const char *ssid)
@@ -101,7 +103,7 @@ saved(const char *ssid)
 	for (i = 0; i < all->len; i++) {
 		NMConnection *c = NM_CONNECTION(all->pdata[i]);
 
-		if (!(s = connssid(c)))
+		if (!joinable(c) || !(s = connssid(c)))
 			continue;
 		if (!strcmp(s, ssid)) {
 			sc = nm_connection_get_setting_connection(c);
@@ -112,6 +114,45 @@ saved(const char *ssid)
 		g_free(s);
 	}
 	return best;
+}
+
+/* A saved profile's security, as an access point's would read. */
+static int
+profilesecurity(NMConnection *c)
+{
+	NMSettingWirelessSecurity *sec = nm_connection_get_setting_wireless_security(c);
+	const char *mgmt = sec ? nm_setting_wireless_security_get_key_mgmt(sec) : NULL;
+
+	if (!mgmt)
+		return SEC_OPEN;
+	if (!strncmp(mgmt, "wpa-eap", 7) || !strcmp(mgmt, "ieee8021x"))
+		return SEC_EAP;
+	if (!strcmp(mgmt, "owe"))
+		return SEC_OWE;
+	return SEC_PSK;
+}
+
+/* A client profile (not a hotspot this machine runs) for a network. */
+static int
+joinable(NMConnection *c)
+{
+	NMSettingWireless *w = nm_connection_get_setting_wireless(c);
+	const char *mode = w ? nm_setting_wireless_get_mode(w) : NULL;
+
+	return w && (!mode || !strcmp(mode, NM_SETTING_WIRELESS_MODE_INFRA));
+}
+
+/* A saved network's settings, from its most recently used profile. */
+static void
+readsettings(Wifi *w, NMRemoteConnection *rc)
+{
+	NMSettingConnection *sc = nm_connection_get_setting_connection(NM_CONNECTION(rc));
+	int prio;
+
+	w->autoconnect = sc ? nm_setting_connection_get_autoconnect(sc) : 1;
+	prio = sc ? nm_setting_connection_get_autoconnect_priority(sc) : 0;
+	w->priority = prio > 0 ? PRIO_HIGH : prio < 0 ? PRIO_LOW : PRIO_NORMAL;
+	w->metered = sc && nm_setting_connection_get_metered(sc) == NM_METERED_YES;
 }
 
 static const char *
@@ -233,7 +274,7 @@ read_(void)
 {
 	const GPtrArray *devs = nm_client_get_devices(client);
 	NMActiveConnection *primary = nm_client_get_primary_connection(client);
-	const GPtrArray *aps, *pdevs;
+	const GPtrArray *aps, *pdevs, *all;
 	NMAccessPoint *active = NULL;
 	NMRemoteConnection *rc;
 	NMSettingWireless *sw;
@@ -329,6 +370,7 @@ read_(void)
 				net.nets[n].signal = -1;
 			}
 			if (n >= 0) {
+				net.nets[n].inrange = 1;
 				if (strength > net.nets[n].signal) {
 					net.nets[n].signal = strength;
 					net.nets[n].security = security(ap);
@@ -338,8 +380,37 @@ read_(void)
 			}
 			g_free(s);
 		}
-		for (j = 0; j < net.nnets; j++)
-			net.nets[j].known = *net.nets[j].ssid && saved(net.nets[j].ssid) != NULL;
+		for (j = 0; j < net.nnets; j++) {
+			rc = *net.nets[j].ssid ? saved(net.nets[j].ssid) : NULL;
+			net.nets[j].known = rc != NULL;
+			if (rc)
+				readsettings(&net.nets[j], rc);
+		}
+
+		/* the saved networks out of reach, so their settings can still be
+		 * changed and they can be forgotten */
+		all = nm_client_get_connections(client);
+		for (i = 0; all && i < all->len; i++) {
+			NMConnection *c = NM_CONNECTION(all->pdata[i]);
+
+			if (!joinable(c) || !(s = connssid(c)))
+				continue;
+			for (j = 0, n = -1; j < net.nnets; j++)
+				if (!strcmp(net.nets[j].ssid, s))
+					n = j;
+			if (n < 0 && *s && net.nnets < MAXNETS) {
+				Wifi *w = &net.nets[net.nnets++];
+
+				memset(w, 0, sizeof *w);
+				snprintf(w->ssid, sizeof w->ssid, "%s", s);
+				w->signal = -1;
+				w->known = 1;
+				rc = saved(s);
+				w->security = profilesecurity(NM_CONNECTION(rc));
+				readsettings(w, rc);
+			}
+			g_free(s);
+		}
 	}
 	g_free(activessid);
 }
@@ -423,6 +494,20 @@ watchdevice(NMDevice *d)
 		for (i = 0; i < aps->len; i++)
 			watchap(aps->pdata[i]);
 	}
+}
+
+/* a profile changed elsewhere (nmcli, another panel) */
+static void
+watchconnection(NMRemoteConnection *rc)
+{
+	g_signal_connect_swapped(rc, NM_CONNECTION_CHANGED, G_CALLBACK(changed), NULL);
+}
+
+static void
+connectionadded(NMClient *c, NMRemoteConnection *rc)
+{
+	watchconnection(rc);
+	refresh();
 }
 
 static void
@@ -550,13 +635,16 @@ nstart(void)
 	g_signal_connect_swapped(client, "notify::" NM_CLIENT_ACTIVE_CONNECTIONS, G_CALLBACK(changed), NULL);
 	g_signal_connect_swapped(client, "notify::" NM_CLIENT_CONNECTIVITY, G_CALLBACK(connectivitychanged), NULL);
 	g_signal_connect_swapped(client, "notify::" NM_CLIENT_NM_RUNNING, G_CALLBACK(changed), NULL);
-	g_signal_connect_swapped(client, "connection-added", G_CALLBACK(changed), NULL);
+	g_signal_connect(client, "connection-added", G_CALLBACK(connectionadded), NULL);
 	g_signal_connect_swapped(client, "connection-removed", G_CALLBACK(changed), NULL);
 	g_signal_connect(client, "device-added", G_CALLBACK(deviceadded), NULL);
 	g_signal_connect_swapped(client, "device-removed", G_CALLBACK(changed), NULL);
 	devs = nm_client_get_devices(client);
 	for (i = 0; i < devs->len; i++)
 		watchdevice(devs->pdata[i]);
+	devs = nm_client_get_connections(client);
+	for (i = 0; i < devs->len; i++)
+		watchconnection(devs->pdata[i]);
 	if (nm_client_get_connectivity(client) == NM_CONNECTIVITY_LIMITED)
 		connectivitychanged();
 	read_();
@@ -994,6 +1082,170 @@ nsetdns(const char *provider)
 	netchanged();
 }
 
+/* ------------------------------------------------------- saved settings */
+
+/* One profile's change being written: what to put back if NM refuses it. */
+typedef struct {
+	int option, old;
+} Undo;
+
+static int saving, savefailed;
+
+/* the NM property an OPT_* is, and the value it's stored as */
+static const char *
+optionprop(int option)
+{
+	return option == OPT_AUTOCONNECT ? NM_SETTING_CONNECTION_AUTOCONNECT
+	       : option == OPT_PRIORITY ? NM_SETTING_CONNECTION_AUTOCONNECT_PRIORITY : NM_SETTING_CONNECTION_METERED;
+}
+
+static int
+optionraw(int option, int value)
+{
+	if (option == OPT_AUTOCONNECT)
+		return value != 0;
+	if (option == OPT_PRIORITY)
+		return value * 10; /* a priority set by hand stays until a level is picked */
+	return value ? NM_METERED_YES : NM_METERED_UNKNOWN;
+}
+
+static void
+rawset(NMSettingConnection *sc, int option, int raw)
+{
+	if (option == OPT_AUTOCONNECT)
+		g_object_set(sc, optionprop(option), (gboolean)raw, NULL);
+	else
+		g_object_set(sc, optionprop(option), raw, NULL);
+}
+
+static int
+rawget(NMSettingConnection *sc, int option)
+{
+	if (option == OPT_AUTOCONNECT)
+		return nm_setting_connection_get_autoconnect(sc);
+	if (option == OPT_PRIORITY)
+		return nm_setting_connection_get_autoconnect_priority(sc);
+	return nm_setting_connection_get_metered(sc);
+}
+
+static void
+savedone(void)
+{
+	if (savefailed) {
+		snprintf(net.failssid, sizeof net.failssid, "%s", net.savingssid);
+		snprintf(net.failure, sizeof net.failure, "Couldn't save");
+		net.reprompt = 0;
+	} else {
+		snprintf(net.savedssid, sizeof net.savedssid, "%s", net.savingssid);
+	}
+	*net.savingssid = '\0';
+	refresh();
+}
+
+static void
+optioncommitted(GObject *src, GAsyncResult *res, gpointer data)
+{
+	Undo *u = data;
+	GError *err = NULL;
+	NMSettingConnection *sc;
+
+	if (!nm_remote_connection_commit_changes_finish(NM_REMOTE_CONNECTION(src), res, &err)) {
+		fprintf(stderr, "devos-network: %s\n", err->message);
+		g_error_free(err);
+		savefailed = 1;
+		/* the local copy took the change NM didn't: put it back */
+		if ((sc = nm_connection_get_setting_connection(NM_CONNECTION(src))))
+			rawset(sc, u->option, u->old);
+	}
+	g_free(u);
+	if (--saving == 0)
+		savedone();
+}
+
+/* Changes a setting in every profile saved for the SSID, as forget deletes
+ * every one: a second profile left as it was would go on joining. */
+static void
+nsetoption(const char *ssid, int option, int value)
+{
+	const GPtrArray *all = nm_client_get_connections(client);
+	NMSettingConnection *sc;
+	char *s;
+	guint i;
+
+	if (saving)
+		return;
+	savefailed = 0;
+	*net.savedssid = '\0';
+	if (!strcmp(net.failssid, ssid))
+		*net.failssid = *net.failure = '\0';
+	snprintf(net.savingssid, sizeof net.savingssid, "%s", ssid);
+	for (i = 0; i < all->len; i++) {
+		NMConnection *c = NM_CONNECTION(all->pdata[i]);
+		Undo *u;
+
+		if (!joinable(c) || !(s = connssid(c)))
+			continue;
+		if (!strcmp(s, ssid) && (sc = nm_connection_get_setting_connection(c))) {
+			u = g_new(Undo, 1);
+			u->option = option;
+			u->old = rawget(sc, option);
+			rawset(sc, option, optionraw(option, value));
+			saving++;
+			nm_remote_connection_commit_changes_async(all->pdata[i], TRUE, NULL, optioncommitted, u);
+		}
+		g_free(s);
+	}
+	if (!saving)
+		*net.savingssid = '\0';
+	netchanged();
+}
+
+static void
+passcommitted(GObject *src, GAsyncResult *res, gpointer data)
+{
+	GError *err = NULL;
+
+	if (!nm_remote_connection_commit_changes_finish(NM_REMOTE_CONNECTION(src), res, &err)) {
+		fprintf(stderr, "devos-network: %s\n", err->message);
+		g_error_free(err);
+		savefailed = 1;
+	}
+	saving = 0;
+	savedone();
+}
+
+/* Stores a new passphrase in the network's profile, without joining: it's
+ * used the next time the network is joined. */
+static void
+nsetpass(const char *ssid, const char *identity, const char *passphrase)
+{
+	NMRemoteConnection *rc = saved(ssid);
+	NMSettingWirelessSecurity *sec;
+	NMSetting8021x *x;
+
+	if (saving || !rc || !passphrase || !*passphrase)
+		return;
+	savefailed = 0;
+	*net.savedssid = '\0';
+	if (!strcmp(net.failssid, ssid))
+		*net.failssid = *net.failure = '\0';
+	if ((x = nm_connection_get_setting_802_1x(NM_CONNECTION(rc)))) {
+		if (identity && *identity)
+			g_object_set(x, NM_SETTING_802_1X_IDENTITY, identity, NULL);
+		g_object_set(x, NM_SETTING_802_1X_PASSWORD, passphrase, NULL);
+	} else if ((sec = nm_connection_get_setting_wireless_security(NM_CONNECTION(rc)))) {
+		g_object_set(sec, NM_SETTING_WIRELESS_SECURITY_PSK, passphrase, NULL);
+	} else {
+		return;
+	}
+	snprintf(net.savingssid, sizeof net.savingssid, "%s", ssid);
+	saving = 1;
+	nm_remote_connection_commit_changes_async(rc, TRUE, NULL, passcommitted, NULL);
+	netchanged();
+}
+
+/* ----------------------------------------------------------------- the QR */
+
 static void (*secretcb)(const char *, const char *, const char *, int, const char *);
 
 static void
@@ -1052,4 +1304,5 @@ nsecret(void (*cb)(const char *, const char *, const char *, int, const char *))
 	nm_remote_connection_get_secrets_async(rc, NM_SETTING_WIRELESS_SECURITY_SETTING_NAME, NULL, gotsecrets, NULL);
 }
 
-const Backend nm = { nstart, nopen, nconnect, ndisconnect, nforget, nsetwifi, nsetband, nsetdns, nsecret };
+const Backend nm = { nstart, nopen, nconnect, ndisconnect, nforget, nsetwifi, nsetband, nsetdns, nsetoption, nsetpass,
+                     nsecret };

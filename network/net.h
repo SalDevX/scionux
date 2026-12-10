@@ -6,6 +6,10 @@ enum { KIND_NONE, KIND_WIFI, KIND_ETHERNET };
 enum { REACH_UNKNOWN, REACH_FULL, REACH_PORTAL, REACH_LIMITED, REACH_NONE };
 enum { SEC_OPEN, SEC_OWE, SEC_PSK, SEC_EAP };
 enum { ACT_NONE, ACT_CONNECT, ACT_DISCONNECT, ACT_FORGET };
+/* a saved network's settings, as the panel's settings drawer changes them */
+enum { OPT_AUTOCONNECT, OPT_PRIORITY, OPT_METERED };
+/* its priority, as three levels of NM's autoconnect-priority */
+enum { PRIO_LOW = -1, PRIO_NORMAL = 0, PRIO_HIGH = 1 };
 
 #define MAXNETS 64
 #define PINGS   24 /* Omarchy's pingHistoryWindow */
@@ -16,6 +20,11 @@ typedef struct {
 	int security;       /* SEC_* */
 	int known;          /* a saved profile */
 	int connected;
+	int inrange;        /* 0 for a saved network no access point answers for */
+	/* a saved network's settings (all its profiles') */
+	int autoconnect;
+	int priority;       /* PRIO_* */
+	int metered;
 } Wifi;
 
 typedef struct {
@@ -56,6 +65,10 @@ typedef struct {
 	char actionssid[33 * 4];
 	char failssid[33 * 4], failure[64];
 	int reprompt;                /* the failure wants the passphrase again */
+
+	/* a saved network's settings or password being written, and the last
+	 * one written (the row says "Saved" for a moment) */
+	char savingssid[33 * 4], savedssid[33 * 4];
 } Net;
 
 extern Net net;
@@ -73,6 +86,11 @@ typedef struct {
 	void (*setwifi)(int on);
 	void (*setband)(const char *band);
 	void (*setdns)(const char *provider);
+	/* a saved network's OPT_* to value, in every profile saved for it */
+	void (*setoption)(const char *ssid, int option, int value);
+	/* a saved network's new passphrase (and identity, for enterprise),
+	 * stored without joining */
+	void (*setpass)(const char *ssid, const char *identity, const char *passphrase);
 	/* the connected network's saved secret for its QR code: cb gets the
 	 * SSID, "WPA", "WEP" or "nopass", the password, whether it's hidden, or
 	 * an error with the rest NULL */

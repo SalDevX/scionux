@@ -10,20 +10,26 @@
 
 #include "net.h"
 
+/* signal -1 is a saved network out of reach */
 static const Wifi seed[] = {
-	{ "Lighthouse", 78, SEC_PSK, 1, 1 },
-	{ "Lighthouse Guest", 64, SEC_OPEN, 1, 0 },
-	{ "Studio 5G", 52, SEC_PSK, 1, 0 },
-	{ "Harbour Library", 71, SEC_OWE, 0, 0 },
-	{ "Campus", 46, SEC_EAP, 0, 0 },
-	{ "Orchard Lane", 38, SEC_PSK, 0, 0 },
-	{ "", 33, SEC_PSK, 0, 0 },
-	{ "Pixel Garden", 22, SEC_PSK, 0, 0 },
-	{ "Old Mill Café", 12, SEC_OPEN, 0, 0 },
+	{ .ssid = "Lighthouse", .signal = 78, .security = SEC_PSK, .known = 1, .connected = 1 },
+	{ .ssid = "Lighthouse Guest", .signal = 64, .security = SEC_OPEN, .known = 1, .connected = 0 },
+	{ .ssid = "Studio 5G", .signal = 52, .security = SEC_PSK, .known = 1, .connected = 0 },
+	{ .ssid = "Harbour Library", .signal = 71, .security = SEC_OWE, .known = 0, .connected = 0 },
+	{ .ssid = "Campus", .signal = 46, .security = SEC_EAP, .known = 0, .connected = 0 },
+	{ .ssid = "Orchard Lane", .signal = 38, .security = SEC_PSK, .known = 0, .connected = 0 },
+	{ .ssid = "", .signal = 33, .security = SEC_PSK, .known = 0, .connected = 0 },
+	{ .ssid = "Pixel Garden", .signal = 22, .security = SEC_PSK, .known = 0, .connected = 0 },
+	{ .ssid = "Old Mill Café", .signal = 12, .security = SEC_OPEN, .known = 0, .connected = 0 },
+	{ .ssid = "Grandma's House", .signal = -1, .security = SEC_PSK, .known = 1, .connected = 0 },
+	{ .ssid = "Airport Free Wi-Fi", .signal = -1, .security = SEC_OPEN, .known = 1, .connected = 0 },
 };
+#define NSEED (sizeof seed / sizeof *seed)
 
 static double tick;
-static int known[sizeof seed / sizeof *seed];
+static int known[NSEED];
+/* each network's saved settings: autoconnect, priority, metered */
+static int opts[NSEED][3];
 
 static char wantssid[33 * 4], wantpass[128];
 
@@ -36,10 +42,16 @@ setnets(void)
 	net.nnets = 0;
 	if (!net.wifion)
 		return;
-	for (i = 0; i < sizeof seed / sizeof *seed; i++) {
+	for (i = 0; i < NSEED; i++) {
+		if (seed[i].signal < 0 && !known[i])
+			continue; /* forgotten and out of reach: gone */
 		net.nets[n] = seed[i];
 		net.nets[n].known = known[i];
+		net.nets[n].inrange = seed[i].signal >= 0;
 		net.nets[n].connected = connected && !strcmp(seed[i].ssid, net.name) && *seed[i].ssid;
+		net.nets[n].autoconnect = opts[i][OPT_AUTOCONNECT];
+		net.nets[n].priority = opts[i][OPT_PRIORITY];
+		net.nets[n].metered = opts[i][OPT_METERED];
 		n++;
 	}
 	net.nnets = n;
@@ -76,7 +88,7 @@ connectedto(const char *ssid)
 
 	net.kind = KIND_WIFI;
 	snprintf(net.name, sizeof net.name, "%s", ssid);
-	for (i = 0; i < sizeof seed / sizeof *seed; i++)
+	for (i = 0; i < NSEED; i++)
 		if (!strcmp(seed[i].ssid, ssid)) {
 			net.signal = seed[i].signal;
 			known[i] = 1;
@@ -122,7 +134,7 @@ finish(gpointer data)
 	} else if (kind == ACT_DISCONNECT) {
 		disconnected();
 	} else if (kind == ACT_FORGET) {
-		for (i = 0; i < sizeof seed / sizeof *seed; i++)
+		for (i = 0; i < NSEED; i++)
 			if (!strcmp(seed[i].ssid, wantssid))
 				known[i] = 0;
 	}
@@ -149,8 +161,15 @@ dstart(void)
 	const char *state = getenv("DEVOS_NETDEMO");
 	unsigned int i;
 
-	for (i = 0; i < sizeof seed / sizeof *seed; i++)
+	for (i = 0; i < NSEED; i++) {
 		known[i] = seed[i].known;
+		opts[i][OPT_AUTOCONNECT] = 1;
+	}
+	/* one of each kind to look at */
+	opts[1][OPT_AUTOCONNECT] = 0;
+	opts[2][OPT_PRIORITY] = PRIO_HIGH;
+	opts[10][OPT_PRIORITY] = PRIO_LOW;
+	opts[10][OPT_METERED] = 1;
 	net.nm = net.station = net.wifion = 1;
 	net.rx = 3.4e9;
 	net.tx = 412e6;
@@ -258,10 +277,62 @@ dsetdns(const char *provider)
 	netchanged();
 }
 
+static char savessid[33 * 4];
+static int saveopt = -1, saveval;
+
+/* Grandma's House refuses to save as metered: how a failure looks */
+static gboolean
+saved(gpointer data)
+{
+	unsigned int i;
+
+	for (i = 0; i < NSEED; i++)
+		if (!strcmp(seed[i].ssid, savessid) && saveopt >= 0)
+			opts[i][saveopt] = saveval;
+	if (saveopt == OPT_METERED && !strcmp(savessid, "Grandma's House")) {
+		snprintf(net.failssid, sizeof net.failssid, "%s", savessid);
+		snprintf(net.failure, sizeof net.failure, "Couldn't save");
+		opts[9][OPT_METERED] = 0;
+	} else {
+		snprintf(net.savedssid, sizeof net.savedssid, "%s", savessid);
+	}
+	*net.savingssid = '\0';
+	setnets();
+	netchanged();
+	return G_SOURCE_REMOVE;
+}
+
+static void
+dsetoption(const char *ssid, int option, int value)
+{
+	if (*net.savingssid)
+		return;
+	snprintf(savessid, sizeof savessid, "%s", ssid);
+	snprintf(net.savingssid, sizeof net.savingssid, "%s", ssid);
+	*net.savedssid = '\0';
+	saveopt = option, saveval = value;
+	g_timeout_add(400, saved, NULL);
+	netchanged();
+}
+
+static void
+dsetpass(const char *ssid, const char *identity, const char *passphrase)
+{
+	if (*net.savingssid)
+		return;
+	snprintf(savessid, sizeof savessid, "%s", ssid);
+	snprintf(net.savingssid, sizeof net.savingssid, "%s", ssid);
+	*net.savedssid = '\0';
+	saveopt = -1;
+	g_timeout_add(600, saved, NULL);
+	netchanged();
+}
+
 static void
 dsecret(void (*cb)(const char *, const char *, const char *, int, const char *))
 {
 	cb(net.name, "WPA", "correct horse battery staple", 0, NULL);
 }
 
-const Backend demo = { dstart, dopen, dconnect, ddisconnect, dforget, dsetwifi, dsetband, dsetdns, dsecret };
+const Backend demo = { dstart, dopen, dconnect, ddisconnect, dforget, dsetwifi, dsetband, dsetdns, dsetoption, dsetpass,
+                       dsecret };
