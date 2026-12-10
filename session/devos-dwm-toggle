@@ -21,6 +21,8 @@ idle() {
   else
     xset s 300 300
     setsid -f xss-lock --transfer-sleep-lock -- devos-dwm-lock >/dev/null 2>&1
+    sleep 0.2   # devos-dwm-idle looks for xss-lock: playing keeps it from locking
+    pkill -USR1 -u "$USER" -x devos-dwm-idle
     notify-send "Locking on idle on"
   fi
 }

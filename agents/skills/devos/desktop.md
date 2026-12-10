@@ -75,7 +75,10 @@ back the last few. Any program sends one with `notify-send`.
 
 `session/devos-dwm-session` sets the idle time (`xset s 300 300`: lock after 5
 minutes) and starts xss-lock with `devos-dwm-lock`. `devos-dwm-toggle idle`
-stays awake until toggled again. Anything new that holds the keyboard must be
+stays awake until toggled again. `devos-dwm-idle` (started by the session)
+turns the idle timer off while anything plays (an uncorked sound stream or an
+MPRIS player Playing, followed with `pactl subscribe` and `playerctl --follow`)
+and back to 5 minutes, counted from then, when it stops. Anything new that holds the keyboard must be
 added to the list `devos-dwm-lock` closes before locking, or the lock can't
 start.
 

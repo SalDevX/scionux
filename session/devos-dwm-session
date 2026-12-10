@@ -145,6 +145,7 @@ else
 fi
 xset s 300 300                 # idle for 5 minutes: lock
 start xss-lock --transfer-sleep-lock -- devos-dwm-lock
+start devos-dwm-idle           # no idle lock while a video or music plays
 # A clipmenud left by a session that ended without the clean-up below (killed
 # from a console) keeps clipmenu's lock, and then no new one starts.
 pkill -u "$USER" -f '^bash /usr/bin/clipmenud$'
