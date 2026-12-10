@@ -7,7 +7,9 @@ export XDG_SESSION_TYPE=wayland
 
 # Ask toolkits to use Wayland, falling back to X11 where an app cannot.
 export MOZ_ENABLE_WAYLAND=1
-export QT_QPA_PLATFORM="wayland;xcb"
+# No QT_QPA_PLATFORM: Qt 6 takes Wayland by itself in a Wayland session, and
+# Qt 5 doesn't fall back along a list ("wayland;xcb"); without qt5-wayland
+# it aborted, taking Brave (whose Qt 5 shim loads it) with it.
 export ELECTRON_OZONE_PLATFORM_HINT=auto
 export _JAVA_AWT_WM_NONREPARENTING=1
 

@@ -6,6 +6,10 @@
 # The systemd user manager is shared with the Xfce session, so
 # devos-dwl-session takes these back out when dwl exits.
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+# Flatpak's session helper keeps the environment it started with, and runs
+# what a sandboxed app starts on the host (ArtCraft's launcher starting
+# PhotoCraft): one left from the other session gives those the wrong display.
+systemctl --user try-restart flatpak-session-helper.service 2>/dev/null
 
 theme="$HOME/.local/state/devos/theme"
 root="$(dirname "$(readlink -f "$0")")/.."
@@ -24,6 +28,8 @@ setsid -f devos-osd daemon >/dev/null 2>&1     # Omarchy's OSD, a layer surface 
 # keys: the runtime folder's media (media/)
 [[ -x $root/media/devos-media ]] && setsid -f "$root/media/devos-media" daemon >/dev/null 2>&1
 setsid -f devos-dwl-idle >/dev/null 2>&1
+# Trackpad gestures: libinput-gestures with session/gestures-dwl.conf
+setsid -f devos-dwm-gestures >/dev/null 2>&1
 # The lock's blurred wallpaper, ahead of the first lock.
 setsid -f "$root/lock/devos-lock" --cache "$(devos-background current)" >/dev/null 2>&1
 setsid -f wl-paste --watch cliphist store >/dev/null 2>&1

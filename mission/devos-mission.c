@@ -306,13 +306,13 @@ wloadwallpaper(void)
 	if (!g_spawn_command_line_sync("devos-background current", &path, NULL, NULL, NULL) || !path)
 		return;
 	g_strstrip(path);
-	img = *path ? dv_image(path, monw, monh) : NULL;
+	img = *path ? dv_image(path, monw * dv_wscale(wsurf), monh * dv_wscale(wsurf)) : NULL;
 	g_free(path);
 	if (!img)
 		return;
 	iw = cairo_image_surface_get_width(img), ih = cairo_image_surface_get_height(img);
 	k = fmax((double)monw / iw, (double)monh / ih);
-	wallsurf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, monw, monh);
+	wallsurf = dv_scaledimage(CAIRO_FORMAT_RGB24, monw, monh, dv_wscale(wsurf));
 	cr = cairo_create(wallsurf);
 	cairo_translate(cr, (monw - iw * k) / 2, (monh - ih * k) / 2);
 	cairo_scale(cr, k, k);
@@ -424,13 +424,17 @@ static int findtid(const char *tid);
 static void
 picready(cairo_surface_t *pic, void *data)
 {
-	int i = findtid(data);
+	int i = findtid(data), k;
 
 	if (i < 0)
 		return;
+	/* in the window's buffer pixels: at the output's scale, its size in
+	 * the compositor's units is that much smaller */
+	k = dv_wscale(wsurf);
+	cairo_surface_set_device_scale(pic, k, k);
 	wins[i].surf = pic;
-	wins[i].pw = cairo_image_surface_get_width(pic);
-	wins[i].ph = cairo_image_surface_get_height(pic);
+	wins[i].pw = cairo_image_surface_get_width(pic) / k;
+	wins[i].ph = cairo_image_surface_get_height(pic) / k;
 	staletile(wins[i].desk);
 	dirty = 1;
 }
@@ -1423,18 +1427,27 @@ drawwallpaper(cairo_t *cr, Box b, double alpha)
 	cairo_restore(cr);
 }
 
+/* A picture's size in the units drawn in: an image's pixels over its scale. */
 static int
 picw(cairo_surface_t *s)
 {
-	return cairo_surface_get_type(s) == CAIRO_SURFACE_TYPE_XLIB ? cairo_xlib_surface_get_width(s)
-	                                                             : cairo_image_surface_get_width(s);
+	double k;
+
+	if (cairo_surface_get_type(s) == CAIRO_SURFACE_TYPE_XLIB)
+		return cairo_xlib_surface_get_width(s);
+	cairo_surface_get_device_scale(s, &k, &k);
+	return (int)(cairo_image_surface_get_width(s) / k);
 }
 
 static int
 pich(cairo_surface_t *s)
 {
-	return cairo_surface_get_type(s) == CAIRO_SURFACE_TYPE_XLIB ? cairo_xlib_surface_get_height(s)
-	                                                             : cairo_image_surface_get_height(s);
+	double k;
+
+	if (cairo_surface_get_type(s) == CAIRO_SURFACE_TYPE_XLIB)
+		return cairo_xlib_surface_get_height(s);
+	cairo_surface_get_device_scale(s, &k, &k);
+	return (int)(cairo_image_surface_get_height(s) / k);
 }
 
 /* The workspace's picture, the wallpaper and its windows, drawn again if a
@@ -2973,19 +2986,22 @@ event(XEvent *ev)
 
 /* ------------------------------------------------------------------ Wayland */
 
+static int bufk; /* bufsurf's scale */
+
 static void
 wconfigure(DvWsurface *s, int w, int h, void *data)
 {
 	if (!w || !h)
 		exit(0); /* its output went away */
-	if (w == winw && h == winh)
+	if (w == winw && h == winh && bufsurf && dv_wscale(s) == bufk)
 		return;
 	/* below the bar, as on X: the surface is the output less its zone */
 	winx = 0, winy = outh > h ? outh - h : 0;
 	winw = w, winh = h;
 	if (bufsurf)
 		cairo_surface_destroy(bufsurf);
-	bufsurf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, winw, winh);
+	bufk = dv_wscale(s);
+	bufsurf = dv_scaledimage(CAIRO_FORMAT_RGB24, winw, winh, bufk);
 	dirty = 1;
 }
 

@@ -41,7 +41,8 @@ struct DvWl {
 	struct {
 		struct wl_output *output;
 		uint32_t name;
-		int w, h;               /* its current mode */
+		int w, h;               /* its current mode, in pixels */
+		int scale, transform;   /* dwl's monitor rule: 2 on the Retina panel */
 	} outputs[16];
 	int noutputs;
 	DvWlock *lock;                  /* the session lock, while we hold one */
@@ -88,7 +89,8 @@ typedef struct {
 	cairo_surface_t *cairo;
 	void *data;
 	size_t size;
-	int w, h, busy;
+	int w, h, busy;         /* w and h in pixels: the surface's size times scale */
+	int scale;
 	int part[4];            /* dv_wbufferpart's rectangle last drawn here (all
 	                           of it outside is clear); 0 wide when none */
 } Buffer;
@@ -99,7 +101,14 @@ struct DvWsurface {
 	struct zwlr_layer_surface_v1 *layer;
 	struct ext_session_lock_surface_v1 *locksurface;
 	struct wl_output *output;       /* a lock surface's */
-	int w, h, configured, closed;
+	int w, h, configured, closed;   /* w and h in the compositor's units */
+	/* Drawn at the output's scale: buffers scale times the size, cairo's
+	 * device scale making the programs' units the compositor's. The
+	 * compositor's preferred scale (wl_compositor 6) when it says, else the
+	 * largest of the outputs the surface is on, else of them all. */
+	int scale, prefscale;
+	struct wl_output *on[16];
+	int non;
 	int reqw, reqh;         /* asked for; w and h are what was configured */
 	int cursor;             /* a DV_WCURSOR* shape */
 	Buffer buf[2], *current;
@@ -125,11 +134,38 @@ struct DvWlock {
 
 static void lockoutput(DvWlock *l, struct wl_output *output);
 
+static int outputindex(DvWl *wl, struct wl_output *o);
+static void rescaleall(DvWl *wl);
+
 static void
 outputgeometry(void *data, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph, int32_t subpixel,
                const char *make, const char *model, int32_t transform)
 {
+	DvWl *wl = data;
+	int i = outputindex(wl, o);
+
+	if (i >= 0)
+		wl->outputs[i].transform = transform;
 }
+
+static void
+outputscale(void *data, struct wl_output *o, int32_t factor)
+{
+	DvWl *wl = data;
+	int i = outputindex(wl, o);
+
+	if (i >= 0 && factor > 0)
+		wl->outputs[i].scale = factor;
+}
+
+static void
+outputdone(void *data, struct wl_output *o)
+{
+	rescaleall(data);
+}
+
+static void outputname(void *data, struct wl_output *o, const char *name) {}
+static void outputdescription(void *data, struct wl_output *o, const char *d) {}
 
 static void
 outputmode(void *data, struct wl_output *o, uint32_t flags, int32_t w, int32_t h, int32_t refresh)
@@ -146,8 +182,10 @@ outputmode(void *data, struct wl_output *o, uint32_t flags, int32_t w, int32_t h
 		}
 }
 
-/* Bound at version 1: only these two come. */
-static const struct wl_output_listener outputlistener = { .geometry = outputgeometry, .mode = outputmode };
+static const struct wl_output_listener outputlistener = {
+	.geometry = outputgeometry, .mode = outputmode, .done = outputdone,
+	.scale = outputscale, .name = outputname, .description = outputdescription,
+};
 static void lockforget(DvWlock *l, struct wl_output *output);
 
 static void
@@ -156,7 +194,7 @@ global(void *data, struct wl_registry *registry, uint32_t name, const char *inte
 	DvWl *wl = data;
 
 	if (!strcmp(interface, wl_compositor_interface.name))
-		wl->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, version < 4 ? version : 4);
+		wl->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, version < 6 ? version : 6);
 	else if (!strcmp(interface, wl_shm_interface.name))
 		wl->shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
 	else if (!strcmp(interface, zwlr_layer_shell_v1_interface.name))
@@ -172,10 +210,12 @@ global(void *data, struct wl_registry *registry, uint32_t name, const char *inte
 	else if (!strcmp(interface, ext_session_lock_manager_v1_interface.name))
 		wl->lockmanager = wl_registry_bind(registry, name, &ext_session_lock_manager_v1_interface, 1);
 	else if (!strcmp(interface, wl_output_interface.name) && wl->noutputs < 16) {
-		struct wl_output *o = wl_registry_bind(registry, name, &wl_output_interface, 1);
+		struct wl_output *o = wl_registry_bind(registry, name, &wl_output_interface, version < 4 ? version : 4);
 
 		wl->outputs[wl->noutputs].output = o;
 		wl->outputs[wl->noutputs].w = wl->outputs[wl->noutputs].h = 0;
+		wl->outputs[wl->noutputs].scale = 1;
+		wl->outputs[wl->noutputs].transform = 0;
 		wl->outputs[wl->noutputs++].name = name;
 		wl_output_add_listener(o, &outputlistener, wl);
 		/* A screen plugged in while locked is locked too. */
@@ -200,6 +240,7 @@ globalremove(void *data, struct wl_registry *registry, uint32_t name)
 				lockforget(wl->lock, wl->outputs[i].output);
 			wl_output_destroy(wl->outputs[i].output);
 			wl->outputs[i] = wl->outputs[--wl->noutputs];
+			rescaleall(wl);
 			return;
 		}
 }
@@ -529,6 +570,15 @@ dv_wopen(void)
 	/* The globals, then the seat's capabilities and keymap. */
 	wl_display_roundtrip(wl->display);
 	wl_display_roundtrip(wl->display);
+	/* icons as sharp as the sharpest output */
+	{
+		int i, k = 1;
+
+		for (i = 0; i < wl->noutputs; i++)
+			if (wl->outputs[i].scale > k)
+				k = wl->outputs[i].scale;
+		dv_iconscale(k);
+	}
 	if (!wl->compositor || !wl->shm || (!wl->layershell && !wl->lockmanager)) {
 		fputs("libdevos: the compositor has no layer shell\n", stderr);
 		dv_wclose(wl);
@@ -766,7 +816,8 @@ buffernewformat(DvWl *wl, Buffer *b, int w, int h, uint32_t format)
 	close(fd);
 	wl_buffer_add_listener(b->buffer, &bufferlistener, b);
 	b->cairo = cairo_image_surface_create_for_data(b->data,
-		format == WL_SHM_FORMAT_XRGB8888 ? CAIRO_FORMAT_RGB24 : CAIRO_FORMAT_ARGB32, w, h, stride);
+		format == WL_SHM_FORMAT_XRGB8888 || format == WL_SHM_FORMAT_XBGR8888
+		? CAIRO_FORMAT_RGB24 : CAIRO_FORMAT_ARGB32, w, h, stride);
 	b->w = w;
 	b->h = h;
 	return 0;
@@ -776,6 +827,120 @@ static int
 buffernew(DvWl *wl, Buffer *b, int w, int h)
 {
 	return buffernewformat(wl, b, w, h, WL_SHM_FORMAT_ARGB8888);
+}
+
+/* ------------------------------------------------------------- the scale */
+
+static int
+outputindex(DvWl *wl, struct wl_output *o)
+{
+	int i;
+
+	for (i = 0; i < wl->noutputs; i++)
+		if (wl->outputs[i].output == o)
+			return i;
+	return -1;
+}
+
+static int
+surfacescale(DvWsurface *s)
+{
+	DvWl *wl = s->wl;
+	int i, j, k = 0;
+
+	if (s->prefscale > 0)
+		return s->prefscale;
+	for (i = 0; i < s->non; i++)
+		if ((j = outputindex(wl, s->on[i])) >= 0 && wl->outputs[j].scale > k)
+			k = wl->outputs[j].scale;
+	if (!k && s->output && (j = outputindex(wl, s->output)) >= 0)
+		k = wl->outputs[j].scale;
+	/* not shown yet: the largest, so a single output's is right from the
+	 * first frame */
+	for (i = 0; !k && i < wl->noutputs; i++)
+		if (wl->outputs[i].scale > k)
+			k = wl->outputs[i].scale;
+	return k > 0 ? k : 1;
+}
+
+/* The scale again; a configured surface is drawn again at a new one, its
+ * configure run with the same size. */
+static void
+rescale(DvWsurface *s)
+{
+	int k = surfacescale(s);
+
+	if (k == s->scale)
+		return;
+	s->scale = k;
+	if (s->configured && !s->closed && s->configure)
+		s->configure(s, s->w, s->h, s->data);
+}
+
+static void
+rescaleall(DvWl *wl)
+{
+	int i;
+
+	/* only lock surfaces are listed; the others follow enter and leave */
+	if (wl->lock)
+		for (i = 0; i < wl->lock->nsurfaces; i++)
+			rescale(wl->lock->surfaces[i]);
+}
+
+static void
+surfaceenter(void *data, struct wl_surface *surface, struct wl_output *o)
+{
+	DvWsurface *s = data;
+
+	if (s->non < 16)
+		s->on[s->non++] = o;
+	rescale(s);
+}
+
+static void
+surfaceleave(void *data, struct wl_surface *surface, struct wl_output *o)
+{
+	DvWsurface *s = data;
+	int i;
+
+	for (i = 0; i < s->non; i++)
+		if (s->on[i] == o) {
+			s->on[i] = s->on[--s->non];
+			break;
+		}
+	rescale(s);
+}
+
+static void
+surfacepreferredscale(void *data, struct wl_surface *surface, int32_t factor)
+{
+	DvWsurface *s = data;
+
+	s->prefscale = factor;
+	rescale(s);
+}
+
+static void surfacepreferredtransform(void *data, struct wl_surface *surface, uint32_t t) {}
+
+static const struct wl_surface_listener surfacelistener = {
+	surfaceenter, surfaceleave, surfacepreferredscale, surfacepreferredtransform,
+};
+
+/* A surface with its scale followed; user data is the DvWsurface, as
+ * input looks it up. */
+static void
+surfacenew(DvWsurface *s)
+{
+	s->surface = wl_compositor_create_surface(s->wl->compositor);
+	wl_surface_add_listener(s->surface, &surfacelistener, s);
+	s->scale = surfacescale(s);
+}
+
+int
+dv_wscale(DvWsurface *s)
+{
+	return s && s->scale > 0 ? s->scale : 1;
 }
 
 /* ------------------------------------------------------------- surfaces */
@@ -819,8 +984,7 @@ dv_wlayer(DvWl *wl, int layer, int anchor, int w, int h, const char *name,
 	s->reqh = h;
 	s->configure = configure;
 	s->data = data;
-	s->surface = wl_compositor_create_surface(wl->compositor);
-	wl_surface_set_user_data(s->surface, s);
+	surfacenew(s);
 	/* NULL output: the compositor's choice, the focused one in dwl. */
 	s->layer = zwlr_layer_shell_v1_get_layer_surface(wl->layershell, s->surface, NULL, layer, name);
 	zwlr_layer_surface_v1_add_listener(s->layer, &layerlistener, s);
@@ -939,11 +1103,15 @@ nextbuffer(DvWsurface *s)
 			b = &s->buf[i];
 	if (!b)
 		return NULL;    /* both on screen: draw on the next release */
-	if (b->buffer && (b->w != s->w || b->h != s->h))
+	if (b->buffer && (b->w != s->w * s->scale || b->h != s->h * s->scale))
 		bufferfree(b);
-	if (!b->buffer && buffernew(s->wl, b, s->w, s->h) < 0) {
-		bufferfree(b);
-		return NULL;
+	if (!b->buffer) {
+		if (buffernew(s->wl, b, s->w * s->scale, s->h * s->scale) < 0) {
+			bufferfree(b);
+			return NULL;
+		}
+		b->scale = s->scale;
+		cairo_surface_set_device_scale(b->cairo, s->scale, s->scale);
 	}
 	s->current = b;
 	return b;
@@ -958,8 +1126,8 @@ dv_wbuffer(DvWsurface *s)
 		return NULL;
 	/* drawn whole: a rectangle drawn in it later clears all of it first */
 	b->part[0] = b->part[1] = 0;
-	b->part[2] = b->w;
-	b->part[3] = b->h;
+	b->part[2] = s->w;
+	b->part[3] = s->h;
 	return b->cairo;
 }
 
@@ -1001,7 +1169,10 @@ dv_wpresent(DvWsurface *s)
 
 	if (!b)
 		return;
+	int k = b->scale;
+
 	cairo_surface_flush(b->cairo);
+	wl_surface_set_buffer_scale(s->surface, k);
 	wl_surface_attach(s->surface, b->buffer, 0, 0);
 	if (s->part) {
 		/* only what changed since the last frame: its rectangle and this one */
@@ -1009,14 +1180,15 @@ dv_wpresent(DvWsurface *s)
 		cairo_surface_destroy(s->part);
 		s->part = NULL;
 		if (s->shown[2])
-			wl_surface_damage_buffer(s->surface, s->shown[0], s->shown[1], s->shown[2], s->shown[3]);
-		wl_surface_damage_buffer(s->surface, s->partrect[0], s->partrect[1], s->partrect[2], s->partrect[3]);
+			wl_surface_damage_buffer(s->surface, s->shown[0] * k, s->shown[1] * k, s->shown[2] * k, s->shown[3] * k);
+		wl_surface_damage_buffer(s->surface, s->partrect[0] * k, s->partrect[1] * k,
+			s->partrect[2] * k, s->partrect[3] * k);
 		memcpy(s->shown, s->partrect, sizeof s->shown);
 	} else {
 		wl_surface_damage_buffer(s->surface, 0, 0, b->w, b->h);
 		s->shown[0] = s->shown[1] = 0;
-		s->shown[2] = b->w;
-		s->shown[3] = b->h;
+		s->shown[2] = s->w;
+		s->shown[3] = s->h;
 	}
 	wl_surface_commit(s->surface);
 	b->busy = 1;
@@ -1076,8 +1248,7 @@ lockoutput(DvWlock *l, struct wl_output *output)
 	s->output = output;
 	s->configure = l->configure;
 	s->data = l->data;
-	s->surface = wl_compositor_create_surface(l->wl->compositor);
-	wl_surface_set_user_data(s->surface, s);
+	surfacenew(s);
 	s->locksurface = ext_session_lock_v1_get_lock_surface(l->lock, s->surface, output);
 	ext_session_lock_surface_v1_add_listener(s->locksurface, &locksurfacelistener, s);
 	l->surfaces[l->nsurfaces++] = s;
@@ -1172,9 +1343,13 @@ dv_woutputs(DvWl *wl, int *w, int *h, int max)
 {
 	int i;
 
+	/* in the compositor's units, as layer surfaces are sized: the mode
+	 * turned and divided by the scale */
 	for (i = 0; i < wl->noutputs && i < max; i++) {
-		w[i] = wl->outputs[i].w;
-		h[i] = wl->outputs[i].h;
+		int k = wl->outputs[i].scale > 0 ? wl->outputs[i].scale : 1, turned = wl->outputs[i].transform & 1;
+
+		w[i] = (turned ? wl->outputs[i].h : wl->outputs[i].w) / k;
+		h[i] = (turned ? wl->outputs[i].w : wl->outputs[i].h) / k;
 	}
 	return i;
 }
@@ -1331,8 +1506,9 @@ struct DvWcapture {
 	struct ext_image_copy_capture_frame_v1 *frame;
 	Buffer buf;
 	int w, h;                       /* the size the compositor last asked for */
-	uint32_t format;                /* ARGB8888 if offered, else XRGB8888; 0 neither */
-	int argb, xrgb;                 /* offered in this round of constraints */
+	uint32_t format;                /* ARGB8888 if offered, else XRGB8888, ABGR8888,
+	                                   XBGR8888 (scenefx's only one); 0 none */
+	int argb, xrgb, abgr, xbgr;     /* offered in this round of constraints */
 	cairo_surface_t *pic;           /* the last picture, kept */
 	void (*ready)(cairo_surface_t *pic, void *data);
 	void *data;
@@ -1357,6 +1533,10 @@ cformat(void *data, struct ext_image_copy_capture_session_v1 *s, uint32_t format
 		c->argb = 1;
 	else if (format == WL_SHM_FORMAT_XRGB8888)
 		c->xrgb = 1;
+	else if (format == WL_SHM_FORMAT_ABGR8888)
+		c->abgr = 1;
+	else if (format == WL_SHM_FORMAT_XBGR8888)
+		c->xbgr = 1;
 }
 
 static void cdmabufdevice(void *data, struct ext_image_copy_capture_session_v1 *s, struct wl_array *dev) {}
@@ -1368,9 +1548,10 @@ static void
 cdone(void *data, struct ext_image_copy_capture_session_v1 *s)
 {
 	DvWcapture *c = data;
-	uint32_t format = c->argb ? WL_SHM_FORMAT_ARGB8888 : c->xrgb ? WL_SHM_FORMAT_XRGB8888 : 0;
+	uint32_t format = c->argb ? WL_SHM_FORMAT_ARGB8888 : c->xrgb ? WL_SHM_FORMAT_XRGB8888
+		: c->abgr ? WL_SHM_FORMAT_ABGR8888 : c->xbgr ? WL_SHM_FORMAT_XBGR8888 : 0;
 
-	c->argb = c->xrgb = 0;
+	c->argb = c->xrgb = c->abgr = c->xbgr = 0;
 	if (!format || c->w <= 0 || c->h <= 0)
 		return;
 	if (c->buf.buffer && (c->buf.w != c->w || c->buf.h != c->h || format != c->format))
@@ -1411,8 +1592,12 @@ static void
 fready(void *data, struct ext_image_copy_capture_frame_v1 *f)
 {
 	DvWcapture *c = data;
-	cairo_format_t cf = c->format == WL_SHM_FORMAT_XRGB8888 ? CAIRO_FORMAT_RGB24 : CAIRO_FORMAT_ARGB32;
+	int bgr = c->format == WL_SHM_FORMAT_ABGR8888 || c->format == WL_SHM_FORMAT_XBGR8888;
+	cairo_format_t cf = c->format == WL_SHM_FORMAT_XRGB8888 || c->format == WL_SHM_FORMAT_XBGR8888
+		? CAIRO_FORMAT_RGB24 : CAIRO_FORMAT_ARGB32;
 	cairo_t *cr;
+	uint32_t *p, v;
+	int x, y, stride;
 
 	ext_image_copy_capture_frame_v1_destroy(f);
 	c->frame = NULL;
@@ -1429,6 +1614,17 @@ fready(void *data, struct ext_image_copy_capture_frame_v1 *f)
 	cairo_paint(cr);
 	cairo_destroy(cr);
 	cairo_surface_flush(c->pic);
+	if (bgr) {
+		/* red and blue trade places: cairo's pixels are ARGB */
+		stride = cairo_image_surface_get_stride(c->pic) / 4;
+		p = (uint32_t *)cairo_image_surface_get_data(c->pic);
+		for (y = 0; y < c->buf.h; y++, p += stride)
+			for (x = 0; x < c->buf.w; x++) {
+				v = p[x];
+				p[x] = (v & 0xff00ff00) | (v & 0xff) << 16 | (v >> 16 & 0xff);
+			}
+		cairo_surface_mark_dirty(c->pic);
+	}
 	capturenext(c);
 	if (c->ready)
 		c->ready(c->pic, c->data);

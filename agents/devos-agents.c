@@ -109,6 +109,25 @@ typedef struct {
 	gint64 resetsexpire;
 } Line;
 
+/* A mark's size as drawn: its pixels over the icon scale (dv_iconscale). */
+static double
+markwidth(cairo_surface_t *s)
+{
+	double k;
+
+	cairo_surface_get_device_scale(s, &k, &k);
+	return cairo_image_surface_get_width(s) / k;
+}
+
+static double
+markheight(cairo_surface_t *s)
+{
+	double k;
+
+	cairo_surface_get_device_scale(s, &k, &k);
+	return cairo_image_surface_get_height(s) / k;
+}
+
 static Line lines[MAXLINES];
 static int nlines;
 static char phrases[6][96];
@@ -1446,8 +1465,8 @@ tile(cairo_t *cr, int i, DvRect r, int draw)
 		dv_label(cr, font, GL_MORE, (int)marks, PANGO_WEIGHT_NORMAL, 0, -dv_textheight(cr, font, (int)marks) / 2, 0,
 		         DV_CENTER);
 	} else if (choicemarks[i]) {
-		double mw = cairo_image_surface_get_width(choicemarks[i]);
-		double mh = cairo_image_surface_get_height(choicemarks[i]);
+		double mw = markwidth(choicemarks[i]);
+		double mh = markheight(choicemarks[i]);
 
 		cairo_set_source_surface(cr, choicemarks[i], -mw / 2, -mh / 2);
 		cairo_paint(cr);
@@ -1518,7 +1537,7 @@ moresection(cairo_t *cr, double y0, int draw)
 		cairo_push_group(cr);
 		dv_surface(cr, r, theme.fg, hot ? DV_HOT : 0);
 		if (!other && choicesmall[i]) {
-			double mh = cairo_image_surface_get_height(choicesmall[i]);
+			double mh = markheight(choicesmall[i]);
 
 			cairo_set_source_surface(cr, choicesmall[i], r.x + 8, round(r.y + (rowh - mh) / 2));
 			cairo_paint(cr);
@@ -1669,7 +1688,7 @@ layout(cairo_t *cr, int draw)
 	heroh = dv_hero(cr, &theme, font, ox, y, cw, setup ? "" : GL_AGENTS, theme.fg, 1,
 	                setup ? choices[addchoice].name : adding ? "Add an agent" : "Agents", meta, NULL, adding ? 1 : metaalpha, trailw, bw, draw);
 	if (draw && setup && setupmark) {
-		double mh = cairo_image_surface_get_height(setupmark);
+		double mh = markheight(setupmark);
 
 		cairo_set_source_surface(cr, setupmark, ox, round(y + (heroh - mh) / 2));
 		cairo_paint(cr);

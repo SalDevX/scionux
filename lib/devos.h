@@ -78,6 +78,11 @@ void dv_roundrect(cairo_t *cr, double x, double y, double w, double h, double r)
  * and Mission Control use it (shrink, blur a few times, stretch back). */
 void dv_boxblur(unsigned char *data, int w, int h, int stride, int r);
 
+/* An image w by h in the units drawn in, k times that in pixels (cairo's
+ * device scale): a program's own picture for a surface at scale k (dv_wscale)
+ * stays as sharp as the surface. k 1 is a plain image. */
+cairo_surface_t *dv_scaledimage(cairo_format_t format, int w, int h, int k);
+
 /* A layout of text in font at px pixels and weight (PANGO_WEIGHT_*).
  * g_object_unref() it when done. If cr's font options turn metric hinting
  * off, its glyphs keep fractional places, as Qt sets text. */
@@ -217,6 +222,12 @@ cairo_surface_t *dv_iconfile(const char *path, int px, int crop);
 /* A picture w by h drawn px square, fitted or with crop filled, as
  * dv_iconfile draws files. */
 cairo_surface_t *dv_square(cairo_surface_t *src, int w, int h, int px, int crop);
+
+/* The scale icons are drawn at: dv_icon, dv_iconfile and dv_square make
+ * pictures k times px in pixels, with cairo's device scale k, so they draw
+ * at px as before. dv_wopen sets it to the largest output's; X keeps 1. */
+void dv_iconscale(int k);
+extern int dv_iconk;
 
 /* Whether an icon is all one colour, like Gruvbox's silhouettes, so it can
  * be drawn in the theme's own. */
@@ -380,9 +391,15 @@ void dv_wdestroy(DvWsurface *s);
  * it sends meanwhile. */
 void dv_wroundtrip(DvWl *wl);
 
-/* The outputs' sizes in pixels (their current modes), at most max; their
- * count. Known once dv_wopen returns. */
+/* The outputs' sizes in the compositor's units, as a layer surface over
+ * one is sized (the mode, turned, over the scale), at most max; their count.
+ * Known once dv_wopen returns. */
 int dv_woutputs(DvWl *wl, int *w, int *h, int max);
+
+/* The scale a surface is drawn at: its buffers are that many pixels to its
+ * unit, which dv_wbuffer's cairo surface hides. A surface that changes scale
+ * gets its configure again at the same size. */
+int dv_wscale(DvWsurface *s);
 
 /* The compositor's windows (ext-foreign-toplevel-list), in the order they
  * came: each one's identifier (stable while it lives; dwl's requests name

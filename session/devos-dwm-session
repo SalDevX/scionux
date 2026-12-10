@@ -98,6 +98,10 @@ done 2>/dev/null
 # session. The systemd user manager is shared with Xfce, so these come back
 # out when dwm exits, below.
 dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XCURSOR_THEME XCURSOR_SIZE
+# Flatpak's session helper keeps the environment it started with, and runs
+# what a sandboxed app starts on the host (ArtCraft's launcher starting
+# PhotoCraft): one left from the other session gives those the wrong display.
+systemctl --user try-restart flatpak-session-helper.service 2>/dev/null
 
 devos-theme restore
 devos-background restore

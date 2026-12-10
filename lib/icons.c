@@ -230,8 +230,8 @@ dv_iconsetup(const char *ownicons)
 
 /* A picture drawn into a px square: fitted inside it, or, for a photo,
  * filling it and cropped (PreserveAspectFit and PreserveAspectCrop). */
-cairo_surface_t *
-dv_square(cairo_surface_t *src, int w, int h, int px, int crop)
+static cairo_surface_t *
+squareat(cairo_surface_t *src, int w, int h, int px, int crop)
 {
 	cairo_surface_t *s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, px, px);
 	cairo_t *cr = cairo_create(s);
@@ -248,8 +248,8 @@ dv_square(cairo_surface_t *src, int w, int h, int px, int crop)
 
 /* An SVG or PNG file. Others (JPEG) would go through gdk-pixbuf, which now
  * decodes in a sandboxed process and takes seconds: the card goes without. */
-cairo_surface_t *
-dv_iconfile(const char *path, int px, int crop)
+static cairo_surface_t *
+fileat(const char *path, int px, int crop)
 {
 	cairo_surface_t *s = NULL, *png;
 	cairo_t *cr;
@@ -275,7 +275,7 @@ dv_iconfile(const char *path, int px, int crop)
 	} else if (endswith(path, ".png")) {
 		png = cairo_image_surface_create_from_png(path);
 		if (cairo_surface_status(png) == CAIRO_STATUS_SUCCESS)
-			s = dv_square(png, cairo_image_surface_get_width(png), cairo_image_surface_get_height(png), px, crop);
+			s = squareat(png, cairo_image_surface_get_width(png), cairo_image_surface_get_height(png), px, crop);
 		cairo_surface_destroy(png);
 	}
 	return s;
@@ -284,8 +284,8 @@ dv_iconfile(const char *path, int px, int crop)
 /* An icon by name, from the icon theme's set closest to the size want,
  * drawn px square. A picture smaller than px only scales up well as an SVG;
  * a small PNG gives way to the theme's larger icon. */
-cairo_surface_t *
-dv_icon(const char *name, int want, int px)
+static cairo_surface_t *
+iconat(const char *name, int want, int px)
 {
 	static const char *exts[] = { "svg", "png" };
 	char path[2 * PATH_MAX], best[2 * PATH_MAX];
@@ -296,7 +296,7 @@ dv_icon(const char *name, int want, int px)
 	if (!name || !*name)
 		return NULL;
 	if (name[0] == '/' || !strncmp(name, "file://", 7))
-		return dv_iconfile(name, px, 0);
+		return fileat(name, px, 0);
 	if (strchr(name, '/'))
 		return NULL;
 	/* Our own drawing of an app the theme has no silhouette for, by its icon
@@ -304,7 +304,7 @@ dv_icon(const char *name, int want, int px)
 	if (*owndir) {
 		snprintf(path, sizeof path, "%s/%s.svg", owndir, name);
 		if (!stat(path, &st))
-			return dv_iconfile(path, px, 0);
+			return fileat(path, px, 0);
 	}
 	for (i = 0; i < nthemes; i++) {
 		bestd = INT_MAX;
@@ -325,16 +325,50 @@ dv_icon(const char *name, int want, int px)
 		}
 		if (bestd == INT_MAX)
 			continue;
-		if (want < px && bestsize < px && endswith(best, ".png") && (large = dv_icon(name, px, px)))
+		if (want < px && bestsize < px && endswith(best, ".png") && (large = iconat(name, px, px)))
 			return large;
-		return dv_iconfile(best, px, 0);
+		return fileat(best, px, 0);
 	}
 	for (e = 0; e < (int)LENGTH(exts); e++) {
 		snprintf(path, sizeof path, "/usr/share/pixmaps/%s.%s", name, exts[e]);
 		if (!stat(path, &st))
-			return dv_iconfile(path, px, 0);
+			return fileat(path, px, 0);
 	}
 	return NULL;
+}
+
+/* The public three draw at the icon scale: px times it in pixels, with
+ * cairo's device scale, so a program draws one as before and a 2x output
+ * gets it sharp. */
+#define iconk dv_iconk
+
+static cairo_surface_t *
+atscale(cairo_surface_t *s)
+{
+	if (s && iconk > 1)
+		cairo_surface_set_device_scale(s, iconk, iconk);
+	return s;
+}
+
+cairo_surface_t *
+dv_square(cairo_surface_t *src, int w, int h, int px, int crop)
+{
+	return atscale(squareat(src, w, h, px * iconk, crop));
+}
+
+cairo_surface_t *
+dv_iconfile(const char *path, int px, int crop)
+{
+	return atscale(fileat(path, px * iconk, crop));
+}
+
+cairo_surface_t *
+dv_icon(const char *name, int want, int px)
+{
+	/* picked for want as at 1x: a theme's sets differ (Gruvbox's 24 is
+	 * silhouettes, its 48 colour), and the same icon is wanted sharper,
+	 * not another one */
+	return atscale(iconat(name, want, px * iconk));
 }
 
 /* Whether an icon is all one colour, like Gruvbox's silhouettes, so it can

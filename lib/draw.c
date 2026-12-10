@@ -110,6 +110,29 @@ dv_text(cairo_t *cr, const char *font, const char *text, int px, int weight)
 	return l;
 }
 
+/* Here rather than in icons.c, which only programs with librsvg link:
+ * dv_wopen sets it in every program. */
+int dv_iconk = 1;
+
+void
+dv_iconscale(int k)
+{
+	dv_iconk = k > 1 ? k : 1;
+}
+
+cairo_surface_t *
+dv_scaledimage(cairo_format_t format, int w, int h, int k)
+{
+	cairo_surface_t *s;
+
+	if (k < 1)
+		k = 1;
+	s = cairo_image_surface_create(format, w * k, h * k);
+	if (k > 1)
+		cairo_surface_set_device_scale(s, k, k);
+	return s;
+}
+
 void
 dv_boxblur(unsigned char *data, int w, int h, int stride, int r)
 {

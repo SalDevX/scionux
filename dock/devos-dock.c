@@ -1534,7 +1534,8 @@ draw(void)
 
 	if (!dockmapped)
 		return;
-	img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+	/* under dwl at the dock surface's scale, so it copies pixel for pixel */
+	img = dv_scaledimage(CAIRO_FORMAT_ARGB32, w, h, wl && dsurf ? dv_wscale(dsurf) : 1);
 	cr = cairo_create(img);
 	if (!composited) {
 		cairo_set_source_rgb(cr, theme.bg[0], theme.bg[1], theme.bg[2]);
@@ -2267,7 +2268,7 @@ paintgrid(void)
 	cairo_t *cr;
 	Entry *e;
 
-	img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, sw, sh);
+	img = dv_scaledimage(CAIRO_FORMAT_ARGB32, sw, sh, wl && gsurf ? dv_wscale(gsurf) : 1);
 	cr = cairo_create(img);
 
 	if (griddrag) {

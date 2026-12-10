@@ -2,6 +2,7 @@
 #include <limits.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
+#include <wlr/types/wlr_pointer_gestures_v1.h>
 
 /* Taken from https://github.com/djpohly/dwl/issues/466 */
 #define COLOR(hex)    { ((hex >> 24) & 0xFF) / 255.0f, \
@@ -20,6 +21,16 @@ static float focuscolor[]                  = COLOR(0x33ccffee);
 static float urgentcolor[]                 = COLOR(0xf7768eff);
 /* This conforms to the xdg-protocol. Set the alpha to zero to restore the old behavior */
 static const float fullscreen_bg[]         = {0.0f, 0.0f, 0.0f, 1.0f}; /* You can also use glsl colors */
+/* Rounded corners, shadows and blur through scenefx, as picom does them in
+ * the dwm session: corners of 10, no shadows, blur behind translucent windows. */
+static const int corner_radius             = 10; /* radius of the corners of window contents, 0 disables them */
+static const int corner_radius_only_floating = 0; /* 1 means only floating windows have rounded corners */
+static const int shadow_sigma              = 0;  /* blur sigma and size of window shadows, 0 disables them */
+static const float shadow_color[]          = COLOR(0x00000080);
+/* blur behind translucent windows. Set num_passes to 0 to disable it: off,
+ * since three passes at 2880x1800 lagged on the Iris Pro (2026-12-10) */
+static const struct blur_data blur_data    = { .num_passes = 0, .radius = 5, .noise = 0.02f,
+                                               .brightness = 0.9f, .contrast = 0.9f, .saturation = 1.1f };
 
 /* tagging - TAGCOUNT must be no greater than 31 */
 #define TAGCOUNT (9)
@@ -197,7 +208,7 @@ themechanged(int fd, uint32_t mask, void *data)
 	Client *c, *focused;
 	ssize_t len;
 	char *p;
-	int i, changed = 0;
+	int changed = 0;
 
 	while ((len = read(fd, buf, sizeof(buf))) > 0) {
 		for (p = buf; p < buf + len; p += sizeof(*event) + event->len) {
@@ -213,9 +224,8 @@ themechanged(int fd, uint32_t mask, void *data)
 	wlr_scene_rect_set_color(root_bg, rootcolor);
 	focused = focustop(selmon);
 	wl_list_for_each(c, &clients, link)
-		for (i = 0; i < 4; i++)
-			wlr_scene_rect_set_color(c->border[i],
-				c == focused ? focuscolor : c->isurgent ? urgentcolor : bordercolor);
+		wlr_scene_rect_set_color(c->border,
+			c == focused ? focuscolor : c->isurgent ? urgentcolor : bordercolor);
 	return 0;
 }
 
@@ -391,8 +401,10 @@ cyclelayout(const Arg *arg)
  * dwm takes as client messages to the root: a line each, "view <tag>" (from
  * 0), "layout <+1|-1>", "cycle <window>...", "close <window>", "send
  * <window> <tag>" (windows by their ext-foreign-toplevel identifier),
- * "windows" (Mission Control's snapshot) or "captured" (it has begun
- * capturing windows), written to the FIFO "request" in
+ * "windows" (Mission Control's snapshot), "captured" (it has begun
+ * capturing windows), "carry <tag>" (the focused window there, and the view
+ * with it: the trackpad's four-finger swipe) or "console" (Super + `'s, for
+ * the three-finger swipe up), written to the FIFO "request" in
  * the runtime folder,
  * $XDG_RUNTIME_DIR/devos-<WAYLAND_DISPLAY>/ (lib/run.c). A FIFO rather than
  * a file so that two clicks close together are both read. The folder's name
@@ -499,6 +511,8 @@ sendto(Client *c, unsigned int tag)
 	printstatus();
 }
 
+static void toggleconsole(const Arg *arg);
+
 static void
 request(const char *line)
 {
@@ -518,6 +532,13 @@ request(const char *line)
 	} else if (!strncmp(line, "cycle ", 6)) {
 		snprintf(ids, sizeof(ids), "%s", line + 6);
 		cycle(ids);
+	} else if (sscanf(line, "carry %u", &tag) == 1 && tag < TAGCOUNT) {
+		if ((c = focustop(selmon)))
+			sendto(c, tag);
+		a.ui = 1u << tag;
+		view(&a);
+	} else if (!strcmp(line, "console")) {
+		toggleconsole(&a);
 	} else if (!strcmp(line, "windows")) {
 		writewindows();
 	} else if (!strcmp(line, "captured")) {
@@ -559,6 +580,106 @@ requestread(int fd, uint32_t mask, void *data)
 	return 0;
 }
 
+/* Trackpad gestures passed on to the window under the pointer
+ * (pointer-gestures-v1), which upstream dwl leaves out: pinch to zoom in
+ * Firefox, Chromium and GTK, and swipes for apps that use them. dwl acts on
+ * none itself; the session's own swipes are libinput-gestures', which reads
+ * the trackpad beside it (session/gestures-dwl.conf). Set up here, from
+ * config.h, so dwl.c needs no lines for it. */
+static struct wlr_pointer_gestures_v1 *gestures;
+
+static void
+swipebegin(struct wl_listener *l, void *data)
+{
+	struct wlr_pointer_swipe_begin_event *e = data;
+
+	wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
+	wlr_pointer_gestures_v1_send_swipe_begin(gestures, seat, e->time_msec, e->fingers);
+}
+
+static void
+swipeupdate(struct wl_listener *l, void *data)
+{
+	struct wlr_pointer_swipe_update_event *e = data;
+
+	wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
+	wlr_pointer_gestures_v1_send_swipe_update(gestures, seat, e->time_msec, e->dx, e->dy);
+}
+
+static void
+swipeend(struct wl_listener *l, void *data)
+{
+	struct wlr_pointer_swipe_end_event *e = data;
+
+	wlr_pointer_gestures_v1_send_swipe_end(gestures, seat, e->time_msec, e->cancelled);
+}
+
+static void
+pinchbegin(struct wl_listener *l, void *data)
+{
+	struct wlr_pointer_pinch_begin_event *e = data;
+
+	wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
+	wlr_pointer_gestures_v1_send_pinch_begin(gestures, seat, e->time_msec, e->fingers);
+}
+
+static void
+pinchupdate(struct wl_listener *l, void *data)
+{
+	struct wlr_pointer_pinch_update_event *e = data;
+
+	wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
+	wlr_pointer_gestures_v1_send_pinch_update(gestures, seat, e->time_msec, e->dx, e->dy,
+		e->scale, e->rotation);
+}
+
+static void
+pinchend(struct wl_listener *l, void *data)
+{
+	struct wlr_pointer_pinch_end_event *e = data;
+
+	wlr_pointer_gestures_v1_send_pinch_end(gestures, seat, e->time_msec, e->cancelled);
+}
+
+static void
+holdbegin(struct wl_listener *l, void *data)
+{
+	struct wlr_pointer_hold_begin_event *e = data;
+
+	wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
+	wlr_pointer_gestures_v1_send_hold_begin(gestures, seat, e->time_msec, e->fingers);
+}
+
+static void
+holdend(struct wl_listener *l, void *data)
+{
+	struct wlr_pointer_hold_end_event *e = data;
+
+	wlr_pointer_gestures_v1_send_hold_end(gestures, seat, e->time_msec, e->cancelled);
+}
+
+static struct wl_listener gesturelisteners[] = {
+	{ .notify = swipebegin }, { .notify = swipeupdate }, { .notify = swipeend },
+	{ .notify = pinchbegin }, { .notify = pinchupdate }, { .notify = pinchend },
+	{ .notify = holdbegin },  { .notify = holdend },
+};
+
+static void
+setupgestures(void)
+{
+	struct wl_signal *signals[] = {
+		&cursor->events.swipe_begin, &cursor->events.swipe_update, &cursor->events.swipe_end,
+		&cursor->events.pinch_begin, &cursor->events.pinch_update, &cursor->events.pinch_end,
+		&cursor->events.hold_begin, &cursor->events.hold_end,
+	};
+	size_t i;
+
+	if (!(gestures = wlr_pointer_gestures_v1_create(dpy)))
+		return;
+	for (i = 0; i < LENGTH(signals); i++)
+		wl_signal_add(signals[i], &gesturelisteners[i]);
+}
+
 static void
 setuprequests(void *data)
 {
@@ -566,6 +687,8 @@ setuprequests(void *data)
 	char path[PATH_MAX];
 	int fd;
 
+	/* the cursor exists by now, as it doesn't when setuptheme() runs */
+	setupgestures();
 	if (!run || !display || strchr(display, '/'))
 		return;
 	snprintf(path, sizeof(path), "%s/devos-%s", run, display);

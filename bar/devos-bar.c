@@ -760,7 +760,8 @@ drawlabel(cairo_t *cr, int offset)
 	cairo_t *lc;
 
 	if (!labelpic) {
-		labelpic = cairo_surface_create_similar_image(surface, CAIRO_FORMAT_ARGB32, medialabelpx + 2, barheight);
+		labelpic = wl ? dv_scaledimage(CAIRO_FORMAT_ARGB32, medialabelpx + 2, barheight, dv_wscale(wsurf))
+		              : cairo_surface_create_similar_image(surface, CAIRO_FORMAT_ARGB32, medialabelpx + 2, barheight);
 		lc = cairo_create(labelpic);
 		text(lc, 0, 0, medialabel, textfont, theme.fg, 1);
 		cairo_destroy(lc);
@@ -1351,10 +1352,11 @@ static gboolean wtimeout(gpointer data);
 
 /* The size to draw at; 0 by 0 when the output went away, and a surface is
  * asked for again a second later, on whichever output there is then. */
+static int wh, wk;            /* the picture's height and scale */
+
 static void
 wconfigure(DvWsurface *s, int w, int h, void *data)
 {
-	(void)s;
 	(void)data;
 	if (!w || !h) {
 		dv_wdestroy(wsurf);
@@ -1363,11 +1365,12 @@ wconfigure(DvWsurface *s, int w, int h, void *data)
 		wremake = now() + 1000;
 		return;
 	}
-	if (!surface || w != sw || h != cairo_image_surface_get_height(surface)) {
+	/* the picture at the surface's scale, made again when that changes */
+	if (!surface || w != sw || h != wh || dv_wscale(s) != wk) {
 		if (surface)
 			cairo_surface_destroy(surface);
-		surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
-		sw = w;
+		surface = dv_scaledimage(CAIRO_FORMAT_ARGB32, w, h, dv_wscale(s));
+		sw = w, wh = h, wk = dv_wscale(s);
 	}
 	mapped = 1;
 	needdraw = 1;

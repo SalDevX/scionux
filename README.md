@@ -5,7 +5,7 @@ A tiling session for DevOS on the MacBook, modelled on Omarchy's hotkeys, themes
 | Folder | What it is |
 | --- | --- |
 | `dwm/` | dwm 6.8, cloned by `tools/fetch-upstream`. All our changes live in `config.h`, a link to `wm/dwm/config.h`; `dwm.c` is upstream's, untouched |
-| `dwl/` | dwl v0.9, cloned by `tools/fetch-upstream`, for the Wayland session. Our changes live in `config.h` (a link to `wm/dwl/config.h`), plus one line in `dwl.c` (`setuptheme`) and XWayland in `config.mk`, applied from `wm/dwl/devos.patch` |
+| `dwl/` | dwl v0.9, cloned by `tools/fetch-upstream`, for the Wayland session. Our changes live in `config.h` (a link to `wm/dwl/config.h`), plus one line in `dwl.c` (`setuptheme`), XWayland in `config.mk`, and SceneFX's rounded corners and blur (dwl-patches' `scenefx`, ported to v0.9), applied from `wm/dwl/devos.patch` |
 | `wm/` | Our changes to dwm and dwl, kept here because their folders are other people's repositories |
 | `lib/` | libdevos, what the C programs share: the theme, drawing helpers, Omarchy's easing, the icon theme, pictures (JPEG, WebP and PNG, read by their first bytes), what's playing as the media daemon publishes it, Omarchy's panel controls (buttons, switch, text field, tooltip), and the X11 window, grab and monitor code. Linked into each statically |
 | `bar/` | The top bar, Omarchy's bar in C, for both sessions (a layer surface under dwl, in place of dwlb); its layout and glyphs are in `bar/config.h` |
@@ -48,7 +48,7 @@ make
 
 # Optional, each cloned on first use:
 make folio   # Folio, the dwm session's file manager (Omarchy's)
-make dwl     # dwl and its bar, the Wayland session (needs tllist)
+make dwl     # dwl and its bar, the Wayland session (needs tllist and scenefx)
 make ai      # the local model runtimes, several minutes each on the MacBook's four cores
 
 # The old dashboard, only if mission/ isn't built: your xfdashboard fork's
