@@ -1,6 +1,6 @@
 #!/bin/bash
 # Moves through dwm's tags from outside dwm, for the trackpad gestures
-# (session/gestures.conf), as Omarchy's do in Hyprland.
+# (session/gestures.conf).
 #   devos-dwm-workspace view  next|prev   the next or previous workspace, wrapping
 #   devos-dwm-workspace carry next|prev   take the focused window along
 #

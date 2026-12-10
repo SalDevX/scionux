@@ -1,4 +1,4 @@
-/* devos-network: Omarchy's network panel (shell/plugins/panels/network),
+/* devos-network: the network panel,
  * dropping from the bar under the button that opened it.
  *
  *   devos-network [--demo] [x]
@@ -31,7 +31,7 @@
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
-/* Omarchy's glyphs (Model.js, Panel.qml) */
+/* the glyphs */
 static const char *wifiglyphs[] = { "\U000f092f", "\U000f091f", "\U000f0922", "\U000f0925", "\U000f0928" };
 #define GL_WIFIRESTRICTED "\U000f0929"
 #define GL_ETHERNET       "\U000f0200"
@@ -81,7 +81,7 @@ static int nhits;
 static DvRect listbox;                /* the list's clip */
 static double listfull;               /* its whole height, scrolled or not */
 
-/* the keyboard cursor, as Omarchy's: which section, and where in it; the
+/* the keyboard cursor: which section, and where in it; the
  * pointer moves it too */
 enum { S_HEADER, S_PORTAL, S_BAND, S_DNS, S_WIFI };
 static int cursoron, section = S_DNS, headerindex, bandindex, bandauto = 1, dnsindex, selected = -1;
@@ -115,7 +115,7 @@ static int phrase;
 static double switchon = -1;          /* the Wi-Fi switch's knob, sliding */
 static struct timespec switchfrom;
 
-/* the QR code overlay (Omarchy's wifiqr panel): the window covers the
+/* the QR code overlay: the window covers the
  * monitor while it shows */
 enum { QR_OFF, QR_LOADING, QR_SHOWN, QR_FAILED };
 static int qrstate;
@@ -218,7 +218,7 @@ canshare(void)
 	return net.kind == KIND_WIFI && w && w->known && w->security != SEC_EAP;
 }
 
-/* Omarchy's speed test needs its own client; the button shows only with
+/* The speed test needs its own client; the button shows only with
  * devos-network-speedtest on PATH. */
 static int
 canspeed(void)
@@ -362,7 +362,7 @@ formatbytes(double n, char *out, size_t size)
 		snprintf(out, size, "%.2f GB", n / (1024.0 * 1024 * 1024));
 }
 
-/* Model.js: ping and loss read "--" until a probe comes back and while the
+/* Ping and loss read "--" until a probe comes back and while the
  * internet can't be reached; the latency is the mean of the last five. */
 static int
 pingreadable(void)
@@ -404,7 +404,7 @@ upper(char *s)
 
 /* A cairo context to measure or draw with. Metric hinting off: Qt keeps a
  * font's fractional advances (JetBrains Mono at 11px is 6.6px a character,
- * not hinting's 7), and Omarchy's layout is measured that way; with hinting
+ * not hinting's 7), and the panels' sizes are measured that way; with hinting
  * the details grid would come out 20px wider than the card. */
 static cairo_t *
 context(cairo_surface_t *s)
@@ -1054,7 +1054,7 @@ layout(cairo_t *cr, int draw)
 	}
 	NEXT((draw ? dv_separator(cr, &theme, ox, y, cw) : (void)0, 1));
 	NEXT(dnssection(cr, y, draw));
-	/* Omarchy draws the separator even with nothing under it (Wi-Fi off) */
+	/* the separator shows even with nothing under it (Wi-Fi off) */
 	if (wifisection() && (nrows || net.scanning)) {
 		NEXT((draw ? dv_separator(cr, &theme, ox, y, cw) : (void)0, 1));
 		if (net.scanning)
@@ -1177,7 +1177,7 @@ redraw(void)
 
 /* ------------------------------------------------------------------- QR */
 
-/* WIFI: payload's escaping (omarchy-network-qr's escape_wifi_qr) */
+/* WIFI: payload's escaping */
 static void
 qrescape(GString *g, const char *v)
 {
@@ -1211,7 +1211,7 @@ gotsecret(const char *ssid, const char *type, const char *password, int hidden, 
 	if (hidden)
 		g_string_append(g, "H:true;");
 	g_string_append(g, ";");
-	/* qrencode's defaults, as the CLI omarchy-network-qr runs */
+	/* qrencode's defaults, as its command line uses */
 	qr = QRcode_encodeString(g->str, 0, QR_ECLEVEL_L, QR_MODE_8, 1);
 	memset(g->str, 0, g->len);
 	g_string_free(g, TRUE);
@@ -1366,8 +1366,7 @@ cancelprompt(void)
 	memset(ident, 0, sizeof ident);
 }
 
-/* Opens the passphrase prompt under a network's row, scrolled into view as
- * Omarchy's revealPrompt does. */
+/* Opens the passphrase prompt under a network's row, scrolled into view. */
 static void
 openprompt(const char *ssid)
 {
@@ -1677,7 +1676,7 @@ keepinview(void)
 	cairo_surface_destroy(tmp);
 }
 
-/* PanelKeyCatcher's moveRequested, as the network panel handles it: up and
+/* The cursor's moves: up and
  * down walk the sections (skipping hidden ones), sideways walks within. */
 static void
 move(int dx, int dy)
@@ -1921,8 +1920,8 @@ hitat(double x, double y)
 	return -1;
 }
 
-/* The pointer moves the keyboard cursor onto what it's over, as Omarchy's
- * onHovered handlers do; leaving doesn't clear it. */
+/* The pointer moves the keyboard cursor onto what it's over; leaving doesn't
+ * clear it. */
 static void
 motion(double x, double y)
 {

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Locks the dwl session with Omarchy's lock screen (lock/devos-lock) through
+# Locks the dwl session with the lock screen (lock/devos-lock) through
 # ext-session-lock: the wallpaper blurred and a field that says "Enter
 # Password". swayidle runs this after 5 idle minutes, before sleep and for
 # `loginctl lock-session` (devos-dwl-idle); with -f the lock returns once the

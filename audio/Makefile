@@ -1,4 +1,4 @@
-# devos-audio: Omarchy's audio panel for the dwm session
+# devos-audio: the audio panel
 
 PKGS    = x11 cairo cairo-xlib pangocairo glib-2.0 libpulse libpulse-mainloop-glib
 CFLAGS  ?= -O2

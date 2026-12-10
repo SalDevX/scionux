@@ -2,7 +2,7 @@
 
 ## Themes
 
-A theme is a folder with a `colors.toml` in Omarchy's format: the stock ones in
+A theme is a folder with a `colors.toml`: the stock ones in
 `$devos/themes/<name>/`, the user's own in `~/.config/devos/themes/<name>/`
 (which win over a stock one of the same name). The folder's name is the theme's
 (`tea-house` shows as "Tea House").
@@ -11,14 +11,14 @@ A theme is a folder with a `colors.toml` in Omarchy's format: the stock ones in
 devos-theme list               # every theme
 devos-theme current            # the one in use
 devos-theme set <name>         # switch, everywhere at once
-devos-theme menu               # Omarchy's picker (Super + Shift + Ctrl + Space)
+devos-theme menu               # the picker (Super + Shift + Ctrl + Space)
 ```
 
 Switching renders each template in `$devos/themed/*.tpl` with the theme's
 colours into `~/.local/state/devos/theme/` (`{{ accent }}` is a colour as
 written, `{{ accent_strip }}` without its `#`), points
-`~/.local/state/omarchy/current/theme` at the theme (where Folio and the C
-programs read `colors.toml`), sets the root's `_DEVOS_THEME` so dwm and every
+`~/.local/state/devos/current/theme` at the theme (where the C programs read
+`colors.toml`; Folio has a link of its own), sets the root's `_DEVOS_THEME` so dwm and every
 program recolour, and touches Alacritty's file so open terminals do too. If the
 theme has a `backgrounds/` folder, its first image becomes the wallpaper.
 
@@ -48,7 +48,7 @@ screen's blurred copy.
 ## Fonts
 
 - The bar, dock, menus, panels and notifications each name their font in their
-  `config.h` (`JetBrainsMono Nerd Font` by default, Omarchy's), and draw glyphs
+  `config.h` (`JetBrainsMono Nerd Font` by default), and draw glyphs
   from it: a font without Nerd Font glyphs shows empty boxes on the bar. Change
   them together, rebuild, and the user logs out and in.
 - Alacritty's font is the user's own `~/.config/alacritty/alacritty.toml`, which

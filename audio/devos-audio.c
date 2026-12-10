@@ -1,4 +1,4 @@
-/* devos-audio: Omarchy's audio panel (shell/plugins/panels/audio), dropping
+/* devos-audio: the audio panel, dropping
  * from the bar under the speaker.
  *
  *   devos-audio [--demo] [x]
@@ -11,7 +11,7 @@
  * The hero (the speaker, the level's name, a switch muting everything), the
  * output's slider and the devices to play through, the input's slider with
  * its live level and the devices to record from, and a slider for each app
- * playing. Keys as Omarchy's: j/k between rows, h/l the slider the cursor is
+ * playing. Keys: j/k between rows, h/l the slider the cursor is
  * on, Enter or Space acts (mutes on a slider, picks a device), m mutes. */
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -31,7 +31,7 @@
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
-/* Omarchy's glyphs (Panel.qml, Model.js) */
+/* the glyphs */
 #define GL_MUTED      "\U0000eee8"
 #define GL_HEADPHONES "\U000f02cb"
 #define GL_VOLHIGH    "\U0000f028"
@@ -73,7 +73,7 @@ typedef struct {
 static Hit hits[3 * MAXSTREAMS + 2 * MAXDEVS + 8];
 static int nhits;
 
-/* the cursor, as Omarchy's: a section, and -1 for its slider or a row */
+/* the cursor: a section, and -1 for its slider or a row */
 enum { S_HEADER, S_OUTPUT, S_INPUT, S_STREAMS };
 static int cursoron, section = S_OUTPUT, selected = -1;
 static DvRect cursorbox;              /* where the cursor was drawn, to keep in view */
@@ -124,7 +124,7 @@ streamvol(int i)
 	return dragkind == H_STREAMSLIDER && dragindex == i ? dragvalue : au.streams[i].volume;
 }
 
-/* Model.js's outputVolumeName: bands wide enough that small tweaks don't
+/* The level's name: bands wide enough that small tweaks don't
  * rename the room you're in */
 static const char *
 volumename(double v, int muted)
@@ -617,7 +617,7 @@ mute(void)
 		backend->setoutmute(!au.outmuted);
 }
 
-/* Panel.qml's moveCursor: down the rows of a section, then into the next;
+/* Moving the cursor: down the rows of a section, then into the next;
  * up past the first, to the hero's switch. */
 static void
 move(int delta)
@@ -736,7 +736,7 @@ keyact(KeySym sym)
 			mute();
 		break;
 	}
-	/* the first move only shows the cursor, as Omarchy's */
+	/* the first move only shows the cursor */
 	if (dx || dy) {
 		if (!cursoron)
 			cursoron = 1;
@@ -800,8 +800,7 @@ dragto(double x)
 	redraw();
 }
 
-/* The pointer moves the cursor onto what it's over, as Omarchy's hover
- * handlers do. */
+/* The pointer moves the cursor onto what it's over. */
 static void
 motion(double x, double y)
 {

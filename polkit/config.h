@@ -1,18 +1,17 @@
-/* devos-polkit: Omarchy's polkit dialog (shell/plugins/polkit/PolkitAgent.qml).
- * Sizes are Omarchy's at its scale of 1. */
+/* devos-polkit: the polkit dialog's sizes. */
 
-static const char *font      = "JetBrainsMono Nerd Font"; /* Style.font.menuFamily */
+static const char *font      = "JetBrainsMono Nerd Font"; /* the menus' font */
 
 static const int cardwidth   = 312;  /* 260 on a narrow screen */
 static const int fieldheight = 42;
-static const int padding     = 18;   /* Style.spacing.panelPadding */
+static const int padding     = 18;   /* the panels' padding */
 static const int border      = 2;
 static const int radius      = 10;   /* as picom rounds windows */
 static const int glyphcolumn = 26;   /* the padlock's */
 static const int glyphgap    = 14;
-static const int textsize    = 18;   /* Style.font.iconLarge: field, dots and padlock */
-static const int labelsize   = 12;   /* Style.font.body; 11 without a command line */
-static const int smallsize   = 11;   /* Style.font.bodySmall */
+static const int textsize    = 18;   /* the large icon size: field, dots and padlock */
+static const int labelsize   = 12;   /* DV_BODY; 11 without a command line */
+static const int smallsize   = 11;   /* DV_BODYSMALL */
 static const int pillgap     = 10;   /* the label above the card, Cancel below */
 static const int pillpad     = 12;
 

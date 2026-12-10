@@ -1,7 +1,6 @@
 #!/usr/bin/python3
-# omarchy:summary=Print the Z.ai GLM Coding Plan usage record as JSON
-# omarchy:args=[--force] [--limits-only]
-# omarchy:hidden=true
+# Prints the Z.ai GLM Coding Plan usage record as JSON; devos-agent-usage runs it. (MIT, see LICENSE)
+#   zai [--force] [--limits-only]
 """Collect Z.ai (GLM Coding Plan) usage into one display-ready JSON record.
 
 Rate limits and the plan tier come from Z.ai's coding-plan monitor endpoint
@@ -55,10 +54,10 @@ from collectors import (  # noqa: E402
 AGENT_ID = "zai"
 AGENT_NAME = "Z.ai"
 AUTH_HELP_NO_KEY = (
-  "Set ZAI_API_KEY (or add ~/.config/omarchy/agents/zai.json) to show Coding Plan limits."
+  "Set ZAI_API_KEY (or add ~/.config/devos/agents/zai.json) to show Coding Plan limits."
 )
 AUTH_HELP_BAD_KEY = (
-  "Z.ai rejected the saved API key. Update it in ~/.config/omarchy/agents/zai.json or ZAI_API_KEY."
+  "Z.ai rejected the saved API key. Update it in ~/.config/devos/agents/zai.json or ZAI_API_KEY."
 )
 
 # Global (Z.ai) vs China (Zhipu / BigModel) split the same API under two hosts.
@@ -118,7 +117,7 @@ def read_env_file(path: Path) -> dict[str, str]:
 
 
 def read_config() -> dict[str, Any]:
-  return read_json(config_home() / "omarchy" / "agents" / "zai.json")
+  return read_json(config_home() / "devos" / "agents" / "zai.json")
 
 
 def pi_agent_dir() -> Path:
@@ -263,7 +262,7 @@ def fetch_limits(api_key: str, platform: str) -> dict[str, Any]:
     if not label:
       # A window Z.ai adds later would vanish silently otherwise.
       print(
-        f"omarchy-agent-usage-zai: unmapped limit window (unit={item.get('unit')}, "
+        f"devos-agent-usage-zai: unmapped limit window (unit={item.get('unit')}, "
         f"number={item.get('number')})",
         file=sys.stderr,
       )
@@ -445,7 +444,7 @@ def main() -> int:
     record = scan(args.force, args.limits_only)
   except Exception as error:  # noqa: BLE001 - a collector must always emit a record
     record = base_record(usageStatusText="Z.ai limits unavailable", authHelpText="Z.ai usage scan failed.")
-    print(f"omarchy-agent-usage-zai: {type(error).__name__}", file=sys.stderr)
+    print(f"devos-agent-usage-zai: {type(error).__name__}", file=sys.stderr)
   emit(record)
   return 0
 

@@ -1,4 +1,4 @@
-/* devos-media's popup: Omarchy's media card (BarWidget.qml's PopupCard),
+/* devos-media's popup: the media card,
  * dropping from the bar under its now-playing button.
  *
  * The active player's album art (64px, its picture inset 2px and cropped),
@@ -7,12 +7,12 @@
  * controls and the bar follow. It reads the root's _DEVOS_MEDIA and follows
  * it while open; what it does goes to the daemon as a request.
  *
- * Beyond Omarchy's card, which only takes clicks: Space or Enter plays or
+ * Keys: Space or Enter plays or
  * pauses, h/l or the arrows skip, j/k pick the next or previous player.
  * Escape or a click outside closes it.
  *
  * Art from the web is fetched with curl into ~/.cache/devos/media/ (the last
- * 64 kept) while the card is open, as Omarchy's loads it only when shown. */
+ * 64 kept) only while the card is open. */
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -431,7 +431,7 @@ nowplaying(cairo_t *cr, double y, int draw)
 	return fmax(artsize, ty - y);
 }
 
-/* Omarchy's Button with only iconText: no fill until hovered, dimmed when it
+/* A glyph button: no fill until hovered, dimmed when it
  * can't act */
 static void
 glyphbutton(cairo_t *cr, DvRect r, const char *glyph, int px_, int enabled, int kind)

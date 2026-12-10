@@ -1,4 +1,4 @@
-# devos-picker: Omarchy's image picker for the dwm session
+# devos-picker: the image picker, for the dwm and dwl sessions
 
 PKGS    = x11 cairo cairo-xlib pangocairo glib-2.0 gthread-2.0 libjpeg libwebp
 CFLAGS  ?= -O2

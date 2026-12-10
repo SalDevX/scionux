@@ -2,7 +2,7 @@
 name: devos-make-app
 description: >
   Build a new desktop app for DevOS the way DevOS's own programs are built: one small C program drawn with
-  cairo and pango on libdevos (the session's shared library of Omarchy's controls, theme and drawing), one
+  cairo and pango on libdevos (the session's shared library of panel controls, theme and drawing), one
   window on X11, driven from the keyboard, following the theme live, waiting on events instead of polling,
   tested without a display, looked at offscreen with devos-agent look app, and installed so it shows in the
   app grid. Starts from a scaffold that is a working app. Use when asked to make, build, or scaffold an app,
@@ -80,7 +80,7 @@ read its answer as an event.
 
 - **Draw with the library.** `dv_label`, `dv_button`, `dv_iconbutton`,
   `dv_field`, `dv_switch`, `dv_meter`, `dv_surface` (a list row), `dv_header`,
-  `dv_separator`, `dv_tooltip`, `dv_hero` are Omarchy's controls at its sizes
+  `dv_separator`, `dv_tooltip`, `dv_hero` are the panels' controls at their sizes
   (`DV_RADIUS`, `DV_PADX`, `DV_GAP`, `DV_BODY`…) and in its states (`DV_HOT`
   under the pointer or keyboard cursor, `DV_CHOSEN`, `DV_FOCUS`). Use them
   instead of drawing your own, and their sizes instead of numbers of your own.

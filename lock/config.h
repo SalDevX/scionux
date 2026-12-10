@@ -1,18 +1,18 @@
-/* devos-lock: Omarchy's lock screen (shell/plugins/lock/LockView.qml) */
+/* devos-lock: the lock screen */
 
-/* The text, from Omarchy's default/i18n/en/shell.json. */
+/* The text. */
 static const char *placeholder = "Enter Password";
 static const char *checking    = "Checking…";
 static const char *failedfmt   = "Authentication failed (%d)";
 
 static const char *font = "JetBrainsMono Nerd Font";
 
-/* LockView.qml's sizes, with Style.font.heading at 16px. */
+/* The sizes, with the field's text at DV_HEADING, 16px. */
 static const int fieldwidth  = 381;
 static const int fieldheight = 67;
 static const int outline     = 3;   /* the field's border */
 static const int padding     = 18;  /* between the border and the text */
-static const int radius      = 10;  /* Style.cornerRadius; picom's corner-radius here */
+static const int radius      = 10;  /* picom's corner-radius */
 static const int textsize    = 18;  /* heading * 1.125: the placeholder and messages */
 static const int dotsize     = 21;  /* heading * 1.33: the password's dots */
 static const int dotspacing  = 3;   /* heading * 0.19 */
@@ -25,7 +25,7 @@ static const double fieldalpha = 0.8;
 static const double placeholderalpha = 0.66;
 
 /* The wallpaper behind is blurred: it is shrunk by this much, softened, and
- * stretched back, which comes out close to Omarchy's heavy blur. */
+ * stretched back: a heavy blur, cheaply. */
 static const int blurshrink = 16;
 static const int blurpasses = 3;
 

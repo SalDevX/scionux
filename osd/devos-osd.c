@@ -1,6 +1,5 @@
 /*
- * devos-osd: the dwm session's on-screen display, Omarchy's
- * (shell/plugins/osd/Osd.qml): a card near the bottom of the screen with a
+ * devos-osd: the on-screen display, for the dwm and dwl sessions: a card near the bottom of the screen with a
  * glyph, a bar and the percentage, or a glyph and a message, gone after a
  * moment. The volume, brightness and microphone keys show it.
  *
@@ -111,7 +110,7 @@ iconfor(const char *name, int percent)
 	return percent == 0 ? "\U0000eee8" : percent <= 33 ? "\U0000f026" : percent <= 66 ? "\U0000f027" : "\U0000f028";
 }
 
-/* Measures the card for what it now shows, as Osd.qml's columns do. */
+/* Measures the card for what it now shows. */
 static void
 measure(void)
 {

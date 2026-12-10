@@ -1,6 +1,5 @@
 /*
- * devos-lock: the dwm session's lock screen, Omarchy's
- * (shell/plugins/lock/LockView.qml): the wallpaper blurred, and in the middle
+ * devos-lock: the lock screen, for the dwm and dwl sessions: the wallpaper blurred, and in the middle
  * of each screen one rounded field that says "Enter Password". Typing shows a
  * dot a key, Enter checks the password through PAM, and a wrong one shakes the
  * field and says so, with PAM's own message beneath when it has one (after 3
@@ -590,7 +589,7 @@ authenticate(void)
 }
 
 /* Checks what's been typed. The field says "Checking…" meanwhile, and keys
- * pressed while PAM thinks are dropped, as Omarchy's field is disabled. */
+ * pressed while PAM thinks are dropped, the field disabled. */
 static int
 submit(void)
 {

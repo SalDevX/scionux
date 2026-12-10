@@ -1,12 +1,12 @@
 #!/bin/bash
-# The system's DNS, as Omarchy's omarchy-dns sets it: Cloudflare, Google or
+# The system's DNS: Cloudflare, Google or
 # AliDNS (over TLS where it can, Quad9 behind), servers of your own, or back
 # to what DHCP hands out. The network panel's DNS pills run it.
 #   devos-dns                       the provider in use
 #   devos-dns Cloudflare|Google|AliDNS|DHCP
 #   devos-dns Custom ["servers"]    asks for the servers if not given
 #
-# Unlike omarchy-dns it writes only drop-in files, NetworkManager's global DNS
+# It writes only drop-in files, NetworkManager's global DNS
 # and resolved's, and DHCP removes them: resolved.conf and the saved
 # connections stay as they were, so the choice is undone completely.
 # DEVOS_DNS_ROOT puts the files under another folder and skips root and the
@@ -28,7 +28,7 @@ provider() {
   esac
 }
 
-# What's in use, by the servers in our files (omarchy-dns's rule).
+# What's in use, by the servers in our files.
 current() {
   local servers=""
   [[ -f $nmconf ]] && servers=$(awk -F= '/^servers=/ { print $2; exit }' "$nmconf")

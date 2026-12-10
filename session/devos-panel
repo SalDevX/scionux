@@ -1,5 +1,5 @@
 #!/bin/bash
-# devos-panel: the top bar's panels, Omarchy's, dropping under the button that
+# devos-panel: the top bar's panels, dropping under the button that
 # opened them.
 #   devos-panel audio|network|bluetooth|power|calendar|display|agents|media|elsewhen [x]
 #

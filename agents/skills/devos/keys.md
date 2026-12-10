@@ -34,10 +34,9 @@ runs every entry that matches a key, so a duplicate does both things at once.
   `$devos/session` are on `PATH`.
 - Key names are X keysyms: `XK_` and the name `xev` or
   `/usr/include/X11/keysymdef.h` gives; media keys are `XF86XK_*`.
-- Follow Omarchy's planes: Super for the everyday (apps, windows), Super + Shift
+- Follow the planes: Super for the everyday (apps, windows), Super + Shift
   for apps and moving, Super + Ctrl for system things and toggles, Super + Alt
-  for variants. Omarchy's own bindings, for reference:
-  `~/dev/omarchy/default/hypr/bindings/` when that clone is there.
+  for variants.
 - Workspace keys come from `TAGKEYS(XK_1, 0)` and the rest: Super + number views,
   with Shift it moves the window and follows.
 - `tools/hotkeys-pdf` redraws `docs/hotkeys.pdf`, the printable map of every key;
@@ -84,8 +83,8 @@ edges belong to the layout and do nothing.
 
 ## Layouts
 
-`layouts[]`, cycled with Super + L in that order: dwindle (Omarchy's tiling,
-and the one every workspace starts in),
+`layouts[]`, cycled with Super + L in that order: dwindle (the one every
+workspace starts in),
 dwm's main and stack, monocle, zones, floating. The bar shows the glyph for each
 symbol, from `layoutglyphs[]` in `$devos/bar/config.h`: a new layout's symbol
 needs a glyph there too. Mission Control picks a layout by its place in

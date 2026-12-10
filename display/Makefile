@@ -1,4 +1,4 @@
-# devos-display: Omarchy's display panel for the dwm session
+# devos-display: the display panel
 
 PKGS    = x11 xrandr cairo cairo-xlib pangocairo glib-2.0
 CFLAGS  ?= -O2

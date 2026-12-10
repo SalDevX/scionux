@@ -1,7 +1,7 @@
-/* devos-media: Omarchy's media service and card (shell/plugins/services/media). */
+/* devos-media: the media service and card. */
 
-static const char *font    = "JetBrainsMono Nerd Font"; /* the bar's, as Omarchy's panels use */
-static const int contentw  = 320;  /* Style.space(320), the card's content */
+static const char *font    = "JetBrainsMono Nerd Font"; /* the bar's, as every panel uses */
+static const int contentw  = 320;  /* the card's content */
 static const int artsize   = 64;   /* the album art's box */
 #define barheight dv_px(26)   /* dwm's barheight: the card drops from below it */
 static const int bargap    = 4;    /* between the bar and the card, as the panels */

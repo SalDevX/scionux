@@ -1,7 +1,6 @@
 #!/usr/bin/python3
-# omarchy:summary=Print the Synthetic usage record as JSON
-# omarchy:args=[--force] [--limits-only]
-# omarchy:hidden=true
+# Prints the Synthetic usage record as JSON; devos-agent-usage runs it. (MIT, see LICENSE)
+#   synthetic [--force] [--limits-only]
 """Collect Synthetic usage into one display-ready JSON record.
 
 Local stats come from pi/omp sessions and opencode messages that ran on the
@@ -231,7 +230,7 @@ def probe_quotas(key, base_url):
     headers={
       "Authorization": "Bearer " + key,
       "Accept": "application/json",
-      "User-Agent": "omarchy-agent-usage-synthetic/1.0",
+      "User-Agent": "devos-agent-usage-synthetic/1.0",
     },
   )
   try:

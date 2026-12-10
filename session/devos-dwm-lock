@@ -1,5 +1,5 @@
 #!/bin/bash
-# Locks the dwm session with Omarchy's lock screen (lock/devos-lock): the
+# Locks the dwm session with the lock screen (lock/devos-lock): the
 # wallpaper blurred and a field that says "Enter Password". xss-lock runs
 # this after 5 idle minutes, before sleep, and for `loginctl lock-session`;
 # it waits for the lock to finish, so the lock must not fork.

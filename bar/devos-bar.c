@@ -1,4 +1,4 @@
-/* devos-bar: Omarchy's top bar for the dwm session.
+/* devos-bar: the top bar, for the dwm and dwl sessions.
  *
  * Left: the menu button, then the workspaces (dwm's tags): 1 to 5 always,
  * more once they have windows. The one in view shows the layout's glyph;
@@ -14,7 +14,7 @@
  * tags and layout on root window properties; this asks dwm to change them
  * with client messages. The modules come from devos-bar-status, one
  * "<module>\t<glyph>\t<label>[\turgent]" a line, as things change (urgent
- * draws the glyph in the urgent colour, as Omarchy lights its icons);
+ * draws the glyph in the urgent colour);
  * clicking them runs
  * devos-bar-action <module> <button>. Nothing is polled: it sleeps until X,
  * devos-bar-status or the next minute has something to say.
@@ -727,7 +727,7 @@ updateclock(void)
 }
 
 /* The label's scroll: from the clip's right edge out past its left, a pass
- * taking medialabelms a pixel (Omarchy's NumberAnimation on x), only while
+ * taking medialabelms a pixel (a steady scroll), only while
  * it plays and the bar shows. */
 static int
 scrolls(void)

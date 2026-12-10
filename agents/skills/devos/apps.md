@@ -9,7 +9,7 @@ The apps the keys open are commands near the top of `keys[]` in
 | --- | --- | --- |
 | `termcmd` | a terminal: `devos-ui term`, Alacritty | Super + Return |
 | `browsercmd`, `privatecmd` | Brave, and a private window | Super + Shift + B (+ Alt) |
-| `filescmd` | Folio, Omarchy's file manager (`devos-files`) | Super + Shift + F |
+| `filescmd` | Folio, the file manager (`devos-files`) | Super + Shift + F |
 | `editorcmd` | Neovim in a terminal | Super + Shift + N |
 | `calccmd` | qalc in a terminal | Super + Shift + Q |
 
@@ -48,8 +48,8 @@ for DevOS's own apps: it writes them again at each login.
 
 ## Web apps
 
-`devos-webapp install <name> <url> [icon]` makes a site an app (Omarchy's
-`omarchy-webapp-install`; Install › Web App in Omarchy's menu asks instead):
+`devos-webapp install <name> <url> [icon]` makes a site an app
+(Install › Web App in the system menu asks instead):
 `devos-webapp-<slug>.desktop` in `~/.local/share/applications`, opening the
 default Chromium-based browser's `--app` window in the user's own profile. Its
 `StartupWMClass` is the instance Chromium gives that window on X11

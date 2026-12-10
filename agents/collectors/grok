@@ -1,7 +1,6 @@
 #!/usr/bin/python3
-# omarchy:summary=Print the Grok usage record as JSON
-# omarchy:args=[--force] [--limits-only]
-# omarchy:hidden=true
+# Prints the Grok usage record as JSON; devos-agent-usage runs it. (MIT, see LICENSE)
+#   grok [--force] [--limits-only]
 """Collect Grok usage into one display-ready JSON record.
 
 The plan comes from the settings Grok caches from xAI, and the limit from the

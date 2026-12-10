@@ -1,6 +1,6 @@
 #!/bin/bash
 # What a click on the top bar (bar/devos-bar) does. Buttons are X's: 1 left,
-# 2 middle, 3 right, 4 and 5 the wheel. The left button opens Omarchy's
+# 2 middle, 3 right, 4 and 5 the wheel. The left button opens the
 # panels (session/devos-panel) under the button clicked; the bar says where
 # in DEVOS_BAR_X.
 #   devos-bar-action <module> <button>
@@ -20,16 +20,16 @@ case $module in
 esac
 
 case $module:$button in
-  menu:1) exec devos-dwm-menu ;;  # Omarchy's menu, as its logo opens it
+  menu:1) exec devos-dwm-menu ;;  # the system menu
   menu:3) exec devos-ui term ;;
 
   clock:1) exec devos-panel calendar ;;
   clock:2) exec devos-panel elsewhen ;;
 
-  # The world clock, Omarchy's Elsewhen.
+  # The world clock, Elsewhen.
   elsewhen:1) exec devos-panel elsewhen ;;
 
-  # What's playing, as Omarchy's media widget: play or pause, skip, the card.
+  # What's playing: play or pause, skip, the card.
   media:1) exec devos-media play-pause ;;
   media:2) exec devos-media next ;;
   media:3) exec devos-panel media ;;
@@ -37,7 +37,7 @@ case $module:$button in
   media:5) exec devos-media next ;;
 
   audio:1) exec devos-panel audio ;;
-  # Omarchy's: the right button mutes output and input together (unmutes both
+  # The right button mutes output and input together (unmutes both
   # if neither is audible), the wheel steps the volume with the OSD.
   audio:3)
     sink="$(devos-audio-output-sink)"
@@ -69,7 +69,7 @@ case $module:$button in
     ;;
 
   display:1) exec devos-panel display ;;
-  display:4) exec devos-brightness display 5%+ ;;  # Omarchy's wheel on its display button
+  display:4) exec devos-brightness display 5%+ ;;  # the wheel sets the brightness
   display:5) exec devos-brightness display 5%- ;;
 
   battery:1) exec devos-panel power ;;

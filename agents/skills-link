@@ -3,8 +3,8 @@
 #
 # Links DevOS's agent skills (agents/skills/<name>/SKILL.md) into the folder
 # each agent harness reads skills from, so whichever agent is asked to make a
-# theme or an app finds the way it's done here. Omarchy's
-# omarchy-agent-skills-link, with its rules: each skill is linked into every
+# theme or an app finds the way it's done here. Adapted (MIT, see LICENSE):
+# each skill is linked into every
 # harness's folder from this one tree; a link of ours to a skill that's gone
 # is removed, and one into another DevOS tree is moved to this one; a folder
 # or link of the user's own by the same name wins, and every other skill the
@@ -25,7 +25,7 @@ ours() {
 
 # ~/.agents/skills (read by several harnesses) and Claude Code's always; the
 # others only once that harness has its home, so no folders appear for agents
-# never installed. (Omarchy's makes them all.)
+# never installed.
 dirs=(~/.agents/skills ~/.claude/skills)
 [[ -d ~/.codex ]] && dirs+=(~/.codex/skills)
 [[ -d ~/.pi ]] && dirs+=(~/.pi/agent/skills)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Omarchy's on-screen display (osd/devos-osd): a card near the bottom of the
+# The on-screen display (osd/devos-osd): a card near the bottom of the
 # screen with a glyph and a bar or a message. `devos-osd daemon` draws it,
 # and the session starts that; the rest ask it to show something.
 #   devos-osd [-i icon] [-m message] [-p 0-100] [-d ms]

@@ -1,4 +1,4 @@
-# devos-lock: Omarchy's lock screen for the dwm session
+# devos-lock: the lock screen, for the dwm and dwl sessions
 
 PKGS    = x11 xinerama xrandr cairo cairo-xlib pangocairo gdk-pixbuf-2.0 pam
 CFLAGS  ?= -O2

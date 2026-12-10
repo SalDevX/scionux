@@ -1,4 +1,4 @@
-/* Omarchy's GlobeModel.js and Sun.js (shell/plugins/panels/elsewhen): where
+/* Elsewhen's sky: where
  * the sun is overhead, a place's sunrise and sunset on its own day, the
  * moon's phase, and an orthographic globe clipped to its disc. */
 #include <json-glib/json-glib.h>

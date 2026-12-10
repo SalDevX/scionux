@@ -1,6 +1,5 @@
 #!/bin/bash
-# Omarchy's web apps (omarchy-webapp-install, -remove, omarchy-launch-webapp):
-# a site in a browser window of its own, with no tabs or address bar, and an
+# Web apps: a site in a browser window of its own, with no tabs or address bar, and an
 # entry in the app grid and the dock like any other app.
 #   devos-webapp [install]                  asks for a name, an address and an icon
 #   devos-webapp install <name> <url> [icon] icon: an image URL, a file, or an icon
@@ -80,7 +79,7 @@ exec_arg() {
   printf '"%s"' "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/`/\\`/g' -e 's/\$/\\$/g' -e 's/%/%%/g')"
 }
 
-# The browser's command, from its desktop entry, as Omarchy reads it (PATH's
+# The browser's command, from its desktop entry (PATH's
 # chromium may be a sandbox wrapper).
 browser() {
   local default entry dir line candidates

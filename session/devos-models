@@ -1,6 +1,5 @@
 #!/bin/bash
-# Local models for the dwl session, the suckless take on Omarchy's
-# `omarchy models`: llama.cpp serves one text model at a time on an
+# Local models for the dwl session: llama.cpp serves one text model at a time on an
 # OpenAI-compatible endpoint, and whisper.cpp's models wait on disk for
 # dictation. Nothing runs until a model is started, and it stops when you
 # have logged out of every session.
@@ -15,7 +14,7 @@
 #   devos-models default text|speech  the default model of a kind
 #   devos-models serve <name>         run the server in the foreground (the unit's command)
 #
-# The endpoint is http://127.0.0.1:11435/v1, as in Omarchy, with the API key in
+# The endpoint is http://127.0.0.1:11435/v1, with the API key in
 # ~/.config/devos/models/key and the model's name as the model.
 
 root="$(dirname "$(readlink -f "$0")")/.."

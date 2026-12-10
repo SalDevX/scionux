@@ -1,5 +1,5 @@
 #!/bin/bash
-# Dictation, as Omarchy's Alt + Space: the first press starts recording, the
+# Dictation on Alt + Space: the first press starts recording, the
 # second transcribes on this machine with whisper.cpp and types the text into
 # the focused window.
 #   devos-dictate [toggle|start|stop]

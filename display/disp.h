@@ -56,7 +56,7 @@ extern const Backend xrr, demo;
 void dschanged(void);
 void dsdone(const char *error);
 
-/* model.c: Omarchy's Model.js */
+/* model.c: the modes to offer, names, and arranging */
 #define MAXOPTS 8
 typedef struct { int w, h; } Size;
 typedef struct { int whole; double rate; } Refresh;

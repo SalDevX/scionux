@@ -1,4 +1,4 @@
-# devos-agents: Omarchy's agents panel for the dwm session
+# devos-agents: the agents panel
 
 PKGS    = x11 cairo cairo-xlib pangocairo glib-2.0 gio-2.0 json-glib-1.0 librsvg-2.0
 CFLAGS  ?= -O2

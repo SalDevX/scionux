@@ -1,4 +1,4 @@
-# devos-osd: Omarchy's on-screen display, for the dwm and dwl sessions
+# devos-osd: the on-screen display, for the dwm and dwl sessions
 
 PKGS    = x11 xext xinerama cairo cairo-xlib pangocairo
 CFLAGS  ?= -O2

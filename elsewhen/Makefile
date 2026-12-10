@@ -1,4 +1,4 @@
-# devos-elsewhen: Omarchy's world clock for the dwm session
+# devos-elsewhen: Elsewhen, the world clock (by Jason Fried)
 
 PKGS    = x11 cairo cairo-xlib pangocairo glib-2.0 gio-2.0 json-glib-1.0 libjpeg libwebp
 CFLAGS  ?= -O2

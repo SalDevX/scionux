@@ -1,4 +1,4 @@
-# devos-notify: Omarchy's notifications for the dwm session
+# devos-notify: the notification daemon, for the dwm and dwl sessions
 
 PKGS    = x11 xext xinerama cairo cairo-xlib pangocairo librsvg-2.0 gio-2.0 gio-unix-2.0
 CFLAGS  ?= -O2

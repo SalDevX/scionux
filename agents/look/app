@@ -7,8 +7,7 @@
 # DEVOS_LOOK_KEYS (X keysym names or single characters) through its own key
 # handling, draws at DEVOS_LOOK_SIZE, writes the PNG and exits. No display is
 # opened, so nothing shows on the user's screen and nothing takes the focus,
-# and the command always returns. Omarchy's omarchy-agent-look-app, for
-# DevOS's C apps.
+# and the command always returns. For DevOS's C apps.
 #
 # --theme shows it in another theme without changing the user's: it runs
 # with a throwaway HOME whose current-theme link points at that theme, which
@@ -47,8 +46,8 @@ if [[ -n $theme ]]; then
   dir=$("$(dirname "$(realpath "$0")")/themedir" "$theme") || exit 2
   home=$(mktemp -d -p "${TMPDIR:-/tmp}" look-home-XXXXXX)
   trap 'rm -rf "$home"' EXIT
-  mkdir -p "$home/.local/state/omarchy/current" "$home/.local/share" "$home/.config"
-  ln -s "$dir" "$home/.local/state/omarchy/current/theme"
+  mkdir -p "$home/.local/state/devos/current" "$home/.local/share" "$home/.config"
+  ln -s "$dir" "$home/.local/state/devos/current/theme"
   # The user's own fonts, so text is set as it is for them.
   [[ -d $HOME/.local/share/fonts ]] && ln -s "$HOME/.local/share/fonts" "$home/.local/share/fonts"
   [[ -d $HOME/.config/fontconfig ]] && ln -s "$HOME/.config/fontconfig" "$home/.config/fontconfig"

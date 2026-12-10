@@ -1,19 +1,17 @@
-/* devos-media daemon: Omarchy's media service (shell/plugins/services/media,
- * Service.qml and MediaModel.js) for the dwm session.
+/* devos-media daemon: the media service, for the dwm and dwl sessions.
  *
  * It follows the MPRIS players on the session bus (their names coming and
  * going, and each one's PropertiesChanged), keeps the order they started
- * playing in, picks the active player by Omarchy's rules, and writes the
+ * playing in, picks the active player, and writes the
  * root's _DEVOS_MEDIA when what it says changes (the format is lib/media.c's).
  * Requests come as lines in the root's _DEVOS_MEDIA_REQUEST: play, pause,
  * playPause, next, previous, select, sourceNext, sourcePrevious,
- * sourceSwitch and sourceSwitchPrevious, each acted on as Omarchy's runAction
- * and switchSource do, with Omarchy's OSD after (devos-osd), a skip's OSD
+ * sourceSwitch and sourceSwitchPrevious, each followed by the OSD
+ * (devos-osd), a skip's OSD
  * waiting until the track it lands on is known.
  *
- * Left out: Omarchy prefers a player with a PipeWire stream of its own when
- * several say they're playing; this doesn't watch PipeWire, so every player
- * counts as having none. */
+ * Left out: preferring a player with a PipeWire stream of its own when
+ * several say they're playing; this doesn't watch PipeWire. */
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <gio/gio.h>
@@ -53,7 +51,7 @@ static char preferred[128];
 static char *published;
 static guint changedid;
 
-/* a skip waiting for the track it lands on (Service.qml's pendingTrackOsd) */
+/* a skip waiting for the track it lands on */
 static struct {
 	int on, shown, wasplaying;
 	char key[128], message[640], label[32], icon[32];
@@ -221,7 +219,7 @@ oldestplaying(void)
 	return oldest ? oldest : proxy;
 }
 
-/* MediaModel.js's idlePlayer, with no player holding a PipeWire stream */
+/* The player to show when none is playing */
 static Player *
 idleplayer(Player *pref)
 {
@@ -335,7 +333,7 @@ osd(const char *label, const char *icon, Player *p)
 
 static gboolean skipexpired(gpointer data);
 
-/* MediaModel.js's skipLanded: a title, playing again if it was, and not the
+/* Whether a skip has landed: a title, playing again if it was, and not the
  * one it skipped from (a browser blanks the title mid-skip) */
 static int
 landed(Player *p)
@@ -712,7 +710,7 @@ setprops(Player *p, GVariant *dict)
 		setprop(p, name, v);
 		g_variant_unref(v);
 	}
-	/* Quickshell's view: playing, pausing and skipping need CanControl too */
+	/* playing, pausing and skipping need CanControl too */
 	p->canplay = p->canctl && p->raw[0];
 	p->canpause = p->canctl && p->raw[1];
 	p->cannext = p->canctl && p->raw[2];

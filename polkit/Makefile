@@ -1,4 +1,4 @@
-# devos-polkit: Omarchy's polkit dialog for the dwm session
+# devos-polkit: the polkit dialog, for the dwm and dwl sessions
 
 PKGS    = x11 xinerama cairo cairo-xlib pangocairo polkit-agent-1 gio-unix-2.0
 CFLAGS  ?= -O2

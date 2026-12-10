@@ -1,12 +1,11 @@
-/* What Elsewhen looks up, as Omarchy's Panel.qml does: where each city is
+/* What Elsewhen looks up: where each city is
  * (Open-Meteo's geocoder, or the zone's own city from zone1970.tab when that
  * fails), its weather (Open-Meteo, at most every 20 minutes), the places a
  * search names, the zone catalogue (timedatectl), and GitHub faces for the
  * people in a city. Everything runs as a child process (curl, bash,
  * timedatectl) on GLib's loop.
  *
- * Omarchy's shell keeps these in memory for its whole session; this panel
- * lives only while open, so places found and the last readings are kept in
+ * This panel lives only while open, so places found and the last readings are kept in
  * ~/.cache/devos/elsewhen/facts.json, and opening shows them at once. */
 #include <gio/gio.h>
 #include <json-glib/json-glib.h>
@@ -653,8 +652,7 @@ catalogue(int *n)
 /* ---------------------------------------------------------------- people */
 
 /* Each handle's profile is fetched when missing or a week old, and its
- * avatar with it or whenever the avatar is missing. Omarchy's own script,
- * without jq: the API's answer isn't trusted to name a URL, so the avatar
+ * avatar with it or whenever the avatar is missing, without jq: the API's answer isn't trusted to name a URL, so the avatar
  * comes from GitHub's avatar host by the account's number, curl speaks only
  * HTTPS, and downloads land in fresh temporary files renamed into place. */
 static const char peoplescript[] =

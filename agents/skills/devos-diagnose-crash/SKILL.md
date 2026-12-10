@@ -6,7 +6,7 @@ description: >
   dwm itself) or the whole session ending. Use when a process has segfaulted, aborted, dumped core or
   disappeared, when the bar or dock is gone, or when the user was sent back to the login screen. Triggers:
   crash, segfault, SIGSEGV, SIGABRT, core dump, coredumpctl, "why did X crash", "X keeps crashing", "the bar
-  disappeared", "dwm crashed", "logged me out", backtrace. Omarchy's omarchy-diagnose-crash, for DevOS.
+  disappeared", "dwm crashed", "logged me out", backtrace.
 ---
 
 # Diagnosing a crash

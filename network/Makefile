@@ -1,4 +1,4 @@
-# devos-network: Omarchy's network panel for the dwm session
+# devos-network: the network panel
 
 PKGS    = x11 cairo cairo-xlib pangocairo glib-2.0 gio-2.0 libnm libqrencode
 CFLAGS  ?= -O2

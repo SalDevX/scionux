@@ -1,5 +1,4 @@
-/* The last 24 hours, as Omarchy's battery service tallies them (Service.qml's
- * recordUsage, Model.js's usageChart), from what this machine keeps instead:
+/* The last 24 hours, tallied from what this machine keeps:
  * UPower's charge history for the level and external power, and the screen
  * log the session writes for the screen. */
 #include <math.h>

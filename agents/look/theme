@@ -5,8 +5,8 @@
 # window in its colours) without applying it, and checks the palette: every
 # key there, each a #rrggbb, readable contrast, a dark mode on a dark
 # background, and the backgrounds' size and brightness. Prints the image's
-# path and the problems, and exits 1 when there are any. Omarchy's
-# omarchy-agent-look-theme (MIT), with DevOS's bar and backgrounds optional.
+# path and the problems, and exits 1 when there are any. Adapted (MIT, see
+# LICENSE); the bar and backgrounds are optional.
 
 import os
 import re
@@ -32,7 +32,7 @@ colors = {}
 path = os.path.join(theme, "colors.toml")
 if os.path.exists(path):
     for line in open(path, encoding="utf-8", errors="replace"):
-        # As omarchy-theme-color reads it: what is between the quotes.
+        # What is between the quotes.
         m = re.match(r'\s*([a-z_]+)\s*=\s*(?:["\']([^"\']*)["\']|(.*?)\s*$)', line)
         if m:
             colors[m.group(1)] = m.group(2) if m.group(2) is not None else m.group(3)
@@ -132,7 +132,7 @@ lines = [
     [("drwxr-xr-x", "dark_foreground"), (" src/", "blue"), ("  README.md", "foreground"), ("  build.sh", "green")],
     [("~/Work", "blue"), (" ❯ ", "accent"), ("git status", "foreground")],
     [("modified:   ", "red"), ("src/theme.cpp", "foreground")],
-    [("new file:   ", "green"), ("src/preview.qml", "foreground")],
+    [("new file:   ", "green"), ("src/preview.c", "foreground")],
     [("warning: ", "yellow"), ("2 files not staged", "foreground")],
     [("info: ", "cyan"), ("a ", "foreground"), ("magenta", "magenta"), (" word, a ", "foreground"), ("muted", "muted"), (" one", "foreground")],
 ]

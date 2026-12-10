@@ -1,10 +1,9 @@
 #!/bin/bash
-# Several Claude, Codex or Grok subscriptions on one machine, as Omarchy's
-# `omarchy agent account`: each added account gets a home of its own that
+# Several Claude, Codex or Grok subscriptions on one machine: each added account gets a home of its own that
 # holds only its login and links the rest (history, settings, skills) back to
-# the primary one, and switching moves which one sessions use. The registry is
-# Omarchy's (agents/accounts/account-state, copied), kept where Omarchy keeps
-# it, ~/.local/state/omarchy/agents/accounts/, so the collectors read each
+# the primary one, and switching moves which one sessions use. The registry
+# (agents/accounts/account-state; MIT, see LICENSE) is kept in
+# ~/.local/state/devos/agents/accounts/, so the collectors read each
 # account's limits from it.
 #
 #   devos-agent-account use [provider] [account|next]
@@ -24,12 +23,11 @@
 #
 # The provider can be left out when it's the default agent (devos-agent).
 # Past the threshold (95% unless set) the usage update notifies, and a click on
-# the notification switches, as in Omarchy. In auto mode (Omarchy's October
-# Autoswitch, the panel's Autoswitch link) it switches by itself and says so.
+# the notification switches. In auto mode (the panel's Autoswitch link) it switches by itself and says so.
 #
 # Pay-as-you-go providers and the coding plans that sign in with a key
-# (DeepSeek, Fireworks, OpenRouter; MiniMax, Synthetic, Z.ai) are added as
-# Omarchy adds them: the key is the sign-in, checked with the provider by its
+# (DeepSeek, Fireworks, OpenRouter; MiniMax, Synthetic, Z.ai) are added with
+# the key as the sign-in, checked with the provider by its
 # own usage collector before it's saved in OpenCode, which runs on it. One key
 # each; adding again replaces which one OpenCode uses.
 
@@ -39,7 +37,7 @@ here=$(dirname "$(realpath "$0")")
 state="$here/../agents/accounts/account-state"
 usage="$here/../agents/devos-agent-usage"
 marks="$here/../agents/marks"
-registries="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agents/accounts"
+registries="${XDG_STATE_HOME:-$HOME/.local/state}/devos/agents/accounts"
 # A dispatcher per CLI leads PATH (devos-dwm-session puts this first), so a
 # `claude` typed anywhere runs as the chosen account.
 dispatchers="${XDG_STATE_HOME:-$HOME/.local/state}/devos/agent-accounts/bin"
@@ -274,7 +272,7 @@ primary_signed_in() {
   "$state" list "$1" | json "any(a[\"home\"] == \"$HOME/.$1\" and a[\"signedIn\"] for a in d[0][\"accounts\"])" | grep -qx true
 }
 
-# With --events (the panel's sign-in), progress is Omarchy's tagged lines,
+# With --events (the panel's sign-in), progress is tagged lines,
 # `@@devos status|done|error <text>`, mixed into the CLI's own output, which
 # carries the link and any code the panel shows; a code pasted in the panel
 # arrives on stdin. Without, it's a terminal's plain text.
@@ -339,7 +337,7 @@ check() {
   done
 }
 
-# An API key as the sign-in (Omarchy's key_login). It travels only through
+# An API key as the sign-in. It travels only through
 # stdin and the environment, never a command line. The provider has to answer
 # for it first: its collector runs in a throwaway home with the key, and a
 # refusal or no answer saves nothing.
@@ -481,7 +479,7 @@ announce() {
   added=$(json '", ".join(a["label"] + (" (" + a["email"] + ")" if a.get("email") else "") for a in d)' <<<"$1")
   newest=$(json 'd[-1]["id"]' <<<"$1")
   label=$(json 'd[-1]["label"]' <<<"$1")
-  # Switched through the registry itself, as Omarchy's add does: the one
+  # Switched through the registry itself: the one
   # notification is the "ready for more" below.
   "$state" use "$provider" "$newest" >/dev/null || fail "Added $added, but sessions couldn't switch to it."
   dispatch "$provider"

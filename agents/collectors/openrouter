@@ -1,7 +1,6 @@
 #!/usr/bin/python3
-# omarchy:summary=Print the OpenRouter usage record as JSON
-# omarchy:args=[--force] [--limits-only]
-# omarchy:hidden=true
+# Prints the OpenRouter usage record as JSON; devos-agent-usage runs it. (MIT, see LICENSE)
+#   openrouter [--force] [--limits-only]
 """Collect OpenRouter usage into one display-ready JSON record.
 
 Tier 1 (any API key): key usage comes from GET /api/v1/key, and the balance
@@ -23,8 +22,6 @@ cover every machine and client, grouped by day and model. The /key response
 carries is_management_key, so a key that cannot do this fails visibly as
 403 and the collector falls back to tier 1 automatically.
 
-Refs: omacom/omarchy#8270 (pi on OpenRouter invisible in panel),
-omacom/omarchy#10330 (dedicated pi collector proposal).
 """
 
 from __future__ import annotations
@@ -83,7 +80,7 @@ AGENT_ID = "openrouter"
 AGENT_NAME = "OpenRouter"
 PROVIDER = "openrouter"
 AUTH_HELP = "Set OPENROUTER_API_KEY, or sign in to OpenRouter in opencode, pi or omp. For the 30-day history, add a management key as OPENROUTER_MANAGEMENT_KEY (openrouter.ai/settings/management-keys)."
-MANAGEMENT_AUTH_HELP = "Replace OPENROUTER_MANAGEMENT_KEY (or managementKey in ~/.config/omarchy/agents/openrouter.json) with a working one from openrouter.ai/settings/management-keys."
+MANAGEMENT_AUTH_HELP = "Replace OPENROUTER_MANAGEMENT_KEY (or managementKey in ~/.config/devos/agents/openrouter.json) with a working one from openrouter.ai/settings/management-keys."
 API_BASE = "https://openrouter.ai/api/v1"
 
 
@@ -99,7 +96,7 @@ def model_name(raw: Any) -> str:
 # ---------------------------------------------------------------- auth
 
 def read_config() -> dict[str, Any]:
-  return read_json(config_home() / "omarchy" / "agents" / "openrouter.json")
+  return read_json(config_home() / "devos" / "agents" / "openrouter.json")
 
 
 def read_opencode_key(path: Path) -> str:

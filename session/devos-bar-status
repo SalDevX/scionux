@@ -3,7 +3,7 @@
 # one "<module>\t<glyph>\t<label>" line a module, again each time it changes.
 # devos-bar runs it and reads its output. Nothing is polled: PipeWire,
 # NetworkManager, BlueZ and UPower say when something changes, and the toggles
-# send USR1 (devos-bar-status refresh). The glyphs are Omarchy's.
+# send USR1 (devos-bar-status refresh). The glyphs are Nerd Font codepoints.
 #   devos-bar-status [refresh]
 
 # One a display: under Wayland the pid file is named after it.
@@ -83,7 +83,7 @@ bluetooth() {
   fi
 }
 
-# Omarchy's display button: one screen, or two when another is connected.
+# The display button: one screen, or two when another is connected.
 display() {
   local n
   if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
@@ -145,11 +145,11 @@ toggles() {
 }
 
 # The agents panel's icon (agents/devos-agents), always shown, urgent when a
-# limit the agents use is 90% gone (Panel.qml's alarming): any record's
+# limit the agents use is 90% gone: any record's
 # fullest window not yet reset, or a prepaid balance down to its last 10%.
 # The records are devos-agent-usage's.
 agents() {
-  local usage=${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agents/usage
+  local usage=${XDG_STATE_HOME:-$HOME/.local/state}/devos/agents/usage
   if python3 -I - "$usage" 2>/dev/null <<'PY'; then
 import datetime, glob, json, os, sys
 now = datetime.datetime.now(datetime.timezone.utc)
@@ -183,7 +183,7 @@ PY
   fi
 }
 
-# Main.qml's nearLimit: an agent with several accounts whose active one is
+# Near a limit: an agent with several accounts whose active one is
 # within 15 points of its switch threshold (80% at most) has its limits
 # checked every 3 minutes instead of 15, so the switch is offered in time.
 nearlimit() {
@@ -205,11 +205,11 @@ PY
 }
 
 # The usage records change when devos-agent-usage writes them: as the panel
-# opens, and every 15 minutes here, as Omarchy's shell refreshes them (no
+# opens, and every 15 minutes here (no
 # provider says when a limit moves). Each run also offers an account switch
 # when the active one has crossed its threshold.
 agentsmonitor() {
-  local usage=${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agents/usage
+  local usage=${XDG_STATE_HOME:-$HOME/.local/state}/devos/agents/usage
   local here near=false
   here=$(dirname "$(realpath "$0")")
   mkdir -p "$usage"
@@ -276,7 +276,7 @@ while :; do
     due[$what]=1
   done
   if [[ -n ${due[all]-} ]]; then
-    emit elsewhen $'\U000f01e7' # the world clock (Omarchy's Elsewhen): always there
+    emit elsewhen $'\U000f01e7' # the world clock (Elsewhen): always there
     audio
     network
     bluetooth

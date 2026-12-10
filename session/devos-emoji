@@ -1,8 +1,7 @@
 #!/bin/bash
-# Omarchy's emoji picker (shell/plugins/emojis, Super + Ctrl + E): a grid in
-# devos-menu over Omarchy's emoji list (menu/emojis.tsv), and the one picked
-# pasted into the window that had the keyboard, as omarchy-menu-emoji-insert
-# does it. The clipboard is put back afterwards, and clipmenu doesn't
+# The emoji picker (Super + Ctrl + E): a grid in devos-menu over the emoji
+# list (menu/emojis.tsv; MIT, see themes/NOTICE), and the one picked pasted
+# into the window that had the keyboard. The clipboard is put back afterwards, and clipmenu doesn't
 # record the emoji.
 #   devos-emoji
 

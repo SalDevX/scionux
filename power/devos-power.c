@@ -1,4 +1,4 @@
-/* devos-power: Omarchy's power panel (shell/plugins/panels/power), dropping
+/* devos-power: the power panel, dropping
  * from the bar under the battery.
  *
  *   devos-power [--demo] [x]
@@ -11,8 +11,8 @@
  * The hero (the battery, what it's doing, the charge), the charge as a bar,
  * its size, health and cycles, the time left or to full and the draw, the
  * last 24 hours (the level an hour, the part on external power, the screen-on
- * time and how much was used), and TLP's three modes. Omarchy's charge limit
- * is left out: the Mac's battery doesn't offer one to Linux. */
+ * time and how much was used), and TLP's three modes. There's no charge
+ * limit: the Mac's battery doesn't offer one to Linux. */
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
@@ -32,7 +32,7 @@
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
-/* Omarchy's glyphs (Model.js) */
+/* the glyphs */
 static const char *drainglyphs[] = { "\U000f007a", "\U000f007b", "\U000f007c", "\U000f007d", "\U000f007e",
                                      "\U000f007f", "\U000f0080", "\U000f0081", "\U000f0082", "\U000f0079" };
 static const char *chargeglyphs[] = { "\U000f089c", "\U000f0086", "\U000f0087", "\U000f0088", "\U000f089d",
@@ -78,7 +78,7 @@ static struct timespec freshat;       /* when the charge rate can be believed */
 
 /* ------------------------------------------------------------------ model */
 
-/* Model.js's chargeThresholdActive: on power but not taking any. A rate read
+/* Holding at a charge limit: on power but not taking any. A rate read
  * within 90 s of plugging in still dates from before, so it doesn't count. */
 static int
 holding(void)
@@ -166,7 +166,7 @@ status(void)
 	return pw.percent >= 100 ? "Fully charged" : "Charging";
 }
 
-/* omarchy-battery-status's format_duration */
+/* a duration, as "2h 5m" */
 static void
 duration(double minutes, char *out, size_t size)
 {
@@ -205,7 +205,7 @@ health(void)
 
 /* ----------------------------------------------------------------- layout */
 
-/* Metric hinting off, as the network panel: Omarchy's sizes are Qt's,
+/* Metric hinting off, as the network panel: the panels' sizes are
  * measured with fractional advances. */
 static cairo_t *
 context(cairo_surface_t *s)
@@ -691,7 +691,7 @@ keyact(KeySym sym)
 			choose(profileindex);
 		break;
 	}
-	/* the first move only shows the cursor, as Omarchy's PanelKeyCatcher */
+	/* the first move only shows the cursor */
 	if (dx && pw.profiles) {
 		if (!cursoron)
 			cursoron = 1;

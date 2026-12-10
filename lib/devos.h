@@ -29,7 +29,7 @@ typedef struct {
 	double selection[3];/* selection */
 } DvTheme;
 
-/* The theme Omarchy's way: ~/.local/state/omarchy/current/theme, a link
+/* The theme's folder: ~/.local/state/devos/current/theme, a link
  * devos-theme keeps at the current one. */
 const char *dv_themedir(void);
 
@@ -53,8 +53,8 @@ double dv_since(const struct timespec *t);
 /* Sets t to ms from now. */
 void dv_later(struct timespec *t, int ms);
 
-/* Omarchy's easings, p from 0 to 1: Easing.OutCubic, and Style.easeOut,
- * the cubic bezier (0.23, 1, 0.32, 1) its panels and toasts move on. */
+/* The easings, p from 0 to 1: out-cubic, and ease-out, the cubic bezier
+ * (0.23, 1, 0.32, 1) the panels and notifications move on. */
 double dv_outcubic(double p);
 double dv_easeout(double p);
 
@@ -62,7 +62,7 @@ double dv_easeout(double p);
 
 /* The session's size: the display panel's text size in px (DEVOS_TEXTSIZE,
  * which devos-dwm-session exports from ~/.local/state/devos/text-size at
- * login) over Omarchy's 12; 1 when unset or out of 9 to 20. dv_px scales a
+ * login) over 12, the size everything is drawn for; 1 when unset or out of 9 to 20. dv_px scales a
  * size in pixels by it, rounded, as dwm's config.h scales its barheight. */
 int dv_textsize(void);
 int dv_px(int px);
@@ -90,17 +90,17 @@ PangoLayout *dv_text(cairo_t *cr, const char *font, const char *text, int px, in
 
 /* --------------------------------------------------------------- controls */
 
-/* Omarchy's Style.qml at its defaults (shell.toml's [controls] and spacing),
- * with this session's corner radius: picom's, as the menu and notify use. */
+/* The panels' style: text sizes, spacing and the controls' fills and
+ * borders, with this session's corner radius: picom's, as the menu and notify use. */
 enum { DV_CAPTION = 10, DV_BODYSMALL = 11, DV_BODY = 12, DV_SUBTITLE = 13,
-       DV_TITLE = 14, DV_HEADING = 16, DV_DISPLAY = 24 };            /* font.* */
+       DV_TITLE = 14, DV_HEADING = 16, DV_DISPLAY = 24 };            /* text sizes */
 enum { DV_RADIUS = 10, DV_SM = 4, DV_PADX = 10, DV_PADY = 6, DV_GAP = 8,
        DV_ROWPADX = 12, DV_LABELGAP = 4, DV_CONTROLH = 28,
-       DV_POPUPPAD = 14, DV_POPUPBORDER = 2 };                         /* spacing.* */
-#define DV_FILLIDLE   0.04 /* normal-fill-alpha */
+       DV_POPUPPAD = 14, DV_POPUPBORDER = 2 };                         /* spacing */
+#define DV_FILLIDLE   0.04 /* idle */
 #define DV_FILLHOT    0.08 /* hover-cursor: the pointer or the keyboard cursor */
 #define DV_FILLCHOSEN 0.18 /* selected */
-#define DV_LINEIDLE   0.40 /* normal-border-alpha; selected has no border */
+#define DV_LINEIDLE   0.40 /* idle; selected has no border */
 #define DV_LINEHOT    0.25
 
 /* A control's state, or'ed: DV_HOT is under the pointer or the keyboard
@@ -121,7 +121,7 @@ void dv_darker(cairo_t *cr, const double c[3], double factor, double alpha);
  * alphas (0 for none). */
 void dv_box(cairo_t *cr, DvRect r, double radius, const double c[3], double fill, double line);
 
-/* CursorSurface: a list row or similar in its state (DV_HOT, DV_CHOSEN,
+/* A list row or similar in its state (DV_HOT, DV_CHOSEN,
  * DV_BORDERED); nothing when idle and borderless. */
 void dv_surface(cairo_t *cr, DvRect r, const double c[3], int state);
 
@@ -150,7 +150,7 @@ double dv_glyphbuttonheight(cairo_t *cr, const char *font, int glyphpx, int px, 
 void dv_glyphbutton(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, const char *glyph, int glyphpx,
                     const char *text, int px, int state);
 
-/* PanelSlider: a 4px track at the selected fill, filled in the foreground
+/* A slider: a 4px track at the selected fill, filled in the foreground
  * to progress (0 to 1), and a 14px knob ringed in the background, 15%
  * larger when hot; the track is inset half a knob each side. Its height is
  * DV_SLIDERH; dv_sliderat is the progress at x. */
@@ -158,16 +158,16 @@ void dv_glyphbutton(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, c
 void dv_slider(cairo_t *cr, const DvTheme *t, DvRect r, double progress, int hot);
 double dv_sliderat(DvRect r, double x);
 /* dv_slider with ticks notches, evenly spaced from end to end, cut across
- * the track (PanelSlider's tickCount, macOS's stops). */
+ * the track (macOS's stops). */
 void dv_sliderticks(cairo_t *cr, const DvTheme *t, DvRect r, double progress, int hot, int ticks);
 
-/* PanelActionButton: a glyph at px in a square dv_iconbuttonsize(px) wide,
+/* An icon button: a glyph at px in a square dv_iconbuttonsize(px) wide,
  * filled under the pointer; DV_OUTLINED lights it with an accent outline and
  * glyph instead, as the agents panel's are. */
 double dv_iconbuttonsize(int px);
 void dv_iconbutton(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, const char *glyph, int px, int state);
 
-/* PanelHero: the panel's glyph at display size, its title, and a line of
+/* A panel's hero: its glyph at display size, its title, and a line of
  * small bold caps under it (meta, may be NULL or empty), beside trailing
  * controls trailw by trailh that the caller draws at the right. The title
  * starts at the same place in every panel, whatever the glyph's width.
@@ -177,26 +177,26 @@ double dv_hero(cairo_t *cr, const DvTheme *t, const char *font, double x, double
                const char *glyph, const double glyphc[3], double glyphalpha, const char *title,
                const char *meta, const double metac[3], double metaalpha, double trailw, double trailh, int draw);
 
-/* A meter: a rounded track w long and h thick (4 at Omarchy's sizes) filled
+/* A meter: a rounded track w long and h thick (4 at the panels' sizes) filled
  * to value (0 to 1), in the urgent colour when alarming. */
 void dv_meter(cairo_t *cr, const DvTheme *t, double x, double y, double w, double h, double value, int alarming);
 
-/* ToggleSwitch: the track trackh high (22 by default) with pad around it for
+/* A switch: the track trackh high (22 by default) with pad around it for
  * the cursor ring; on runs 0 (off) to 1 (on), so it can slide between. */
 void dv_switchsize(double trackh, double pad, double *w, double *h);
 void dv_switch(cairo_t *cr, const DvTheme *t, double x, double y, double trackh, double pad, double on, int state);
 
-/* TextField: text, or the placeholder when empty, with padw at the sides; a
+/* A text field: text, or the placeholder when empty, with padw at the sides; a
  * caret when DV_FOCUS. masked draws the text as dots. */
 double dv_fieldheight(cairo_t *cr, const char *font, double padh);
 void dv_field(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, double padw,
               const char *text, const char *placeholder, int masked, int state);
-/* dv_field with its own padding each side: TextField's rightPadding, room
+/* dv_field with its own padding each side: room
  * for a button inside the field's right end. */
 void dv_fieldpad(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, double padl, double padr,
                  const char *text, const char *placeholder, int masked, int state);
 
-/* PanelToolTip: text in a box whose top is at y, centred on x, kept between
+/* A tooltip: text in a box whose top is at y, centred on x, kept between
  * minx and maxx. */
 void dv_tooltip(cairo_t *cr, const DvTheme *t, const char *font, const char *text, double x, double y,
                 double minx, double maxx);

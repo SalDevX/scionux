@@ -1,6 +1,5 @@
 #!/bin/bash
-# Mutes or unmutes the microphone and says so on the OSD, as Omarchy's
-# omarchy-audio-input-mute does.
+# Mutes or unmutes the microphone and says so on the OSD.
 #   devos-mic-mute
 
 # With no microphone wpctl prints an error and nothing on stdout, so only a

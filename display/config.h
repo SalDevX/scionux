@@ -1,7 +1,7 @@
-/* devos-display: Omarchy's display panel (shell/plugins/panels/monitor). */
+/* devos-display: the display panel. */
 
-static const char *font      = "JetBrainsMono Nerd Font"; /* the bar's, as Omarchy's panels use */
-static const int width       = 380;  /* Style.space(380), the card's whole width, as the other panels */
+static const char *font      = "JetBrainsMono Nerd Font"; /* the bar's, as every panel uses */
+static const int width       = 380;  /* the card's whole width, as the other panels */
 static const int maxheight   = 860;  /* the content scrolls past this */
 #define barheight   dv_px(26)   /* dwm's barheight: the panel drops from below it */
 static const int bargap      = 4;    /* between the bar and the card, as the other panels */

@@ -1,5 +1,5 @@
-/* devos-picker: Omarchy's image picker (shell/plugins/image-picker) for the
- * dwm session: the carousel its theme and background menus open.
+/* devos-picker: the image picker, for the dwm and dwl sessions: the carousel
+ * the theme and background menus open.
  *
  *   devos-picker [--labels] [--filter] [--selected image] < lines
  *
@@ -153,8 +153,8 @@ cachefile(const char *path, struct stat *st)
 	return name;
 }
 
-/* An image at the size that covers the large one (ImagePicker.qml's
- * sourceSize with PreserveAspectCrop), from the cache or made and kept. */
+/* An image at the size that covers the large one, cropped to it, from the
+ * cache or made and kept. */
 static cairo_surface_t *
 thumbnail(const char *path)
 {
@@ -221,7 +221,7 @@ filter(void)
 	g_free(q);
 }
 
-/* As many slices as fit either side (ImagePicker.qml's previewRadius). */
+/* As many slices as fit either side. */
 static int
 radius(void)
 {

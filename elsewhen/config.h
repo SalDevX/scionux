@@ -1,7 +1,7 @@
-/* devos-elsewhen: Omarchy's world clock (shell/plugins/panels/elsewhen). */
+/* devos-elsewhen: Elsewhen, the world clock. */
 
-static const char *font      = "JetBrainsMono Nerd Font"; /* the bar's, as Omarchy's panels use */
-static const int contentw    = 340;  /* Style.space(340), the content's width */
+static const char *font      = "JetBrainsMono Nerd Font"; /* the bar's, as every panel uses */
+static const int contentw    = 340;  /* the content's width */
 static const int maxcontenth = 680;  /* past this the list scrolls */
 #define barheight   dv_px(26)   /* dwm's barheight: the panel drops from below it */
 static const int bargap      = 4;    /* between the bar and the card, as the other panels */

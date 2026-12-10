@@ -3,7 +3,7 @@
 
 /* What the daemon takes: lines "action<TAB>key" appended to the root's
  * _DEVOS_MEDIA_REQUEST, which it reads and deletes (mpris.c lists the
- * actions); key is a player's, or empty for the one Omarchy's rules pick. */
+ * actions); key is a player's, or empty for the active one. */
 #define REQUEST_ATOM "_DEVOS_MEDIA_REQUEST"
 #define STATE_ATOM   "_DEVOS_MEDIA"
 #define OWNER_PREFIX "_DEVOS_MEDIA"   /* the daemon holds _DEVOS_MEDIA_S<screen> */

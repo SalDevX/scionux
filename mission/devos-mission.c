@@ -1,4 +1,4 @@
-/* devos-mission: Mission Control for the dwm session, in Omarchy's style.
+/* devos-mission: Mission Control, for the dwm and dwl sessions.
  *
  *   devos-mission     open it, or close it if it's open
  *

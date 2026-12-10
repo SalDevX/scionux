@@ -1,7 +1,6 @@
 #!/usr/bin/python3
-# omarchy:summary=Print the Claude Code usage record as JSON
-# omarchy:args=[--force] [--limits-only]
-# omarchy:hidden=true
+# Prints the Claude Code usage record as JSON; devos-agent-usage runs it. (MIT, see LICENSE)
+#   claude [--force] [--limits-only]
 """Collect Claude Code usage into one display-ready JSON record.
 
 Everything the agents panel shows for Claude comes from this one
@@ -696,7 +695,7 @@ def current_account_email(home: Path) -> str:
 # is and the login itself are read under it together, never either side of a move.
 @contextmanager
 def accounts_locked():
-  root = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "omarchy" / "agents" / "accounts"
+  root = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "devos" / "agents" / "accounts"
   if not root.is_dir():
     yield
     return

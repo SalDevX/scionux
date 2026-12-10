@@ -1,6 +1,5 @@
 #!/bin/bash
-# Changes the screen's or the keyboard's backlight and shows it on the OSD,
-# as Omarchy's omarchy-brightness-display and -keyboard do.
+# Changes the screen's or the keyboard's backlight and shows it on the OSD.
 #   devos-brightness display|keyboard <value>
 # The value is brightnessctl's: 5%+, 5%-, 100%, 1%.
 

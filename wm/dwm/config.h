@@ -1,4 +1,4 @@
-/* devos: dwm on X11, with Omarchy's hotkeys and layouts.
+/* devos: dwm on X11, with DevOS's hotkeys and layouts.
  * Everything devos adds lives in this file; dwm.c is upstream's, untouched. */
 
 #include <limits.h>
@@ -48,11 +48,11 @@ static const Rule rules[] = {
 /* layout(s) */
 static const float mfact     = 0.5;  /* factor of master area size [0.05..0.95] */
 static const int nmaster     = 1;    /* number of clients in master area */
-static const int resizehints = 0;    /* 0: tiled terminals fill their space exactly, as in Omarchy */
+static const int resizehints = 0;    /* 0: tiled terminals fill their space exactly */
 static const int lockfullscreen = 1; /* 1 will force focus on the fullscreen window */
 static const int refreshrate = 60;   /* refresh rate (per second) for client move/resize */
 
-/* Gaps, as in Omarchy: 10px around the screen edge and between windows.
+/* Gaps: 10px around the screen edge and between windows.
  * Super + Shift + Backspace turns them off and on. */
 static const int gappx = 10;
 static int gaps = 1;
@@ -75,7 +75,7 @@ place(Client *c, int x, int y, int w, int h)
 	resize(c, x, y, w - 2 * c->bw, h - 2 * c->bw, 0);
 }
 
-/* Omarchy's default tiling (Hyprland's dwindle): each new window takes half
+/* The default tiling, dwindle: each new window takes half
  * of the space the last one had, turning between side by side and stacked.
  * Super + minus / equal sets the first split. */
 static void
@@ -282,14 +282,14 @@ togglegaps(const Arg *arg)
 /* layout(s): Super + L cycles through them in this order */
 static const Layout layouts[] = {
 	/* symbol     arrange function */
-	{ "[@]",      dwindle },     /* Omarchy's tiling */
+	{ "[@]",      dwindle },     /* the default */
 	{ "[]=",      tilegaps },    /* dwm's main-and-stack */
 	{ "[M]",      monoclegaps },
 	{ "[#]",      zones },       /* drawn in Mission Control's Layout mode */
 	{ "><>",      NULL },        /* no layout function means floating behavior */
 };
 
-/* Each tag keeps its own layout, as Omarchy's workspaces do; dwm alone has
+/* Each tag keeps its own layout; dwm alone has
  * one a monitor. A tag starts in the first, dwindle. The tag a layout belongs
  * to is the lowest in view. viewtag() puts the next tag's layout in place
  * before view() arranges, so windows move once; synctaglayout(), after every
@@ -556,11 +556,10 @@ themepropertynotify(XEvent *e)
 /* Resizing from any edge or corner. dwm's own resizemouse() only moves the
  * bottom right corner, warping the pointer there. Here:
  *   - Super + right drag takes the edge or corner nearest the pointer (the
- *     window in thirds; from the middle, the nearest corner), as Omarchy's
- *     Super + right drag does, without moving the pointer.
+ *     window in thirds; from the middle, the nearest corner), without
+ *     moving the pointer.
  *   - A plain left drag within bordergrab px outside a window's edge, in the
- *     gap (which is the root window), is Omarchy's resize_on_border with its
- *     extend_border_grab_area of 8. On a floating window (or in the floating
+ *     gap (which is the root window), resizes: bordergrab is 8. On a floating window (or in the floating
  *     layout) it takes that edge, near a corner the corner; on the edge
  *     between dwindle's or tile's main window and the rest it moves that
  *     split (mfact). Other tiled edges do nothing: they belong to the layout.
@@ -968,7 +967,7 @@ setuphooks(void)
 	}
 }
 
-/* Keybindings follow Omarchy's planes (manual/10-hotkeys.md in Omarchy):
+/* Keybindings come in planes:
  *   Super + key               the system: windows, tags, layouts, menus
  *   Super + Shift + key       apps
  *   Super + Ctrl + key        panels and system menus
@@ -979,8 +978,8 @@ setuphooks(void)
 #define CTRL   ControlMask
 #define ALT    Mod1Mask
 
-/* Omarchy's workspaces are dwm's tags. Super + Shift + number moves a window
- * and follows it, as in Omarchy; with Alt it moves without following. Ctrl
+/* Workspaces are dwm's tags. Super + Shift + number moves a window
+ * and follows it; with Alt it moves without following. Ctrl
  * adds dwm's own tag tricks: show a second tag alongside, or put a window on
  * two tags. */
 #define TAGKEYS(KEY,TAG) \
@@ -1016,7 +1015,7 @@ shiftview(const Arg *arg)
 	viewtag(&next);
 }
 
-/* Steps through the layouts above, wrapping around, like Omarchy's Super + L. */
+/* Steps through the layouts above, wrapping around (Super + L). */
 static void
 cyclelayout(const Arg *arg)
 {
@@ -1035,7 +1034,7 @@ togglefullscreen(const Arg *arg)
 		setfullscreen(selmon->sel, !selmon->sel->isfullscreen);
 }
 
-/* The drop-down console (Omarchy's Quake console): Super + ` brings it down
+/* The drop-down console: Super + ` brings it down
  * over the current tag with the default agent in it, starting it the first
  * time, and puts it away again. Put away, it waits on a tag no key shows. */
 #define CONSOLE_CLASS "devos-console"
@@ -1584,7 +1583,7 @@ syncewmh(void)
 	}
 }
 
-/* The top bar is bar/devos-bar, Omarchy's, not dwm's own. dwm keeps its
+/* The top bar is bar/devos-bar, not dwm's own. dwm keeps its
  * bar's space (at the height of ours) and its bar window, hidden, and tells
  * devos-bar what to show on root window properties:
  *   _DEVOS_BAR_STATE  CARDINAL: the bar is on (Super + Ctrl + B), the tags
@@ -1724,7 +1723,7 @@ consolemaprequest(XEvent *e)
 }
 
 /* commands. The launcher, terminal and menus go through devos-ui: the menus
- * and launcher are devos-menu (Omarchy's), the terminal Alacritty, themed. */
+ * and launcher are devos-menu, the terminal Alacritty, themed. */
 static char dmenumon[2] = "0"; /* component of dmenucmd, manipulated in spawn() */
 static const char *dmenucmd[]   = { "devos-ui", "run", NULL };
 static const char *appscmd[]    = { "devos-dock", "apps", NULL };
@@ -1733,7 +1732,7 @@ static const char *browsercmd[] = { "brave", NULL };
 static const char *privatecmd[] = { "brave", "--incognito", NULL };
 static const char *filescmd[]   = { "devos-files", NULL };
 static const char *editorcmd[]  = { "devos-ui", "term", "", "nvim", NULL };
-static const char *powercmd[]   = { "devos-dwm-menu", "system", NULL }; /* Omarchy's menu at System */
+static const char *powercmd[]   = { "devos-dwm-menu", "system", NULL }; /* the system menu at System */
 static const char *dashcmd[]    = { "devos-dashboard", NULL }; /* Mission Control */
 static const char *calccmd[]    = { "devos-ui", "term", "devos-calc", "qalc", NULL };
 
@@ -1750,7 +1749,7 @@ static const char *volupcmd[] = { "wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@",
 /* battery status (read-only query) */
 static const char *batterycmd[] = { "cat", "/sys/class/power_supply/BAT0/capacity", NULL };
 
-/* Each shows the new level on the OSD (osd/devos-osd), as Omarchy's do. */
+/* Each shows the new level on the OSD (osd/devos-osd). */
 #define KBD_LIGHT "devos-brightness keyboard "
 #define SCREEN    "devos-brightness display "
 #define VOLUME    "devos-volume "
@@ -1791,8 +1790,8 @@ static const Key keys[] = {
 	/* Panels and system menus */
 	{ MODKEY|CTRL,               XK_c,                     spawn,            SHCMD("devos-dwm-capture menu") },
 	{ MODKEY|CTRL,               XK_o,                     spawn,            SHCMD("devos-dwm-toggle menu") },
-	{ MODKEY|CTRL,               XK_e,                     spawn,            SHCMD("devos-emoji") },      /* Omarchy's emoji picker */
-	{ MODKEY|CTRL,               XK_d,                     spawn,            SHCMD("devos-panel display") }, /* Omarchy's display panel */
+	{ MODKEY|CTRL,               XK_e,                     spawn,            SHCMD("devos-emoji") },      /* the emoji picker */
+	{ MODKEY|CTRL,               XK_d,                     spawn,            SHCMD("devos-panel display") }, /* the display panel */
 	{ MODKEY|CTRL,               XK_i,                     spawn,            SHCMD("devos-dwm-toggle idle") },
 	{ MODKEY|CTRL,               XK_space,                 spawn,            SHCMD("devos-background menu") },
 	{ MODKEY|CTRL,               XK_t,                     spawn,            SHCMD("devos-theme menu") },
@@ -1868,7 +1867,7 @@ static const Key keys[] = {
 
 	/* Volume, brightness and keyboard backlight. Shift goes to the end of the
 	 * range, Alt takes a smaller step, and Ctrl with the screen keys drives the
-	 * keyboard backlight, as in Omarchy. */
+	 * keyboard backlight. */
 	{ 0,                         XF86XK_AudioRaiseVolume,  spawn, SHCMD(VOLUME "+5") },
 	{ 0,                         XF86XK_AudioLowerVolume,  spawn, SHCMD(VOLUME "-5") },
 	{ ALT,                       XF86XK_AudioRaiseVolume,  spawn, SHCMD(VOLUME "+1") },

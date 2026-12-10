@@ -1,6 +1,5 @@
 #!/bin/bash
-# Changes the output volume and shows it on the OSD, as Omarchy's
-# omarchy-audio-output-volume does: through any speaker tuning or EasyEffects
+# Changes the output volume and shows it on the OSD: through any speaker tuning or EasyEffects
 # to the hardware behind it (devos-audio-output-sink), stepping the loudest
 # channel and keeping the balance, any change unmuting, within 0 and 100%.
 #   devos-volume raise|lower|+N|-N|mute-toggle

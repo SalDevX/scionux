@@ -4,7 +4,7 @@ Written 2026-12-08, after eight months of DevOS and the move from dwl to dwm. It
 
 ## What the project is
 
-Omarchy's look and behaviour on a light X11 session: dwm, and the desktop's own programs written in C with cairo and pango. It is meant for hardware that Hyprland treats badly (this MacBookPro11,2 first), and it leaves as much of the machine as possible to the apps people actually run.
+A polished desktop on a light X11 session: dwm, and the desktop's own programs written in C with cairo and pango. It is meant for hardware that heavier compositors treat badly (this MacBookPro11,2 first), and it leaves as much of the machine as possible to the apps people actually run.
 
 Where it stands (measured 2026-12-08, the live session):
 
@@ -20,7 +20,7 @@ The desktop is already the small part. Keeping it that way, while it gains featu
 ## Principles
 
 - **Own the experience, not the subsystems.** Write the parts people see and touch (bar, dock, menus, panels, overviews, dialogs). Reuse mature parts underneath: NetworkManager, PipeWire, BlueZ, UPower, polkit, PAM, picom, the terminal, the browser.
-- **One look, from one place.** Sizes, colours, curves and timings come from Omarchy's `Style.qml` and live in one library, not copied into each program.
+- **One look, from one place.** Sizes, colours, curves and timings live in one library, not copied into each program.
 - **React, don't poll.** Already a rule; it stays one.
 - **Measure, don't assume.** Every claim about speed, memory or battery comes with a number taken on this machine.
 - **Nothing gets the whole desktop because it was installed.** The AI agent least of all.
@@ -33,7 +33,7 @@ The desktop is already the small part. Keeping it that way, while it gains featu
 Nothing here is committed yet, and a stranger couldn't build it. Before anyone else can help:
 
 1. **Git at the top level.** `dwm/` and `dwl/` stay their own repositories (submodules, or a build step that clones them). `llama.cpp/` (361 MB), `whisper.cpp/` (70 MB), `folio/` (65 MB) and `dwlb/` are other people's code: fetched by the build, not committed.
-2. **Licence.** dwm is MIT/X; the palettes and theme previews taken from Omarchy are MIT (`themes/NOTICE`). MIT for our own code keeps it simple.
+2. **Licence.** dwm is MIT/X; the palettes and theme previews taken from other projects are MIT (`themes/NOTICE`). MIT for our own code keeps it simple.
 3. **Privacy pass.** No home paths, user names, addresses or personal screenshots in anything committed. (A first scan of the C, Python and Markdown found none; the scripts, desktop files and PDFs still need one.)
 4. **One-command build and install.** Today the session runs from this folder, wired to it by path. A `make` at the top that builds every program, and a script (later a PKGBUILD) that installs the session and its SDDM entry.
 5. **A baseline to measure against:** memory of each program, idle CPU over 10 minutes, idle watts (`powertop`), time to open the menu, panels, Mission Control and the lock. Kept in `docs/benchmarks.md`, re-run at each phase.
@@ -49,7 +49,7 @@ A small C library, `lib/` (name to be decided), linked statically into each prog
 | Part | What it holds |
 | --- | --- |
 | theme | reading `colors.toml`, following the current theme link, the colour helpers |
-| style | Omarchy's sizes, radii, fonts, durations and ease-out curve, in one header |
+| style | the sizes, radii, fonts, durations and ease-out curve, in one header |
 | draw | rounded rectangles, borders, shadows, text layout with pango, glyphs, blur |
 | widgets | button, toggle, slider, segmented buttons, text field (with the password mode the lock and polkit already have), list rows, scrolling, stat grid, bar chart |
 | window | the X11 part: the ARGB override-redirect window, the popup grab with retry, input shapes, the selection a program holds to be the only one, root properties |
@@ -63,7 +63,7 @@ Two rules for it:
 
 ## Phase 2: the panels in C (about three weeks)
 
-The panels become C programs on the library, `devos-panel` keeping its command line, so the bar doesn't change. Omarchy's panels are the reference (`shell/plugins/panels/`, about 6,300 lines for the three below).
+The panels become C programs on the library, `devos-panel` keeping its command line, so the bar doesn't change.
 
 1. **Wi-Fi**, the biggest gap: status and signal; ping, packet loss, live rates and totals; IP and gateway, click to copy; captive-portal detection and *Open Captive Portal* (NetworkManager's connectivity check); DNS provider buttons (systemd-resolved is running); QR code to share (`qrencode`); speed test (`speedtest`); known networks, forget, show password, hidden networks.
 2. **Battery** (done 2026-12-09, `power/devos-power`): percentage, state, time left or to full, size, health and cycles from `BAT0`, the history chart from UPower, screen-on time. Power profiles switch TLP's modes (this machine runs TLP, not power-profiles-daemon). No charge limit: the Mac's battery doesn't offer one to Linux.
@@ -132,4 +132,4 @@ Start when phase 0 is done, not when everything is finished.
 
 - **The name.** The folder is DevOS's "calamary" session. "Suckless" is the name of the suckless.org project and community; a name that leans on it may confuse people or step on theirs. Pick one before going public.
 - **The library's name** and whether it is ever installed as a shared library for others, or stays inside this repository.
-- **Whether the visual identity stays Omarchy's** or becomes its own. The talk leaned towards its own; today every program is drawn to Omarchy's measurements, and the library's style header is where a change would happen.
+- **The visual identity: settled, its own.** DevOS no longer follows another distribution's design (2026-12-10); the library's style header is where the look is changed.

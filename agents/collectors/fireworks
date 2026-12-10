@@ -1,7 +1,6 @@
 #!/usr/bin/python3
-# omarchy:summary=Print the Fireworks usage record as JSON
-# omarchy:args=[--force] [--limits-only]
-# omarchy:hidden=true
+# Prints the Fireworks usage record as JSON; devos-agent-usage runs it. (MIT, see LICENSE)
+#   fireworks [--force] [--limits-only]
 """Collect Fireworks serverless usage into one display-ready JSON record.
 
 Token stats come from the Fireworks billing API grouped by day and model for
@@ -227,7 +226,7 @@ def read_opencode_key(path: Path) -> str:
 def credentials(auth_path: Path) -> tuple[str, str]:
   file_key, file_account = read_auth_file(auth_path)
   # Agent logins are the fallback ladder below an explicit key or a firectl
-  # login: pi first as Omarchy's default agent, opencode as the last resort.
+  # login: pi first, opencode as the last resort.
   api_key = (
     str(os.environ.get("FIREWORKS_API_KEY", "")).strip()
     or file_key
@@ -617,7 +616,7 @@ def main() -> int:
       record = scan(args.api_base_url, Path(args.auth_path).expanduser(), args.force, args.limits_only)
   except Exception as error:
     record = base_record(usageStatusText="Fireworks unavailable", authHelpText="Fireworks usage scan failed")
-    print(f"omarchy-agent-usage-fireworks: {type(error).__name__}", file=sys.stderr)
+    print(f"devos-agent-usage-fireworks: {type(error).__name__}", file=sys.stderr)
   emit(record)
   return 0
 

@@ -12,7 +12,7 @@ enum { OPT_AUTOCONNECT, OPT_PRIORITY, OPT_METERED };
 enum { PRIO_LOW = -1, PRIO_NORMAL = 0, PRIO_HIGH = 1 };
 
 #define MAXNETS 64
-#define PINGS   24 /* Omarchy's pingHistoryWindow */
+#define PINGS   24 /* the pings kept for the details */
 
 typedef struct {
 	char ssid[33 * 4];  /* as UTF-8; empty for a hidden network */

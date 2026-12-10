@@ -1,4 +1,4 @@
-/* devos-media: what's playing, as Omarchy's media service.
+/* devos-media: what's playing.
  *
  *   devos-media daemon                       follow the players (the session runs it)
  *   devos-media play-pause|play|pause|next|previous

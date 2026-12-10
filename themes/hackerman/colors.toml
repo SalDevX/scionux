@@ -14,7 +14,6 @@ dark_foreground = "#6a6e95"
 light_foreground = "#b5c5db"
 bright_foreground = "#ddf7ff"
 
-hyprland_active_border = "rgba(26a269ee) rgba(2ec27eee) 45deg"
 
 red = "#50f872"
 yellow = "#50f7d4"

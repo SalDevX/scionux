@@ -1,6 +1,6 @@
 /* The display panel on the real X server: XRandR for the displays, read
  * again when RandR says something changed, and changed through the xrandr
- * command, as Omarchy's panel runs its monitor scripts; the built-in
+ * command; the built-in
  * display's backlight from sysfs, set with brightnessctl; the text size as
  * Xft.dpi in the X resources (xrdb), which GTK, Qt, Chromium, Electron and
  * Alacritty read as they start, kept in ~/.local/state/devos/text-size for
@@ -228,7 +228,7 @@ event(void *ev)
 static void runnext(void);
 
 /* Each display's mode, rotation and place, for devos-dwm-session to put
- * back at the next login (Omarchy keeps its choices per monitor too):
+ * back at the next login:
  * "<output> <w>x<h> <rate> <rotation> <x> <y>" a line. A copy isn't kept:
  * it follows what it copies. */
 static void
@@ -455,7 +455,7 @@ setrotation(const char *name, int quarter)
 }
 
 /* Mirroring shows the built-in display on every other one, scaled to fill
- * it (--scale-from), as omarchy-hyprland-monitor-internal-mirror does;
+ * it (--scale-from);
  * extending puts each back at its own best mode, to the right. */
 static void
 setmirror(int on)

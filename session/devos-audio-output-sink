@@ -1,7 +1,8 @@
 #!/bin/bash
-# Omarchy's omarchy-audio-output-sink (MIT), copied: the sink whose volume
+# The sink whose volume
 # and mute an output really uses. devos-volume, the bar's audio icon and its
 # wheel go through it; the audio panel does the same in audio/pulse.c.
+# Copied (MIT, see LICENSE).
 #   devos-audio-output-sink [sink-name]
 
 set -uo pipefail

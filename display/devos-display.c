@@ -1,4 +1,4 @@
-/* devos-display: Omarchy's display panel (shell/plugins/panels/monitor),
+/* devos-display: the display panel,
  * dropping from the bar under its button.
  *
  *   devos-display [--demo] [--list] [x]
@@ -11,11 +11,11 @@
  * The display shown (a picker beside it when there are several), its
  * brightness, the text size, its resolution and refresh rate, and the
  * layout: mirror or extend, the displays drawn to scale, dragged to arrange
- * them, right-clicked or r to rotate one. Keys as Omarchy's: j/k between
+ * them, right-clicked or r to rotate one. Keys: j/k between
  * sections, h/l within one (a slider moves by 5), Enter picks, ctrl with
  * h/j/k/l moves the display shown to that side of the others.
  *
- * Omarchy's Scale isn't here: X11 can't scale one display sharply. Picking
+ * There's no Scale: X11 can't scale one display sharply. Picking
  * a lower resolution is how this session makes things larger, and the text
  * size makes text larger in the apps that read Xft.dpi. */
 #include <X11/Xlib.h>
@@ -37,7 +37,7 @@
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
-/* Omarchy's glyphs */
+/* the glyphs */
 #define GL_LAPTOP  "\U000f0322"
 #define GL_MONITOR "\U000f0379"
 #define GL_CHECK   "\U000f012c"
@@ -60,7 +60,7 @@ static Cursor arrow, hand, grabbing;
 /* the display shown */
 static char selname[32];
 
-/* the cursor (Omarchy's focusSection and selectedIndex) */
+/* the cursor: a section, and where in it */
 enum { S_DISPLAYS, S_BRIGHTNESS, S_TEXT, S_RESOLUTION, S_REFRESH, S_MIRROR, S_LAYOUT, S_COUNT };
 static int cursoron, section = -1, selected;
 
@@ -1064,7 +1064,7 @@ keypress(XKeyEvent *e)
 		if (cursoron && section == S_LAYOUT)
 			placeshown(dx < 0 ? 'l' : dx > 0 ? 'r' : dy < 0 ? 'a' : 'b');
 	} else if (dx || dy) {
-		/* the first move only shows the cursor, as Omarchy's */
+		/* the first move only shows the cursor */
 		if (!cursoron)
 			cursoron = 1;
 		else if (dy)
@@ -1128,7 +1128,7 @@ motion(double x, double y)
 			g_source_remove(tipid);
 		tipid = i >= 0 && *hits[i].tip ? g_timeout_add(tooltipms, showtip, NULL) : 0;
 	}
-	/* the pointer moves the cursor, as Omarchy's hover handlers do */
+	/* the pointer moves the cursor */
 	if (i >= 0 && !dragging && !*rotname) {
 		switch (hits[i].kind) {
 		case H_PICK: pointat(S_DISPLAYS, hits[i].index); break;
@@ -1370,7 +1370,7 @@ main(int argc, char *argv[])
 	ox = oy = DV_POPUPBORDER + DV_POPUPPAD;
 	cw = width - 2 * ox;
 
-	/* Omarchy's landing: brightness, else the first section */
+	/* landing on brightness, else the first section */
 	section = visible(S_BRIGHTNESS) ? S_BRIGHTNESS : -1;
 	clampcursor();
 

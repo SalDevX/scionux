@@ -1,8 +1,7 @@
-/* Omarchy's Model.js (shell/plugins/panels/elsewhen): the stored list, the
+/* Elsewhen's model: the stored list, the
  * clocks, the labels, the list's editing rules, search and the first run.
  *
- * QML has no Intl, so Omarchy asks `date` for each zone's offset; here GLib's
- * time zones answer directly, for any instant, so a scrubbed time crossing a
+ * GLib's time zones give each zone's offset directly, for any instant, so a scrubbed time crossing a
  * DST change is right too. */
 #include <ctype.h>
 #include <json-glib/json-glib.h>
@@ -902,7 +901,7 @@ byeast(const void *a, const void *b)
 
 /* The local city plus four places spread round the clock from it: the gap
  * relaxes where half the world sits within a couple of hours of home. Without
- * a zone, Omarchy's three defaults. */
+ * a zone, three defaults. */
 void
 seedfirstrun(void)
 {

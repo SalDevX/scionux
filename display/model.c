@@ -1,4 +1,4 @@
-/* Omarchy's monitor panel's Model.js: which resolutions and refresh rates to
+/* The display panel's model: which resolutions and refresh rates to
  * offer, what to call a display, and arranging them by dragging. */
 #include <math.h>
 #include <stdio.h>

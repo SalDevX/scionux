@@ -6,8 +6,7 @@
 # bar, checks every line it printed, and draws the bar's right end with the
 # plugin in place, once for each state it showed (the newest last), in the
 # bar's own font and sizes and the theme's colours. Prints the image's path,
-# the lines, and the problems, and exits 1 when there are any. Omarchy's
-# omarchy-agent-look-plugin, for this bar.
+# the lines, and the problems, and exits 1 when there are any.
 
 import os
 import re
@@ -161,7 +160,7 @@ if theme:
         sys.exit(found.stderr.strip())
     themedir = found.stdout.strip()
 else:
-    current = os.path.expanduser("~/.local/state/omarchy/current/theme")
+    current = os.path.expanduser("~/.local/state/devos/current/theme")
     themedir = current if os.path.isdir(current) else os.path.join(root, "themes", "devos")
 colors = {}
 path = os.path.join(themedir, "colors.toml")

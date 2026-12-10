@@ -3,9 +3,8 @@
 Each is a small C program in its own folder of `$devos`, with its settings
 (sizes, fonts, timings, what it shows) in that folder's `config.h`, commented.
 Change the setting, `make -C "$devos/<folder>"`, and tell the user it shows
-after they log out and back in. Their sizes and colours copy Omarchy's
-(`~/dev/omarchy/shell/Commons/Style.qml` when that clone is there); keep new
-ones in step with what's beside them.
+after they log out and back in. Their sizes and colours are the library's
+(`lib/devos.h`: `DV_*`); keep new ones in step with what's beside them.
 
 | Folder | What it is |
 | --- | --- |
@@ -53,7 +52,7 @@ ones in step with what's beside them.
 
 ## Menus
 
-- `session/devos-dwm-menu` is Omarchy's menu, as a table at the top of the
+- `session/devos-dwm-menu` is the system menu, as a table at the top of the
   script: `id|glyph|label|action|when`. Dotted ids nest; a row without an action
   is a submenu; `when` is a shell test that must pass for the row to show.
   Glyphs are written as escapes (`\U000f03d8`).

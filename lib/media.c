@@ -1,6 +1,6 @@
 /* What's playing, as devos-media's daemon publishes it in the root's
  * _DEVOS_MEDIA (UTF8_STRING): the active player's key on the first line, then
- * a line per player in Omarchy's order (sourcePlayers: playing first, by when
+ * a line per player in order (playing first, by when
  * they started, proxies after, then by name),
  *
  *   key <TAB> flags (hex, DV_M*) <TAB> identity <TAB> desktop entry <TAB>
@@ -75,7 +75,7 @@ dv_mediaparse(const char *text, DvMedia *m)
 	return m->n;
 }
 
-/* The OSD's and the popup's line: "Title - Artist", MediaModel.js's
+/* The OSD's and the popup's line: "Title - Artist",
  * osdMessage (labelFor: the title, else the player's name). */
 void
 dv_medialine(const DvPlayer *p, char *out, size_t size, const char *fallback)

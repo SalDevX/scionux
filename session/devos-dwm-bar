@@ -1,5 +1,5 @@
 #!/bin/bash
-# The dwm session's top bar (bar/devos-bar), Omarchy's: the menu button and
+# The dwm session's top bar (bar/devos-bar): the menu button and
 # workspaces, the clock, and the tray, audio, network and battery.
 #   devos-dwm-bar [reload]
 #

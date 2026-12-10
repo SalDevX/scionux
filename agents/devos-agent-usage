@@ -1,19 +1,19 @@
 #!/bin/bash
-# The agents panel's data: runs each usage collector beside this script
-# (Omarchy's, from shell/plugins/agents and bin/omarchy-agent-usage-*) and
-# keeps its record in ~/.local/state/omarchy/agents/usage/<agent>.json,
-# where Omarchy keeps them, so the panel and the bar's icon follow the files.
+# The agents panel's data: runs each usage collector in collectors/ (MIT,
+# see LICENSE) and keeps its record in
+# ~/.local/state/devos/agents/usage/<agent>.json, so the panel and the bar's
+# icon follow the files.
 #   devos-agent-usage [--force] [--limits-only] [agent...]
 #
-# As omarchy-agent-usage-update: two at a time, at idle priority, a record
+# As devos-agent-usage-update: two at a time, at idle priority, a record
 # replaced only by one that parses; the account registry brought up to date
 # first and, with fresh limits, asked whether an account near its threshold
 # should be announced (accounts/account-state, devos-agent-account).
 
 here=$(dirname "$(realpath "$0")")/collectors
 state=$(dirname "$(realpath "$0")")/accounts/account-state
-accounts=${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agents/accounts
-usage=${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agents/usage
+accounts=${XDG_STATE_HOME:-$HOME/.local/state}/devos/agents/accounts
+usage=${XDG_STATE_HOME:-$HOME/.local/state}/devos/agents/usage
 mkdir -p "$usage"
 
 flags=()
@@ -53,7 +53,7 @@ collect() {
 [[ -d $accounts ]] && "$state" refresh
 
 # Collectors forced together read the Codex rollouts they share once.
-export OMARCHY_AGENT_USAGE_REFRESH_AT=${EPOCHREALTIME/,/.}
+export DEVOS_AGENT_USAGE_REFRESH_AT=${EPOCHREALTIME/,/.}
 
 pids=()
 for collector in "$here"/*; do

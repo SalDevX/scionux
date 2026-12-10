@@ -5,10 +5,10 @@
 /* UPower's device states, by its numbers */
 enum { BAT_UNKNOWN, BAT_CHARGING, BAT_DISCHARGING, BAT_EMPTY, BAT_FULL, BAT_PENDINGCHARGE, BAT_PENDINGDISCHARGE };
 
-/* TLP's modes, in the order Omarchy lists power-profiles-daemon's */
+/* TLP's modes, low to high */
 enum { PROFILE_SAVER, PROFILE_BALANCED, PROFILE_PERFORMANCE, NPROFILES };
 
-/* One hour of the last 24, as Omarchy's usageChart: the level at its end
+/* One hour of the last 24: the level at its end
  * (-1 unknown; measured 0 where it's only the line between two readings),
  * the change against the hour before, and how much of it was on external
  * power and with the screen on, in seconds. */

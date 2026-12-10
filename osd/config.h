@@ -1,8 +1,8 @@
-/* devos-osd: Omarchy's on-screen display (shell/plugins/osd/Osd.qml) */
+/* devos-osd: the on-screen display */
 
 static const char *font = "JetBrainsMono Nerd Font";
 
-/* Osd.qml's sizes, with Style's tokens at their defaults. */
+/* The OSD's sizes. */
 static const int pad          = 16;   /* between the border and the content */
 static const int gap          = 16;   /* between the glyph, the bar and the readout */
 static const int messagegap   = 11;   /* between the glyph and a message: two thirds of gap */
@@ -11,10 +11,10 @@ static const int barheight    = 6;
 static const int maxmessage   = 190;  /* a message elides past this */
 static const int maxmedia     = 325;  /* ...or this, for media */
 static const int border       = 2;
-static const int radius       = 10;   /* Style.cornerRadius; picom's corner-radius here */
+static const int radius       = 10;   /* picom's corner-radius */
 static const int bottommargin = 67;   /* from the bottom of the screen */
-static const int iconsize     = 28;   /* Style.font.displayLarge */
-static const int textsize     = 14;   /* Style.font.title, bold */
+static const int iconsize     = 28;   /* the large display size */
+static const int textsize     = 14;   /* DV_TITLE, bold */
 
 static const double bgalpha    = 0.97;  /* the card's background */
 static const double trackalpha = 0.45;  /* the bar's track, in the text colour */
@@ -22,7 +22,7 @@ static const double trackalpha = 0.45;  /* the bar's track, in the text colour *
 static const int duration     = 1200; /* ms on screen, unless told otherwise */
 static const int animation    = 140;  /* ms for the bar to reach a new value */
 
-/* OsdModel.js's iconFor: the names scripts pass, and their glyphs. */
+/* The icon names scripts pass, and their glyphs. */
 static const struct {
 	const char *name;
 	const char *glyph;

@@ -1,5 +1,5 @@
-/* devos-notify: Omarchy's notifications (shell/plugins/notifications) for the
- * dwm session, in place of dunst.
+/* devos-notify: the notification daemon, for the dwm and dwl sessions, in
+ * place of dunst and mako.
  *
  *   devos-notify daemon                 serve org.freedesktop.Notifications
  *   devos-notify dismiss|dismiss-all    close the newest card, or every one
@@ -10,20 +10,19 @@
  *
  * Cards hang from the top-right corner under the bar, grouped by app into
  * decks: the newest card in front, two more peeking out beneath it
- * (Layout.js). The pointer over a deck opens it and holds every card while
+ *. The pointer over a deck opens it and holds every card while
  * it's there; a click runs the card's default action or brings its app's
  * window up, a right click dismisses it, and its own actions are buttons
- * along its bottom edge (Toast.qml). Low urgency stays 5 s, normal 8 s (or up
+ * along its bottom edge. Low urgency stays 5 s, normal 8 s (or up
  * to 30 s if the sender asks), critical until it's dismissed. Quiet, or with
  * a fullscreen window in view, only critical cards show; the rest go
  * straight to the history.
  *
- * A card says how long ago it came once it's five minutes old (Toast.qml's
- * ago()). `history` brings back the last six closed in the past day, for 20 s
- * each (Service.qml's replayHistory). `keyboard` selects the newest card and
+ * A card says how long ago it came once it's five minutes old. `history` brings back the last six closed in the past day, for 20 s
+ * each. `keyboard` selects the newest card and
  * takes the keyboard: Down, j or Tab and Up, k or Shift + Tab move, Enter
  * clicks, Delete or Backspace dismisses, 1 to 9 press its buttons, Escape or
- * ten seconds without a key lets go (Service.qml's keyboardPressed). SIGUSR1
+ * ten seconds without a key lets go. SIGUSR1
  * lets go too; the lock sends it.
  *
  * The other commands talk to the daemon over D-Bus, through its own
@@ -289,7 +288,7 @@ imagedata(GVariant *v, int px)
 	return s;
 }
 
-/* What a card shows on its left (Toast.qml's thumb): the sender's picture,
+/* What a card shows on its left: the sender's picture,
  * else an icon for its app, else the first letter of the app's name. */
 static void
 findicon(Note *n, const char *appicon, GVariant *hints)
@@ -319,7 +318,7 @@ findicon(Note *n, const char *appicon, GVariant *hints)
 		g_variant_unref(v);
 	}
 
-	/* The icon theme by every name it may go by (Icons.js's candidates). */
+	/* The icon theme by every name it may go by. */
 	slug = g_ascii_strdown(n->app, -1);
 	g_strdelimit(slug, " ", '-');
 	names[0] = (char *)appicon;
@@ -576,7 +575,7 @@ at(Note *n)
 }
 
 /* Where everything is right now, taken before a change so it moves from
- * there (Service.qml's snapshot). */
+ * there. */
 static void
 snapshot(void)
 {
@@ -601,7 +600,7 @@ hovered(Note *n)
 	return (pointerin && hoverid == n->id) || selected(n);
 }
 
-/* How long ago a card came (Toast.qml's ago()): nothing while it's fresh,
+/* How long ago a card came: nothing while it's fresh,
  * then minutes, then the time, "yesterday", then the day. */
 static void
 ago(Note *n, char *out, size_t size)
@@ -645,7 +644,7 @@ freecard(Card *c)
 		g_object_unref(c->body);
 }
 
-/* A card's insides (Toast.qml). Single-line cards without buttons hug their
+/* A card's insides. Single-line cards without buttons hug their
  * words, within [minwidth, maxwidth]; the rest are the standard width. */
 static void
 measure(Note *n, Card *c)
@@ -709,7 +708,7 @@ measure(Note *n, Card *c)
 	c->h = c->fixedh + c->deedsh;
 }
 
-/* Where every card goes (Layout.js): cards grouped by app into decks, the
+/* Where every card goes: cards grouped by app into decks, the
  * newest deck first. A shut deck shows its front card with two more peeking
  * out below, each a little smaller, all at the front card's size; the open
  * one lays its cards out in full. */
@@ -950,7 +949,7 @@ drawdeeds(cairo_t *cr, Note *n, Card *c, double w, double h)
 			cairo_rectangle(cr, x0, y + 1, 1, buttonh);
 		cairo_fill(cr);
 		/* In keyboard mode each button shows its number key first, in the
-		 * theme.accent (DeedButton.qml's hint). */
+		 * theme.accent. */
 		hint = NULL;
 		hw = hh = 0;
 		if (selected(n) && i < 9) {
@@ -1209,8 +1208,8 @@ raise_(void)
 	}
 }
 
-/* Brings up a window of the card's app, as Omarchy's click does for a card
- * without a default action: dwm takes a taskbar activation as "go there". */
+/* Brings up a window of the card's app, for a click on a card without a
+ * default action: dwm takes a taskbar activation as "go there". */
 static void
 focusapp(Note *n)
 {
@@ -1423,7 +1422,7 @@ notify(const char *app, guint32 replaces, const char *appicon, const char *summa
 	}
 	n->duration = durationfor(n->urgency, timeout);
 	findicon(n, appicon, hints);
-	/* Omarchy's own toasts and bare notify-send calls name no app worth a
+	/* The session's own notifications and bare notify-send calls name no app worth a
 	 * letter, and a summary that opens with a glyph has its mark. */
 	if (!n->icon && *n->app && strcmp(n->app, "notify-send") && strcmp(n->app, "devos") &&
 	    !glyphled(n->summary)) {
@@ -1653,7 +1652,7 @@ choose(Note *n)
 }
 
 /* The deck doesn't scroll: a card that would open past the bottom of the
- * screen is out of reach (Service.qml's reachable). Lays out to see. */
+ * screen is out of reach. Lays out to see. */
 static int
 reachable(Note *n)
 {

@@ -1,9 +1,8 @@
 /* The panel's NetworkManager backend, through libnm. It follows NM's own
  * signals; the only clocks are the panel's 1.5 s samples while it's open
- * (byte counters and a ping, as Omarchy's detailsPoll), and Omarchy's
- * settling and give-up times.
+ * (byte counters and a ping), and the settling and give-up times.
  *
- * Joining a network goes the way omarchy-network-wifi goes: a saved profile
+ * Joining a network: a saved profile
  * is activated; a new one is added with the security its access point asks
  * for (WPA3's SAE where it offers only that, OWE, PEAP with MSCHAPv2 for an
  * enterprise network); a passphrase given for a saved network replaces the
@@ -18,7 +17,7 @@
 
 #include "net.h"
 
-#define PROBE      "1.1.1.1"  /* Omarchy's internet_probe */
+#define PROBE      "1.1.1.1"  /* the ping's address */
 #define SAMPLEMS   1500       /* detailsPoll */
 #define SETTLEMS   3000       /* limitedSettle: a fresh link reads Limited until NM's first probe */
 #define SCANMS     1500       /* scanDone */
@@ -83,7 +82,7 @@ security(NMAccessPoint *ap)
 	if (rsn & NM_802_11_AP_SEC_KEY_MGMT_OWE)
 		return SEC_OWE;
 	if ((flags & NM_802_11_AP_FLAGS_PRIVACY) || wpa || rsn)
-		return SEC_PSK; /* WEP, or something unknown: ask, as Omarchy does */
+		return SEC_PSK; /* WEP, or something unknown: ask */
 	return SEC_OPEN;
 }
 
@@ -179,7 +178,7 @@ addband(const char *b)
 			return;
 	if (net.nbands == 3)
 		return;
-	/* low to high, as omarchy-network-band sorts them */
+	/* low to high */
 	for (i = net.nbands; i > 0 && atof(net.bands[i - 1]) > atof(b); i--)
 		;
 	for (j = net.nbands; j > i; j--)
@@ -189,7 +188,7 @@ addband(const char *b)
 }
 
 /* DNS as the panel names it, from what devos-dns wrote: NM's global DNS,
- * else resolved's; nothing set is DHCP (omarchy-dns's current_dns_provider). */
+ * else resolved's; nothing set is DHCP. */
 static void
 readdns(void)
 {
@@ -250,7 +249,7 @@ readreach(void)
 	if (!nm_client_connectivity_check_get_enabled(client))
 		net.reach = REACH_UNKNOWN; /* stale results when checking is off */
 	/* NM's own check page: plain HTTP, which a portal redirects to its
-	 * login (Omarchy's captivePortalUrl is the same idea) */
+	 * login */
 	snprintf(net.portaluri, sizeof net.portaluri, "%s",
 	         nm_client_connectivity_check_get_uri(client) ? nm_client_connectivity_check_get_uri(client)
 	                                                     : "http://ping.archlinux.org/nm-check.txt");
@@ -730,7 +729,7 @@ begin(int kind, const char *ssid)
 }
 
 /* The device's states while joining: activated is done, failed is told by
- * its reason as Omarchy's networkFailureReason tells them. */
+ * its reason. */
 static void
 statechanged(NMDevice *d, guint state, guint old, guint reason)
 {
@@ -989,7 +988,7 @@ nsetwifi(int on)
 }
 
 /* A band is pinned on the profile and the profile brought up again; if it
- * won't come up on the band, the old one goes back (omarchy-network-band). */
+ * won't come up on the band, the old one goes back. */
 static char previousband[16];
 static NMRemoteConnection *bandconn;
 
@@ -1065,7 +1064,7 @@ dnsdone(GObject *src, GAsyncResult *res, gpointer data)
 }
 
 /* DNS is the system's (/etc), so it goes through devos-dns, which asks for
- * the password as omarchy-dns does. */
+ * the password through pkexec. */
 static void
 nsetdns(const char *provider)
 {

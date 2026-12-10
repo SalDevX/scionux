@@ -1,4 +1,4 @@
-# devos-menu: Omarchy's select menu for the dwm session, in place of dmenu
+# devos-menu: the session's menus, in place of dmenu
 
 PKGS    = x11 xinerama cairo cairo-xlib pangocairo
 CFLAGS  ?= -O2

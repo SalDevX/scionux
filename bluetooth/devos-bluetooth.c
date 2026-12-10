@@ -1,4 +1,4 @@
-/* devos-bluetooth: Omarchy's Bluetooth panel (shell/plugins/panels/bluetooth),
+/* devos-bluetooth: the Bluetooth panel,
  * dropping from the bar under its button.
  *
  *   devos-bluetooth [--demo] [x]
@@ -12,7 +12,7 @@
  * devices connected, then a list of the paired ones and, while it scans, the
  * ones in reach (same-named ones folded into a group). A click connects,
  * pairs or disconnects; Forget shows on a paired row under the pointer or
- * the cursor. Keys as Omarchy's: j/k between rows, l onto Forget and h off
+ * the cursor. Keys: j/k between rows, l onto Forget and h off
  * it, Enter acts, Delete or x forgets, b turns Bluetooth on or off. */
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -33,7 +33,7 @@
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
-/* Omarchy's glyphs (Panel.qml) */
+/* the glyphs */
 #define GL_ON        "\U000f00af"
 #define GL_OFF       "\U000f00b2"
 #define GL_CONNECTED "\U000f00b1"
@@ -59,7 +59,7 @@ static DvWl *wl;
 static DvWsurface *wsurf;
 static int anchorset;
 
-/* the rows, as Model.js's deviceLists and discoveryRows make them */
+/* the rows: connected, paired, then the ones found */
 enum { S_HEADER, S_CONNECTED, S_KNOWN, S_DISCOVERED };
 typedef struct {
 	int dev;                 /* index into bt.devs, -1 for a group */
@@ -296,7 +296,7 @@ selectcursor(int s, int i, int action)
 	actionfocus = action;
 }
 
-/* Panel.qml's reselectFocusedDevice: the cursor follows its device through
+/* The cursor follows its device through
  * a change; if it's gone, the nearest row in its section stays. */
 static int
 reselect(void)
@@ -792,7 +792,7 @@ activate(void)
 	}
 }
 
-/* Panel.qml's moveCursor: within a section, then into the next one */
+/* Moving the cursor: within a section, then into the next one */
 static void
 move(int delta)
 {
@@ -833,7 +833,7 @@ quit(void)
 	exit(0);
 }
 
-/* Panel.qml's syncPendingActions: an action whose end shows in the state
+/* Pending actions: an action whose end shows in the state
  * is done; one that hasn't in 20 s is forgotten */
 static void
 syncpending(void)
@@ -862,8 +862,7 @@ btchanged(void)
 {
 	syncpending();
 	rebuild();
-	/* scan while open, asking again each second it isn't (Omarchy's
-	 * discoveryRetry) */
+	/* scan while open, asking again each second it isn't */
 	if (bt.powered && !bt.discovering && g_get_monotonic_time() - lastdiscover > 1000000) {
 		lastdiscover = g_get_monotonic_time();
 		backend->discover();
@@ -972,7 +971,7 @@ keyact(KeySym sym)
 		togglepower();
 		break;
 	}
-	/* the first move only shows the cursor, as Omarchy's */
+	/* the first move only shows the cursor */
 	if (dx || dy) {
 		if (!cursoron) {
 			cursoron = 1;

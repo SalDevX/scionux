@@ -15,7 +15,7 @@ dv_themedir(void)
 	const char *home = getenv("HOME");
 
 	if (!*dir)
-		snprintf(dir, sizeof dir, "%s/.local/state/omarchy/current/theme", home ? home : "");
+		snprintf(dir, sizeof dir, "%s/.local/state/devos/current/theme", home ? home : "");
 	return dir;
 }
 

@@ -4,7 +4,7 @@
 #define MAXDEVS    16
 #define MAXSTREAMS 16
 
-/* a device's kind, for its glyph (Model.js's sinkGlyph and sourceGlyph) */
+/* a device's kind, for its glyph */
 enum { DEV_SPEAKER, DEV_HEADPHONES, DEV_BLUETOOTH, DEV_DISPLAY, DEV_MIC, DEV_CAMERA };
 
 typedef struct {
@@ -15,7 +15,7 @@ typedef struct {
 
 typedef struct {
 	unsigned index;
-	char label[128];         /* as the app names it (Model.js's rawStreamLabel) */
+	char label[128];         /* as the app names it */
 	double volume;
 	int muted;
 } Stream;
@@ -51,11 +51,11 @@ extern const Backend pulse, demo;
 void audiochanged(void);
 void peakchanged(void);
 
-/* shared: Model.js's friendlyDeviceLabel, and the glyph kind from what's known */
+/* shared: a device's friendly label, and the glyph kind from what's known */
 void friendlylabel(char *label);
 int devkind(int sink, const char *blob);
 
-/* Model.js's streamLabel and streamRepresentsPlayer: an app's name as its
+/* A stream's label, and whether it is a player's: an app's name as its
  * media player gives it (Spotify's stream is only "audio-src"), and whether
  * it's the player devos-media has active. players is the root's
  * _DEVOS_MEDIA, as libdevos reads it. */

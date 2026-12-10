@@ -1,6 +1,5 @@
 /*
- * devos-menu: the dwm session's menus, Omarchy's select menu
- * (shell/plugins/menu/Menu.qml, as omarchy-menu-select opens it): a card in
+ * devos-menu: the session's menus: a card in
  * the middle of the screen, the screen dimmed behind it, with a search line
  * that says the prompt and the options under it. Typing narrows them, the
  * arrows move, Enter picks, Escape or a click outside cancels.
@@ -13,21 +12,21 @@
  * typed; Tab copies the option under the cursor into the search line. With
  * nothing on stdin it only asks for a line of text.
  *
- * As in omarchy-menu-select, an option may lead with a glyph and trail a
+ * An option may lead with a glyph and trail a
  * subtext: "<glyph><TAB><label>" or "<glyph><TAB><label><TAB><subtext>". The
  * glyph is shown and never printed; a subtext is printed after the label and
  * a tab, so options with the same label stay apart. --plain takes every line
  * as it is, for lists whose lines may hold tabs of their own (the clipboard).
  * A fourth field, "menu", marks a row that opens a submenu: it ends in "›".
  *
- * With --grid it is Omarchy's emoji picker instead: a 400 by 500 card of
+ * With --grid it is the emoji picker instead: a 400 by 500 card of
  * 44px cells. Each line is "<cell>\t<keywords>"; typing searches the
  * keywords, arrows move across and down, and the cell picked is printed.
  *
  * With --back it is one level of a nested menu (session/devos-dwm-menu):
  * Backspace or Left with nothing typed, a right click, or the "←" before the
  * search line exits 2, to go back up a level. Escape clears what's typed
- * first, and with nothing typed closes the menu, as Omarchy's does.
+ * first, and with nothing typed closes the menu.
  *
  * Under dwl (WAYLAND_DISPLAY set) it is an overlay layer surface over the
  * whole output, the bar included, holding the keyboard (exclusive), drawn
@@ -84,7 +83,7 @@ static const char *prompt = "";
 static int width;
 static int plain;
 static int back;     /* a submenu: it can go back up a level */
-static int grid;     /* Omarchy's emoji picker: cells, not rows */
+static int grid;     /* the emoji picker: cells, not rows */
 static int backw;    /* the "←" and the gap after it */
 static int sel;
 static double scroll;
@@ -213,7 +212,7 @@ wordprefix(const char *hay, const char *needle)
 	return n == 0;
 }
 
-/* MenuModel.js's matching: every word typed must be in the label, or start a
+/* Matching: every word typed must be in the label, or start a
  * word of the subtext, and the closest come first: the label itself, then a
  * label that starts with it, a word that starts with it, a label that holds
  * it, and its subtext last. */
@@ -237,7 +236,7 @@ filter(void)
 	query = g_utf8_casefold(text, -1);
 	g_strstrip(query);
 	nmatches = 0;
-	/* EmojiSearch.js: what's typed, whole, anywhere in the keywords; in
+	/* what's typed, whole, anywhere in the keywords; in
 	 * the list's own order. */
 	if (grid) {
 		for (i = 0; i < nitems; i++)
@@ -323,7 +322,7 @@ contentheight(void)
 	return nmatches ? rowtop(nmatches - 1) + heightof(nmatches - 1) : 0;
 }
 
-/* Menu.qml's foldedListHeight: when the rows don't all fit, the card ends
+/* The folded list: when the rows don't all fit, the card ends
  * mid-row, since a row cut short is what says there's more below. */
 static int
 foldedheight(int available)
@@ -351,7 +350,7 @@ inset(void)
 }
 
 /* The card opens centred; from then on its top stays where it is and it
- * grows and shrinks downward as the search narrows, as Omarchy's does, and
+ * grows and shrinks downward as the search narrows, and
  * it grows no taller than it opened. */
 static void
 layout(void)
@@ -429,7 +428,7 @@ drawheader(cairo_t *cr, double x, double y, double w)
 	int tw, th;
 	size_t n;
 
-	/* Menu.qml's back button: "←" at 55%, then Style.spacing.sm. */
+	/* The back button: "←" at 55%, then DV_SM. */
 	if (back) {
 		l = textlayout(cr, "←", textsize, PANGO_WEIGHT_NORMAL);
 		pango_layout_get_pixel_size(l, &tw, &th);
@@ -555,7 +554,7 @@ drawfade(cairo_t *cr, double x, double y, double w, int top, double amount)
 	cairo_pattern_destroy(p);
 }
 
-/* The emoji picker's cells (Emojis.qml): each one large, the cursor's on a
+/* The emoji picker's cells: each one large, the cursor's on a
  * tint; with nothing matching, a glyph and "No matches for ...". */
 static void
 drawgrid(cairo_t *cr, double x, double y, double w)
@@ -911,7 +910,7 @@ press(int x, int y, unsigned int button)
 }
 
 /* The pointer picks a row once it moves, not because the card opened under
- * it (Menu.qml's disarmPointer). */
+ * it. */
 static void
 motion(int x, int y)
 {

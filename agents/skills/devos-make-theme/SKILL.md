@@ -1,8 +1,8 @@
 ---
 name: devos-make-theme
 description: >
-  Make a new DevOS theme from a look, mood, or inspiration: a colors.toml palette (Omarchy's format) that
-  dwm, the bar, dock, menus, panels, terminals and Omarchy's apps all take their colours from, two to four
+  Make a new DevOS theme from a look, mood, or inspiration: a colors.toml palette that
+  dwm, the bar, dock, menus, panels, terminals and Folio all take their colours from, two to four
   wallpapers downloaded (never drawn), and a preview for the theme picker, in ~/.config/devos/themes/<slug>/,
   checked with devos-agent look theme and then applied. Use when asked to make, create, or design a theme or
   colour scheme. Switching to or tweaking an existing theme, backgrounds and fonts belong to the devos skill.
@@ -14,9 +14,9 @@ description: >
 A theme is a folder, `~/.config/devos/themes/<slug>/` (the slug becomes the name:
 `tea-house` shows as "Tea House"), holding:
 
-- `colors.toml`, the palette, in Omarchy's format. `devos-theme` renders every
+- `colors.toml`, the palette. `devos-theme` renders every
   program's colours from it when the theme is applied (`$devos/themed/*.tpl`:
-  Alacritty, dmenu, dunst, dwm's borders…), and the C programs and Omarchy's apps
+  Alacritty, dmenu, dunst, dwm's borders…), and the C programs and Folio
   read it directly. Nothing else needs writing: a theme here has no per-app files.
 - `backgrounds/`, two to four wallpapers named `1-<name>.jpg`, `2-<name>.jpg`, and
   so on, each at least 1920x1080. Applying the theme sets the first.

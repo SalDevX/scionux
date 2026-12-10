@@ -2,8 +2,7 @@
  * object manager's signals. While open it scans, and answers pairing for the
  * pairs started here (a PIN of 0000 for old devices, yes to confirmations, a
  * passkey to type shown on the device's row), as the Python panel did. A
- * device that connects with an audio sink becomes the default output, as
- * Omarchy's panel does. */
+ * device that connects with an audio sink becomes the default output. */
 #include <gio/gio.h>
 #include <glib.h>
 #include <stdio.h>
@@ -134,7 +133,7 @@ readall(void)
 		dev = &bt.devs[bt.ndevs++];
 		memset(dev, 0, sizeof *dev);
 		text(l->data, "Address", dev->address, sizeof dev->address);
-		/* Quickshell's deviceName (BlueZ's Name), else the alias */
+		/* BlueZ's Name, else the alias */
 		text(l->data, "Name", dev->name, sizeof dev->name);
 		text(l->data, "Alias", alias, sizeof alias);
 		if (!*dev->name)

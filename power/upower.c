@@ -116,8 +116,8 @@ refresh(void)
 	if (pw.cycles < 0 && readnumber("cycle_count", &v) && v > 0)
 		pw.cycles = (int)v;
 
-	/* the draw as the battery reports it now, as omarchy-battery-status
-	 * reads it; UPower's own averages a falling charge */
+	/* the draw as the battery reports it now; UPower's own averages a
+	 * falling charge */
 	if (readnumber("power_now", &v))
 		pw.rate = v / 1e6;
 	else if (readnumber("current_now", &a) && readnumber("voltage_now", &v))
@@ -249,7 +249,7 @@ setprofile(int profile)
 		return;
 	}
 	pw.profilebusy = 1;
-	pw.profile = profile; /* shown at once, as Omarchy's setProfile */
+	pw.profile = profile; /* shown at once, before TLP answers */
 	g_child_watch_add(pid, switched, GINT_TO_POINTER(profile));
 	powerchanged();
 }

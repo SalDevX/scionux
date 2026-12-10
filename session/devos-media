@@ -1,5 +1,5 @@
 #!/bin/bash
-# What's playing, as Omarchy's media service (media/devos-media): the session
+# What's playing (media/devos-media): the session
 # runs `devos-media daemon`; the media keys and the bar's now-playing button
 # ask it to play, pause or skip, and `devos-panel media` opens its card.
 #   devos-media play-pause|play|pause|next|previous|select <player>

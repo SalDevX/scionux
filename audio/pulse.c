@@ -2,11 +2,11 @@
  * (libpulse on GLib's loop). A subscription says when anything changes, and
  * the lists are read again, a burst at once; while the panel is open a
  * record stream with peak detection gives the input's level, 25 times a
- * second, as Quickshell's PwNodePeakMonitor does for Omarchy's.
+ * second.
  *
- * The output's level and mute are the volume sink's, as Omarchy's: a DSP sink
+ * The output's level and mute are the volume sink's: a DSP sink
  * (a speaker tuning, EasyEffects) chosen as the output is followed through
- * to the hardware it plays into (omarchy-audio-output-sink), so the slider
+ * to the hardware it plays into (devos-audio-output-sink), so the slider
  * moves real loudness and the processing keeps a full-scale input. */
 #include <glib.h>
 #include <pulse/glib-mainloop.h>
@@ -55,7 +55,7 @@ prop(pa_proplist *p, const char *key)
 	return v && *v ? v : NULL;
 }
 
-/* Model.js's nodeLabel: the nickname, else the description, made friendly */
+/* A node's label: the nickname, else the description, made friendly */
 static void
 devlabel(char *out, size_t size, pa_proplist *p, const char *description, const char *name)
 {
@@ -97,7 +97,7 @@ unplugged(uint32_t n, void **ports, int sink)
 	return 1;
 }
 
-/* omarchy-audio-output-sink: the hardware a DSP sink plays into, through the
+/* devos-audio-output-sink's: the hardware a DSP sink plays into, through the
  * stream it feeds it with (an effect_input's effect_output, or a stream
  * named after it, or EasyEffects' own); for an idle EasyEffects, the device
  * it's set to feed. Itself when nothing is found, or when it's hardware. */
@@ -327,8 +327,10 @@ gotstream(pa_context *c, const pa_sink_input_info *i, int eol, void *data)
 	}
 	if (nstreams >= MAXSTREAMS || !i->has_volume)
 		return;
-	/* a tuning's output is processing, not an app */
-	if (prop(i->proplist, "node.name") && !strncmp(prop(i->proplist, "node.name"), "omarchy_speaker_tuning", 22))
+	/* a filter-chain's output (a speaker tuning) is processing, not an app;
+	 * its stream is named effect_output.<name>, as devos-audio-output-sink
+	 * follows it */
+	if (prop(i->proplist, "node.name") && !strncmp(prop(i->proplist, "node.name"), "effect_output.", 14))
 		return;
 	label = prop(i->proplist, PA_PROP_APPLICATION_NAME);
 	if (!label)

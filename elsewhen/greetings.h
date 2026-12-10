@@ -1,5 +1,4 @@
-/* Generated from Omarchy's Greetings.js (shell/plugins/panels/elsewhen, MIT,
- * by Jason Fried): what people say to each other at an hour where a clock
+/* Generated from Elsewhen's greetings (MIT, by Jason Fried; see LICENSE): what people say to each other at an hour where a clock
  * points. Zone -> country -> language, with a few zone overrides. Bands are
  * local hours ascending from 0; roman is a pronunciation, "" for Latin
  * scripts. Regenerate rather than edit. */

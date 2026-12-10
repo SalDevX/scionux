@@ -1,4 +1,4 @@
-# devos-power: Omarchy's power panel for the dwm session
+# devos-power: the power panel
 
 PKGS    = x11 cairo cairo-xlib pangocairo glib-2.0 gio-2.0 upower-glib
 CFLAGS  ?= -O2

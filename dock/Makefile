@@ -1,4 +1,4 @@
-# devos-dock: Omarchy's dock for the dwm session
+# devos-dock: the dock and app grid, for the dwm and dwl sessions
 
 PKGS    = x11 cairo cairo-xlib librsvg-2.0 pangocairo
 CFLAGS  ?= -O2

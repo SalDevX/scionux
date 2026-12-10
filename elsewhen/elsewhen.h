@@ -1,5 +1,5 @@
 /* devos-elsewhen's model, shared by the panel (devos-elsewhen.c), the
- * fetcher (fetch.c) and the sky (sky.c). model.c is Omarchy's Model.js. */
+ * fetcher (fetch.c) and the sky (sky.c). */
 
 #include <glib.h>
 
@@ -83,7 +83,7 @@ void formattemp(double c, char units, char *out, size_t size);
 void greeting(const char *zone, int hour, const char **text, const char **roman);
 char *placequery(const char *text);
 
-/* sky.c: Omarchy's GlobeModel.js and Sun.js */
+/* sky.c: the sun, the moon and the globe */
 typedef struct { double x, y; } Pt;
 typedef struct {
 	int kind;                /* SUN_NORMAL, SUN_MIDNIGHT (never sets), SUN_POLAR (never rises) */

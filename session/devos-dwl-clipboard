@@ -1,5 +1,5 @@
 #!/bin/bash
-# Omarchy's universal clipboard on the Command key: Super + C / V / X / A send
+# The universal clipboard on the Command key: Super + C / V / X / A send
 # the app its own copy, paste, cut or select-all shortcut. Terminals take
 # Ctrl + Shift, since Ctrl + C there stops the running program.
 #   devos-dwl-clipboard copy|paste|cut|all|history

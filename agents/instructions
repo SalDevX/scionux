@@ -4,7 +4,7 @@
 # One set of personal rules for every coding agent, kept in
 # ~/.agents/AGENTS.md beside the shared skills in ~/.agents/skills, and
 # linked into the place each harness reads its global instructions from.
-# Omarchy's omarchy-agent-instructions, with its rules: without harness
+# Adapted (MIT, see LICENSE). Without harness
 # names, only harnesses whose config folder already exists are linked, so
 # nothing is made for agents never used; naming one links it regardless.
 # A file already there holds rules someone wrote: the first one found becomes

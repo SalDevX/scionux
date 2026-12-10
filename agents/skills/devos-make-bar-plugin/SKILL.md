@@ -4,8 +4,7 @@ description: >
   Add something new to the DevOS top bar as a plugin: an icon (and a short label) that shows some state and
   changes when it does, and does something when clicked, in ~/.config/devos/bar/plugins/<name>/, with no
   rebuild. Covers the status and click scripts, following events instead of polling, glyphs, the urgent
-  colour, checking it with devos-agent look bar, and reloading the bar. DevOS's take on Omarchy's shell
-  plugins. Use when asked to add a widget, indicator, module, counter or button to the bar. Triggers: bar
+  colour, checking it with devos-agent look bar, and reloading the bar. Use when asked to add a widget, indicator, module, counter or button to the bar. Triggers: bar
   plugin, bar module, bar widget, status bar, indicator, tray icon, show X on the bar, top bar.
 ---
 
@@ -43,7 +42,7 @@ what the plugin shows:
 
 - `glyph` is one icon from the bar's font (JetBrainsMono Nerd Font). Write it as
   an escape, never a literal character: `$'\U000f0e1e'` in bash, `"\U000f0e1e"` in
-  Python. The ones DevOS already uses, Omarchy's, are a good start
+  Python. The ones DevOS already uses are a good start
   (`grep -rhoE 'U000f[0-9a-f]{4}' "$devos"/session "$devos"/*/config.h | sort -u`);
   Nerd Fonts' cheat sheet (https://www.nerdfonts.com/cheat-sheet) finds one by
   name, `nf-md-` names being the `U000f` ones. Print one in a terminal to see

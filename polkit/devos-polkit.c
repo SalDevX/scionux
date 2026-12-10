@@ -1,5 +1,5 @@
-/* devos-polkit: Omarchy's polkit dialog (shell/plugins/polkit) for the dwm
- * session, in place of polkit-gnome's window.
+/* devos-polkit: the polkit dialog, for the dwm and dwl sessions, in place of
+ * polkit-gnome's window.
  *
  *   devos-polkit                    the session's polkit agent
  *   devos-polkit --process <pid>    the agent for that process only (testing)

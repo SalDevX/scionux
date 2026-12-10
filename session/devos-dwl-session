@@ -17,6 +17,8 @@ mkdir -p "$HOME/.local/state/devos"
 root="$(dirname "$(readlink -f "$0")")/.."
 # Helper scripts live next to this one, and the bar in its build folder.
 export PATH="$root/session:$root/dwlb:$PATH"
+# folders from before DevOS kept its own, moved once
+devos-migrate-state
 
 "$root/dwl/dwl" -s "$root/session/devos-dwl-startup" >"$HOME/.local/state/devos/dwl.log" 2>&1
 status=$?

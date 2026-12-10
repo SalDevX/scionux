@@ -1,4 +1,4 @@
-# devos-media: Omarchy's media service and its card, for the dwm session
+# devos-media: the media service and its card, for the dwm and dwl sessions
 
 PKGS    = x11 cairo cairo-xlib pangocairo glib-2.0 gio-2.0 libjpeg libwebp
 CFLAGS  ?= -O2

@@ -45,7 +45,7 @@ static const Rule rules[] = {
     /* default/example rule: can be changed but cannot be eliminated; at least one rule must exist */
 };
 
-/* Gaps, as in Omarchy: 10px around the screen edge and between windows.
+/* Gaps: 10px around the screen edge and between windows.
  * Super + Shift + Backspace turns them off and on. */
 static const int gappx = 10;
 static int gaps = 1;
@@ -71,7 +71,7 @@ tiledcount(Monitor *m)
 	return n;
 }
 
-/* Omarchy's default tiling (Hyprland's dwindle): each new window takes half
+/* The default tiling, dwindle: each new window takes half
  * of the space the last one had, turning between side by side and stacked.
  * Super + minus / equal sets the first split. */
 static void
@@ -256,7 +256,7 @@ setuptheme(struct wl_event_loop *loop)
 /* layout(s): Super + L cycles through them in this order */
 static const Layout layouts[] = {
 	/* symbol     arrange function */
-	{ "[@]",      dwindle },     /* Omarchy's tiling */
+	{ "[@]",      dwindle },     /* the default */
 	{ "[]=",      tilegaps },    /* dwm's main-and-stack */
 	{ "[M]",      monoclegaps },
 	{ "><>",      NULL },        /* no layout function means floating behavior */
@@ -330,7 +330,7 @@ LIBINPUT_CONFIG_TAP_MAP_LMR -- 1/2/3 finger tap maps to left/middle/right
 */
 static const enum libinput_config_tap_button_map button_map = LIBINPUT_CONFIG_TAP_MAP_LRM;
 
-/* Keybindings follow Omarchy's planes (manual/10-hotkeys.md in Omarchy):
+/* Keybindings come in planes:
  *   Super + key               the system: windows, tags, layouts, menus
  *   Super + Shift + key       apps
  *   Super + Ctrl + key        panels and system menus
@@ -341,8 +341,8 @@ static const enum libinput_config_tap_button_map button_map = LIBINPUT_CONFIG_TA
 #define CTRL   WLR_MODIFIER_CTRL
 #define ALT    WLR_MODIFIER_ALT
 
-/* Omarchy's workspaces are dwl's tags. Super + Shift + number moves a window
- * and follows it, as in Omarchy; with Alt it moves without following. Ctrl
+/* Workspaces are dwl's tags. Super + Shift + number moves a window
+ * and follows it; with Alt it moves without following. Ctrl
  * adds dwm's own tag tricks: show a second tag alongside, or put a window on
  * two tags. */
 #define TAGKEYS(KEY,TAG) \
@@ -383,7 +383,7 @@ shiftview(const Arg *arg)
 	view(&next);
 }
 
-/* Steps through the layouts above, wrapping around, like Omarchy's Super + L. */
+/* Steps through the layouts above, wrapping around (Super + L). */
 static void
 cyclelayout(const Arg *arg)
 {
@@ -701,7 +701,7 @@ setuprequests(void *data)
 	wl_event_loop_add_fd(data, fd, WL_EVENT_READABLE, requestread, NULL);
 }
 
-/* The drop-down console (Omarchy's Quake console): Super + ` brings it down
+/* The drop-down console: Super + ` brings it down
  * over the current tag with the default agent in it, starting it the first
  * time, and puts it away again. Put away, it waits on a tag no key shows. */
 #define CONSOLE_APPID "devos-console"
@@ -880,7 +880,7 @@ static const Key keys[] = {
 
 	/* Volume, brightness and keyboard backlight. Shift goes to the end of the
 	 * range, Alt takes a smaller step, and Ctrl with the screen keys drives the
-	 * keyboard backlight, as in Omarchy. */
+	 * keyboard backlight. */
 	{ 0,                         XKB_KEY_XF86AudioRaiseVolume,  spawn, SHCMD(VOLUME("+5")) },
 	{ 0,                         XKB_KEY_XF86AudioLowerVolume,  spawn, SHCMD(VOLUME("-5")) },
 	{ ALT,                       XKB_KEY_XF86AudioRaiseVolume,  spawn, SHCMD(VOLUME("+1")) },
@@ -922,7 +922,7 @@ static const Button buttons[] = {
 	{ MODKEY, BTN_RIGHT,  moveresize,     {.ui = CurResize} },
 };
 
-/* Super + scroll steps through the tags, as in Omarchy */
+/* Super + scroll steps through the tags */
 static const Axis axes[] = {
 	{ MODKEY, AxisUp,   shiftview, {.i = -1} },
 	{ MODKEY, AxisDown, shiftview, {.i = +1} },

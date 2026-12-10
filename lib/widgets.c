@@ -1,7 +1,7 @@
-/* libdevos: Omarchy's panel controls (shell/Ui), drawn with cairo. No X here:
+/* libdevos: the panels' controls, drawn with cairo. No X here:
  * each widget draws into a rectangle the program gives it, in the state the
  * program says, and the program does its own hit testing with dv_in. The
- * states and their alphas are Style.qml's defaults (shell.toml's [controls]). */
+ * states and their alphas are DV_FILL* and DV_LINE*. */
 #include <math.h>
 #include <string.h>
 
@@ -257,7 +257,7 @@ dv_iconbutton(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, const c
 	         0, DV_CENTER);
 }
 
-/* PanelHero.qml: the title is set past Style.heroTitleInset, so it lands at
+/* The hero: the title is set past a fixed inset, so it lands at
  * the same spot in every panel; the meta line is caps, letter-spaced 1.2. */
 double
 dv_hero(cairo_t *cr, const DvTheme *t, const char *font, double x, double y, double w,
@@ -321,7 +321,7 @@ dv_meter(cairo_t *cr, const DvTheme *t, double x, double y, double w, double h, 
 	cairo_fill(cr);
 }
 
-/* ToggleSwitch.qml: a 22px track 1.9 times as wide, its knob inset to 72% of
+/* The switch: a 22px track 1.9 times as wide, its knob inset to 72% of
  * the height; the cursor ring sits pad pixels outside it. */
 void
 dv_switchsize(double trackh, double pad, double *w, double *h)
@@ -388,7 +388,7 @@ dv_fieldpad(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, double pa
 		}
 		l = dv_text(cr, font, masked ? dots : text, DV_BODY, PANGO_WEIGHT_NORMAL);
 		if (masked) {
-			/* TextField.qml spaces the dots by a quarter of the size */
+			/* the dots spaced by a quarter of the size */
 			attrs = pango_attr_list_new();
 			pango_attr_list_insert(attrs, pango_attr_letter_spacing_new((int)round(DV_BODY * 0.25) * PANGO_SCALE));
 			pango_layout_set_attributes(l, attrs);

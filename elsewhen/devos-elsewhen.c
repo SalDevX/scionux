@@ -1,5 +1,5 @@
-/* devos-elsewhen: Omarchy's world clock (shell/plugins/panels/elsewhen, by
- * Jason Fried), dropping from the bar.
+/* devos-elsewhen: Elsewhen, the world clock (by Jason Fried; MIT, see
+ * LICENSE), dropping from the bar.
  *
  *   devos-elsewhen [x]
  *
@@ -17,7 +17,7 @@
  * places; the caption asks where you are. Settings in
  * ~/.config/devos/elsewhen.json.
  *
- * Omarchy's globe view (Space, or a click on the little globe) isn't here
+ * Elsewhen's big globe view (Space, or a click on the little globe) isn't here
  * yet: the little globe shows where you are and turns to the city picked. */
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -43,11 +43,11 @@
 #define GL_PEOPLE "\U000f0014" /* account-plus */
 #define SEMIBOLD PANGO_WEIGHT_SEMIBOLD
 
-/* Style.qml's spacing */
+/* spacing */
 enum { XS = 3, SM = 4, MD = 6, XL = 10, PANELGAP = 14, ROWPADX = 12, ROWH = 28 };
-/* CityRow.qml */
+/* a city's row */
 enum { PAD = 15, STRIPGAP = 9, TRACKH = 3, STRIPH = 18, MARKER = 10 };
-#define GLOBESIZE 31 /* Style.font.display * 1.3 */
+#define GLOBESIZE 31 /* DV_DISPLAY * 1.3 */
 
 static Display *dpy;
 static int screen;
@@ -394,7 +394,7 @@ scrollinto(double y, double h)
 
 /* ------------------------------------------------------------ the hero */
 
-/* Arc.js: a line laid along a shallow arc, each character turned with it. */
+/* A line laid along a shallow arc, each character turned with it. */
 static double
 arctext(cairo_t *cr, const char *text, double x, double w, double y, double rise, int draw, DvRect *box)
 {
@@ -452,7 +452,7 @@ arctext(cairo_t *cr, const char *text, double x, double w, double y, double rise
 	}
 }
 
-/* MiniGlobe.qml, bold: an opaque ocean, the graticule under the land, the
+/* The little globe, bold: an opaque ocean, the graticule under the land, the
  * marker where the picked city is, the rim on top; leaning with the earth. */
 static void
 miniglobe(cairo_t *cr, double cx, double cy, double size)
@@ -578,7 +578,7 @@ fieldh(cairo_t *cr)
 	return dv_fieldheight(cr, font, 7);
 }
 
-/* A TextField: the text at px, a caret after it, the placeholder dimmed. */
+/* A text field: the text at px, a caret after it, the placeholder dimmed. */
 static void
 editbox(cairo_t *cr, DvRect r, int px, double padl, double padr, const char *text, const char *placeholder)
 {
@@ -860,7 +860,7 @@ personname(const char *person)
 	return person + 1;
 }
 
-/* Avatar.qml: the GitHub face, or the name's first letter on a disc; edged
+/* A face: the GitHub one, or the name's first letter on a disc; edged
  * in the row's own fill, so overlapping faces still read apart. */
 static void
 avatar(cairo_t *cr, const char *person, double x, double y, double size, const double ground[3])
@@ -921,7 +921,7 @@ arrowbox(double fraction, double barw, double boxw, double tuck, int rising)
 	return round(fmax(0, fmin(barw - boxw, pos)));
 }
 
-/* DaylightStrip.qml: the city's 24 hours, its real daylight lit (the fixed
+/* The daylight strip: the city's 24 hours, its real daylight lit (the fixed
  * 6 to 18 band until its place is known), the sun or tonight's moon at now,
  * and while hovered the sunrise and sunset arrows. */
 static void
@@ -1001,7 +1001,7 @@ strip(cairo_t *cr, int i, const Row *r, double x, double cy, double w, int hover
 	}
 }
 
-/* One city (CityRow.qml). */
+/* One city. */
 static void
 cityrow(cairo_t *cr, int i, double x, double y, double w, double timew)
 {

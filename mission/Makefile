@@ -1,4 +1,4 @@
-# devos-mission: Mission Control for both sessions, in Omarchy's style
+# devos-mission: Mission Control, for the dwm and dwl sessions
 
 PKGS    = x11 xcomposite xdamage xfixes xinerama cairo cairo-xlib pangocairo glib-2.0 libjpeg libwebp
 CFLAGS  ?= -O2

@@ -30,15 +30,16 @@ Parts that come from elsewhere keep their own licences:
 - wm/dwm/config.h: derived from dwm's config.def.h
   (https://dwm.suckless.org), MIT/X Consortium License.
 - themes/*/colors.toml and preview.png, except themes/devos/,
-  menu/emojis.tsv, agents/collectors/ (one line each changed, where they
-  find collectors.py), agents/accounts/account-state (omarchy-agent-account-
-  state, its notifications and switch mode changed), agents/marks/,
-  agents/look/theme and agents/look/page (omarchy-agent-look-theme and
-  -page, adapted), agents/skills-link and agents/instructions (adapted),
-  agents/skills/devos-make-game/ (its SKILL.md and template.html adapted)
-  agents/skills/devos-diagnose-crash/SKILL.md (adapted), elsewhen/world.json
-  and elsewhen/greetings.h (generated from Greetings.js; Elsewhen is by
-  Jason Fried): from Omarchy
+  menu/emojis.tsv, agents/collectors/ (their headers, comments, state
+  paths and where they find collectors.py changed), agents/accounts/
+  account-state (its paths, notifications and switch mode changed),
+  agents/marks/, agents/look/theme and agents/look/page (adapted),
+  agents/skills-link and agents/instructions (adapted),
+  session/devos-audio-output-sink (adapted),
+  agents/skills/devos-make-game/ (its SKILL.md and template.html adapted),
+  agents/skills/devos-diagnose-crash/SKILL.md (adapted), and Elsewhen
+  (by Jason Fried): elsewhen/world.json, elsewhen/greetings.h (generated
+  from its greetings) and the C in elsewhen/ ported from it: from Omarchy
   (https://github.com/basecamp/omarchy), MIT, see themes/NOTICE.
 - lib/protocols/: Wayland protocol descriptions, each under the licence
   in its own copyright block: wlr-layer-shell-unstable-v1.xml (from dwl's
@@ -50,7 +51,7 @@ Parts that come from elsewhere keep their own licences:
   copy a Rust crate (wayland-protocols-wlr 0.3.12) had already put on this
   machine; Copyright 2019 Josef Gajdusek, MIT (Expat), in the file.
 - agents/skills/devos-make-game/three.min.js: three.js 0.180
-  (https://threejs.org) with its bloom passes, as Omarchy bundles it, MIT.
+  (https://threejs.org) with its bloom passes, MIT.
 
 dwm, dwl, dwlb, Folio, llama.cpp and whisper.cpp are not part of this
 repository: tools/fetch-upstream clones them under their own licences.

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Themes for the devos sessions (dwm and dwl). A theme is a colors.toml in
-# Omarchy's format; each template in themed/ is rendered with its colours,
+# Themes for the devos sessions (dwm and dwl). A theme is a colors.toml (the
+# palette's named colours and color0 to color15); each template in themed/ is rendered with its colours,
 # {{ name }} giving a colour as written and {{ name_strip }} without its '#'.
 #   devos-theme [menu|set <name>|list|current|restore]
 #
@@ -109,10 +109,16 @@ set_theme() {
   mv "$state/theme.next" "$state/theme"
   link_configs
 
-  # Folio, the dwm session's file manager, reads the theme's colors.toml from
-  # where Omarchy keeps it, and recolours when this link changes.
-  mkdir -p "$HOME/.local/state/omarchy/current"
-  ln -sfn "$src" "$HOME/.local/state/omarchy/current/theme"
+  # The current theme's folder, where the C programs, the game launcher and
+  # the look tools read colors.toml.
+  mkdir -p "$HOME/.local/state/devos/current"
+  ln -sfn "$src" "$HOME/.local/state/devos/current/theme"
+  # Folio (folio/, the file manager) reads it only from its own upstream's
+  # path, and recolours when this link changes; kept while it's built.
+  if [[ -x $root/folio/build/folio ]]; then
+    mkdir -p "$HOME/.local/state/omarchy/current"
+    ln -sfn "$src" "$HOME/.local/state/omarchy/current/theme"
+  fi
 
   # Written last: dwl watches for it to recolour.
   printf '%s\n' "$name" >"$state/theme.name.tmp"
@@ -138,7 +144,7 @@ case ${1:-menu} in
   # since the theme was picked exist too.
   restore) set_theme "$(current)" ;;
   menu)
-    # Omarchy's theme picker: each theme's preview.png in the carousel
+    # The theme picker: each theme's preview.png in the carousel
     # (picker/devos-picker), named under it, narrowed by typing. Without the
     # picker built, the menu.
     picker="$(dirname "$(readlink -f "$0")")/../picker/devos-picker"

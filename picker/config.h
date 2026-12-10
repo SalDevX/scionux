@@ -1,5 +1,5 @@
-/* devos-picker: Omarchy's image picker (shell/plugins/image-picker), the
- * carousel its theme and background menus open. Sizes are ImagePicker.qml's. */
+/* devos-picker: the image picker, the carousel the theme and background
+ * menus open. */
 
 static const char *font      = "JetBrainsMono Nerd Font";
 
@@ -13,9 +13,9 @@ static const int maxradius   = 16;   /* slices drawn each side, at most */
 static const int top         = 30;   /* above the carousel */
 
 static const int labelgap    = 16;   /* the name under it (--labels) */
-static const int labelsize   = 24;   /* Style.font.display, DemiBold */
+static const int labelsize   = 24;   /* DV_DISPLAY, DemiBold */
 static const int filtergap   = 8;    /* what's typed, under that (--filter) */
-static const int filtersize  = 14;   /* Style.font.title */
+static const int filtersize  = 14;   /* DV_TITLE */
 
 static const double dimalpha        = 0.42; /* over the slices */
 static const double unselectedalpha = 0.28; /* their border, in the foreground */

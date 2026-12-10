@@ -1,4 +1,4 @@
-/* What both backends share: Omarchy's labels and glyph kinds (Model.js). */
+/* What both backends share: the labels and glyph kinds. */
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <string.h>

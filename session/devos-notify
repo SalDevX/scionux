@@ -1,5 +1,5 @@
 #!/bin/bash
-# Omarchy's notifications (notify/devos-notify), in place of dunst.
+# The notifications (notify/devos-notify), in place of dunst.
 # `devos-notify daemon` serves them, and the session starts that; the rest
 # act on the cards on screen.
 #   devos-notify daemon|dismiss|dismiss-all|invoke|history|keyboard|quiet [on|off|toggle]

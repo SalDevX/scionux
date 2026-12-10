@@ -4,10 +4,10 @@
 #   devos-background [menu|list|current|restore|set <file>]
 
 saved="$HOME/.local/state/devos/background"
-# The current theme's own wallpapers first, as Omarchy's picker has them. The
+# The current theme's own wallpapers first. The
 # theme's link is followed to its folder, so a wallpaper picked from it stays
 # that file after the theme changes.
-theme="$(readlink -f "$HOME/.local/state/omarchy/current/theme" 2>/dev/null)"
+theme="$(readlink -f "$HOME/.local/state/devos/current/theme" 2>/dev/null)"
 dirs=(${theme:+"$theme/backgrounds"} /usr/share/backgrounds/devos "$(xdg-user-dir PICTURES)/Wallpapers")
 
 # Every wallpaper to choose from: each folder's in turn, in name order.
@@ -55,7 +55,7 @@ case ${1:-menu} in
   list) list ;;
   menu)
     files="$(list)"
-    # Omarchy's background picker, the carousel (picker/devos-picker); the
+    # The carousel (picker/devos-picker); the
     # menu without it (not built).
     picker="$(dirname "$(readlink -f "$0")")/../picker/devos-picker"
     if [[ -x $picker ]]; then

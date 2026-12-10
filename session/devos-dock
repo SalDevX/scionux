@@ -1,5 +1,5 @@
 #!/bin/bash
-# The dock (dock/devos-dock), Omarchy's dock, for both sessions: the apps
+# The dock (dock/devos-dock), for both sessions: the apps
 # button, the pinned apps and whatever else is running, along the bottom.
 #   devos-dock              start the dock
 #   devos-dock apps         open its app grid, or close it (Super + Alt + Space)

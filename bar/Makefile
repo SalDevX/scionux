@@ -1,4 +1,4 @@
-# devos-bar: Omarchy's top bar, for the dwm and dwl sessions
+# devos-bar: the top bar, for the dwm and dwl sessions
 
 PKGS    = x11 cairo cairo-xlib pangocairo gio-2.0 gio-unix-2.0 librsvg-2.0
 CFLAGS  ?= -O2

@@ -1,7 +1,6 @@
 #!/bin/bash
 # The games agents make (the devos-make-game skill): one HTML file each, in
-# ~/Games/<name>/index.html beside the three.js they share. In place of
-# Omarchy's Game Vibes, a game opens in a browser window of its own, in the
+# ~/Games/<name>/index.html beside the three.js they share. A game opens in a browser window of its own, in the
 # current theme, and its entry in the app grid opens it again.
 #   devos-game [<name>]        plays it; without a name, picks one
 #   devos-game list            prints each game: name, title, description
@@ -49,7 +48,7 @@ three() {
 
 url() {
   local palette
-  palette=$(python3 -I - "$HOME/.local/state/omarchy/current/theme/colors.toml" <<'PY'
+  palette=$(python3 -I - "$HOME/.local/state/devos/current/theme/colors.toml" <<'PY'
 import json, re, sys, urllib.parse
 colors = {}
 try:

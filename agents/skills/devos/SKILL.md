@@ -1,7 +1,7 @@
 ---
 name: devos
 description: >
-  REQUIRED for customizing a DevOS desktop: the "suckless Omarchy" session on dwm and X11, with its own
+  REQUIRED for customizing a DevOS desktop: the suckless session on dwm and X11, with its own
   top bar, dock, menus, panels, notifications, lock screen and Mission Control, all in one folder of C and
   bash. Triggers: dwm, keybindings, hotkeys, window rules, gaps, borders, layouts, workspaces, the bar,
   the dock and its pins, the app grid, menus, panels, notifications, themes, backgrounds, fonts, terminal,
@@ -13,12 +13,11 @@ description: >
 
 # DevOS
 
-DevOS is an Arch desktop for Macs. Its dwm session follows Omarchy's look and
-behaviour without Omarchy's Hyprland and Quickshell: dwm 6.8 on X11, with small
+DevOS is an Arch desktop for Macs. Its dwm session is dwm 6.8 on X11, with small
 C programs (cairo and pango) for the bar, dock, menus, panels, notifications,
 OSD, lock screen, polkit dialog, pickers and Mission Control, and bash scripts
-gluing them to the system. Most of what Omarchy keeps in `~/.config` lives here
-in the DevOS folder itself, as source that is rebuilt.
+gluing them to the system. Most of what a desktop keeps in `~/.config` lives
+here in the DevOS folder itself, as source that is rebuilt.
 
 ## Find the DevOS folder
 
@@ -104,7 +103,7 @@ $devos/themed/*.tpl           what a theme renders into (Alacritty's colours, dm
 ~/.config/devos/dock/         the dock's pins and when it shows
 ~/.config/devos/agent         the default coding agent
 ~/.local/state/devos/         what the session remembers: the theme, workspaces, the log
-~/.local/state/omarchy/current/theme   a link to the current theme, where Omarchy's apps look
+~/.local/state/devos/current/theme   a link to the current theme, where the C programs look
 ```
 
 ## Commands
@@ -115,7 +114,7 @@ lines: `head -20 "$devos/session/devos-theme"`. The ones a customization uses mo
 ```text
 devos-theme [menu|set <name>|list|current]       themes
 devos-background [menu|list|current|set <file>]  wallpapers
-devos-dwm-menu [id]                              Omarchy's menu (Super + Escape at system)
+devos-dwm-menu [id]                              the system menu (Super + Escape at system)
 devos-dwm-toggle [menu|nightlight|idle|silence]  the toggles beside the clock
 devos-dwm-capture [menu|screenshot|record|…]     screenshots, recordings, the colour picker
 devos-panel <audio|network|bluetooth|power|calendar|agents>

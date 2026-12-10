@@ -1,6 +1,6 @@
 #!/bin/bash
 # The trackpad gestures: libinput-gestures with session/gestures.conf
-# (Omarchy's gestures, and the dashboard on four fingers up), or under dwl
+# (workspaces on three fingers, the dashboard on four fingers up), or under dwl
 # session/gestures-dwl.conf, the same sent to dwl.
 #   devos-dwm-gestures
 #

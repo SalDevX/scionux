@@ -1,8 +1,8 @@
-/* devos-mission: Mission Control in Omarchy's style. Sizes are Omarchy's
- * Style.qml tokens where it has one (radius, border, fonts, fills, the
- * ease-out curve and its durations); the layout is macOS's. */
+/* devos-mission: Mission Control. Sizes are the panels' where they have one
+ * (radius, border, fonts, fills, the ease-out curve and its durations); the
+ * layout is macOS's. */
 
-static const char *font        = "JetBrainsMono Nerd Font"; /* Style.font.family */
+static const char *font        = "JetBrainsMono Nerd Font"; /* the panels' font */
 
 static const int radius        = 10;   /* picom's corner-radius: previews look like the windows */
 static const int tileradius    = 8;    /* a workspace */
@@ -16,7 +16,7 @@ static const int tilegap       = 18;
 static const int mintags       = 5;    /* workspaces there always are, as the bar's (bar/config.h) */
 static const int tileclose     = 20;   /* the ✕ on the last workspace added */
 static const int labelgap      = 6;
-static const int labelsize     = 11;   /* Style.font.bodySmall: a workspace's number */
+static const int labelsize     = 11;   /* DV_BODYSMALL: a workspace's number */
 static const int margin        = 48;   /* around the windows */
 static const int wingap        = 32;   /* between them */
 static const double maxscale   = 0.86; /* a window is never shown larger than this */
@@ -24,7 +24,7 @@ static const double evening    = 3.0;  /* a small window grows up to this much b
 static const double evenpower  = 0.6;  /* how far toward the big one's size: 0 none, 1 all */
 static const double minfrac    = 0.10; /* the minimized row's height */
 
-static const int titlesize     = 12;   /* Style.font.body: the hovered window's title */
+static const int titlesize     = 12;   /* DV_BODY: the hovered window's title */
 static const int pillh         = 26;
 static const int pillpad       = 12;
 static const int pillgap       = 10;   /* between a window and its title */
@@ -34,10 +34,10 @@ static const int textsize      = 14;
 
 static const double scrimalpha = 0.40; /* the theme's background over the blurred wallpaper */
 static const double dimalpha   = 0.45; /* over a minimized window */
-static const double hoveralpha = 0.08; /* Style.hoverFillAlpha */
+static const double hoveralpha = 0.08; /* DV_FILLHOT */
 static const double edgealpha  = 0.16; /* a workspace's outline */
 
-static const int openms        = 250;  /* Style.duration: in, on the ease-out curve */
+static const int openms        = 250;  /* in, on the ease-out curve */
 static const int closems       = 200;  /* and out */
 static const int movems        = 250;  /* windows finding new places */
 static const int leavems       = 150;  /* fading off onto a workspace picked */

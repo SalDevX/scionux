@@ -1,5 +1,4 @@
-/* devos-dock settings. The sizes and timings are Omarchy's dock's
- * (shell/plugins/dock/DockWindow.qml in Omarchy). */
+/* devos-dock settings: the dock's sizes and timings. */
 
 static const int iconsize       = 36;   /* an app's icon */
 static const int iconinset      = 6;    /* room around an icon in its slot */
@@ -27,8 +26,8 @@ static const char *termcmd      = "devos-ui term ''";
 static const char *missioncmd   = "devos-dashboard"; /* the dock's first button, as F3 */
 static const char *launchercmd  = "devos-ui run"; /* Super + Space over the app grid: dwm's dmenucmd */
 
-/* The app grid, on the apps button and `devos-dock apps`: Omarchy's sizes
- * (shell/plugins/dock/AppGrid.qml) and its menu colours, the theme's
+/* The app grid, on the apps button and `devos-dock apps`: the menu's
+ * colours, the theme's
  * background half over the screen behind it. */
 static const char *gridfont     = "JetBrainsMono Nerd Font";
 static const int gridicon       = 56;   /* an app's icon */
@@ -36,8 +35,8 @@ static const int gridcolumns    = 7;    /* at most */
 static const int gridrows       = 4;    /* on show before it scrolls */
 static const double scrimalpha  = 0.5;
 
-/* Pinned until ~/.config/devos/dock/pins says otherwise: Omarchy's pins, with
- * the apps this machine has for them. */
+/* Pinned until ~/.config/devos/dock/pins says otherwise: files, the browser,
+ * a terminal, the coding agent and the calculator. */
 static const char *defaultpins[] = {
 	"devos-files.desktop",
 	"brave-browser.desktop",

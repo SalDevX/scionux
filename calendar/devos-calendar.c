@@ -1,4 +1,4 @@
-/* devos-calendar: Omarchy's clock panel (shell/plugins/panels/clock),
+/* devos-calendar: the clock panel,
  * dropping from the bar under the clock.
  *
  *   devos-calendar [--today YYYY-MM-DD] [x]
@@ -117,7 +117,7 @@ fromdaynum(long n, int *y, int *m, int *d)
 	*y = tm.tm_year + 1900, *m = tm.tm_mon, *d = tm.tm_mday;
 }
 
-/* Model.js's isoWeek: the week of the Thursday in it */
+/* The ISO week: the week of the Thursday in it */
 static int
 isoweek(int y, int m, int d)
 {

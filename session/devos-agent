@@ -1,5 +1,5 @@
 #!/bin/bash
-# The default coding agent, as in Omarchy: one hotkey opens it in a terminal,
+# The default coding agent: one hotkey opens it in a terminal,
 # another drops it down as a console, and a prompt can start it on a task.
 #   devos-agent [run|launch|open <agent>|provider <id>|pick|prompt <text>|default [name]]
 #   devos-agent make <theme|bar|app|game>
@@ -23,7 +23,7 @@
 # skills   links DevOS's skills (agents/skills/) into every agent harness;
 #          the session runs it at login
 # instructions  links ~/.agents/AGENTS.md into every harness's global
-#          instructions, as Omarchy's omarchy agent instructions
+#          instructions
 
 config="$HOME/.config/devos/agent"
 
@@ -88,7 +88,7 @@ run() {
 
 # A pay-as-you-go provider has no harness of its own, so it opens in
 # OpenCode, on one of its models passed at launch rather than written to
-# OpenCode's config (Omarchy's `omarchy agent --provider`): the model last used
+# OpenCode's config: the model last used
 # there, so a switch made in a session sticks; else the one its usage record
 # spent most tokens on; else the first OpenCode lists. The record names a
 # model by its short name, so OpenCode's own list supplies the id.
@@ -115,7 +115,7 @@ ids = {}
 for m in listed:
   short = re.sub(r"(\d)p(\d)", r"\1.\2", m.rsplit("/", 1)[-1])
   ids.setdefault(short, m)
-usage = load(os.path.join(state, "omarchy", "agents", "usage", provider + ".json")).get("modelUsage") or {}
+usage = load(os.path.join(state, "devos", "agents", "usage", provider + ".json")).get("modelUsage") or {}
 used = sorted(usage, key=lambda k: -sum(v for v in usage[k].values() if isinstance(v, (int, float))))
 for m in used:
   if m in ids:

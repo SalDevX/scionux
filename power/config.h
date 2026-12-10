@@ -1,7 +1,7 @@
-/* devos-power: Omarchy's power panel (shell/plugins/panels/power). */
+/* devos-power: the power panel. */
 
-static const char *font      = "JetBrainsMono Nerd Font"; /* the bar's, as Omarchy's panels use */
-static const int width       = 380;  /* Style.space(380), the card's whole width */
+static const char *font      = "JetBrainsMono Nerd Font"; /* the bar's, as every panel uses */
+static const int width       = 380;  /* the card's whole width */
 #define barheight   dv_px(26)   /* dwm's barheight: the panel drops from below it */
 static const int bargap      = 4;    /* between the bar and the card, as the other panels */
 static const int edge        = 8;    /* how close the card comes to the screen's sides */

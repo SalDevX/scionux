@@ -1,4 +1,4 @@
-# devos-bluetooth: Omarchy's Bluetooth panel for the dwm session
+# devos-bluetooth: the Bluetooth panel
 
 PKGS    = x11 cairo cairo-xlib pangocairo glib-2.0 gio-2.0
 CFLAGS  ?= -O2

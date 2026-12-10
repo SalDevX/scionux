@@ -1,4 +1,4 @@
-/* devos-dock: Omarchy's dock for the dwm session.
+/* devos-dock: the dock, for the dwm and dwl sessions.
  *
  * An apps button, then the pinned apps, then whatever else is running, on a
  * see-through shelf that floats just off the bottom edge. It stays out on an
@@ -9,7 +9,7 @@
  * it in the dock, take it out, or quit it. Dragging an app along the dock
  * moves it there and keeps it in the dock in that place.
  *
- * The apps button opens the app grid, Omarchy's (shell/plugins/dock/AppGrid.qml):
+ * The apps button opens the app grid:
  * every app on a card in the middle of the screen, to search, open, keep in
  * the dock, or drag down onto it. `devos-dock apps` opens and closes it from
  * outside (dwm's Super + Alt + Space); `devos-dock apps close` only closes it,
@@ -429,7 +429,7 @@ runnable(const char *prog)
 	return found;
 }
 
-/* What the app grid's search looks at (Omarchy's AppSearch.js): the name,
+/* What the app grid's search looks at: the name,
  * generic name, comment, keywords and id, and the first letter of each word
  * in them, camelCase split. */
 static void
@@ -1211,7 +1211,7 @@ unpin(const char *key)
 	needrebuild = 1;
 }
 
-/* Omarchy's choice: a window on the tag in front of you first, then the
+/* A window on the tag in front of you first, then the
  * others; clicking again while one of them is focused moves to the next. */
 static void
 activate(Item *it)
@@ -1407,7 +1407,7 @@ readmenu(void)
 /* ---------------------------------------------------- placing and drawing */
 
 
-/* Omarchy's apps button: nine rounded squares in the bar's text colour. */
+/* The apps button: nine rounded squares in the bar's text colour. */
 static void
 drawgrid(cairo_t *cr)
 {
@@ -1806,7 +1806,7 @@ update(void)
 
 /* ---------------------------------------------------------------- app grid */
 
-/* Omarchy's spacing tokens (shell/Commons/Style.qml), in pixels. */
+/* The panels' spacing steps, in pixels. */
 #define GPAD       8   /* lg: above and below a cell's contents */
 #define GGUTTER    4   /* sm */
 #define GMD        6   /* md */
@@ -1910,7 +1910,7 @@ scrollby(int dy)
 
 /* ------------------------------------------------- the grid: finding apps */
 
-/* Omarchy's ranking: the name's start, the id's start, inside the name,
+/* The ranking: the name's start, the id's start, inside the name,
  * inside the id, anywhere, then the initials; -1 is no match. Every word
  * typed has to be found somewhere. */
 static int
@@ -2012,7 +2012,7 @@ setfilter(const char *text)
 /* ------------------------------------------- the grid: package versions */
 
 /* The version of the package each app comes from, shown under the app in
- * focus (Omarchy's omarchy-launch-versions): pacman -Qo on the desktop
+ * focus: pacman -Qo on the desktop
  * files, asked again each time the grid opens, since upgrades leave them be. */
 static void
 startversions(void)

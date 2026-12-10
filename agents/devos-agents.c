@@ -1,4 +1,4 @@
-/* devos-agents: Omarchy's agents panel (shell/plugins/agents), dropping from
+/* devos-agents: the agents panel, dropping from
  * the bar under the button that opened it.
  *
  *   devos-agents [x]
@@ -6,19 +6,19 @@
  * x is where along the bar to open (devos-bar passes DEVOS_BAR_X); without
  * either, under the pointer. Escape or a click outside closes it.
  *
- * It reads the usage records that devos-agent-usage (Omarchy's collectors)
- * writes to ~/.local/state/omarchy/agents/usage/, follows the folder for new
+ * It reads the usage records that devos-agent-usage (its collectors)
+ * writes to ~/.local/state/devos/agents/usage/, follows the folder for new
  * ones, and asks for fresh ones as it opens. A line per subscription: its
  * mark, name and plan, a meter per limit window with the time until it
  * resets, a star for the default agent and a button that starts its own.
  * An agent with several accounts (devos-agent-account) shows a block per
- * account, as Omarchy's October panel did: ACTIVE on the one sessions use,
+ * account: ACTIVE on the one sessions use,
  * Use and Autoswitch on the others. The hero's + opens the add screen, which
  * signs in to one more in a terminal; its other button starts the default
  * agent. The hero's line rotates through what the token counts add up to,
  * and the starter tiles hand a task to the default agent.
  *
- * Signing in happens here, as in Omarchy: a second account is named first,
+ * Signing in happens here: a second account is named first,
  * then devos-agent-account add --events runs the CLI's login, and the panel
  * shows what it says (the state, a code to confirm in the browser, a field
  * for a code to paste back, the link to open again). While it runs the panel
@@ -26,7 +26,7 @@
  * keyboard only while the pointer is over it; closing it cancels the
  * sign-in.
  *
- * An account's name is renamed in place, as in Omarchy's AccountHeader:
+ * An account's name is renamed in place:
  * clicking it puts a field in its place with the name selected; Enter
  * renames, Escape or a click elsewhere leaves it as it was.
  *
@@ -140,7 +140,7 @@ enum { H_MARK, H_STAR, H_LAUNCH, H_STARTER, H_LIMIT, H_NOTE, H_PLAN, H_ACCOUNT, 
        H_ADD, H_HEROLAUNCH, H_CHOICE, H_PASTELINK, H_REOPEN, H_FIELDOK, H_RENAME, H_SPEND };
 
 /* the add screen's subscriptions, the ones devos-agent-account signs in to */
-/* signInProviders: the add screen's tiles in two groups, Omarchy's
+/* The add screen's tiles in two groups,
  * subscriptions and pay as you go, each ending in More, which lists the
  * ones that sign in with a key, and for pay as you go any other provider
  * OpenCode signs in to (in a terminal, OpenCode's own picker). */
@@ -169,7 +169,7 @@ static int addkeyentry;  /* the field takes an API key */
 static char pastehint[256];
 static int adding;
 
-/* the add screen's stages, as Omarchy's addStage: the subscriptions, naming
+/* the add screen's stages: the subscriptions, naming
  * a second account, its sign-in running, and a failed one */
 enum { ADD_PICK, ADD_NAME, ADD_RUNNING, ADD_ERROR, ADD_MORE };
 static int addstage, addchoice = -1;
@@ -370,7 +370,7 @@ readlimits(Limit *limits, int *nlimits, JsonObject *rec)
 	}
 }
 
-/* Main.qml's friendlyModelName: claude-opus-4-8 is Opus 4.8. */
+/* A model's friendly name: claude-opus-4-8 is Opus 4.8. */
 static void
 modelname(const char *id, char *out, size_t size)
 {
@@ -511,7 +511,7 @@ readaccounts(Line *l, JsonObject *rec)
 		readnote(c->note, sizeof c->note, e, c->stale);
 		readlimits(c->limits, &c->nlimits, e);
 	}
-	path = g_strdup_printf("%s/omarchy/agents/accounts/%s.json", g_get_user_state_dir(), l->id);
+	path = g_strdup_printf("%s/devos/agents/accounts/%s.json", g_get_user_state_dir(), l->id);
 	p = json_parser_new();
 	if (json_parser_load_from_file(p, path, NULL) && JSON_NODE_HOLDS_OBJECT(json_parser_get_root(p))) {
 		JsonObject *r = json_node_get_object(json_parser_get_root(p));
@@ -967,7 +967,7 @@ textlink(cairo_t *cr, const char *text, double right, double y, int hot, int cur
 		cairo_rectangle(cr, right - w, round(base), w, 1);
 		cairo_fill(cr);
 	}
-	/* Omarchy's link answers 4px around it */
+	/* the link answers 4px around it */
 	addhit(r, kind, index, tip);
 	return w;
 }
@@ -1023,7 +1023,7 @@ accounthead(cairo_t *cr, int li, int ai, double y, int draw)
 
 	x = ox;
 	if (renaming(l, a)) {
-		/* TextField at 4 by 1 padding, from the name to the links */
+		/* a text field at 4 by 1 padding, from the name to the links */
 		double fh = dv_fieldheight(cr, font, 1), tw;
 		DvRect f = { ox, round(y + (h - fh) / 2), right - ox, fh };
 
@@ -1271,7 +1271,7 @@ section(cairo_t *cr, int li, double y0, int draw)
 		}
 		textend = bx - 8;
 
-		/* the mark, lit by the keyboard as Omarchy's drag handle is */
+		/* the mark, lit by the keyboard as a drag handle */
 		r = (DvRect){ ox, y + (headh - DV_HEADING) / 2, DV_HEADING, DV_HEADING };
 		if (lit(H_MARK, li))
 			dv_surface(cr, (DvRect){ r.x - 5, r.y - 5, r.w + 10, r.h + 10 }, theme.fg, DV_HOT);
@@ -1553,7 +1553,7 @@ moresection(cairo_t *cr, double y0, int draw)
 	return y - y0;
 }
 
-/* TextField with FieldConfirm inside its right end: the name, or the code. */
+/* A text field with its confirm button inside its right end: the name, or the code. */
 static double
 fieldrow(cairo_t *cr, double y, const char *placeholder, int masked, int draw)
 {
@@ -1828,7 +1828,7 @@ static void checkadd(void);
 static void
 quit(void)
 {
-	/* a sign-in running ends with the panel, as Omarchy's Cancel */
+	/* a sign-in running ends with the panel, as Cancel ends it */
 	stopsignin();
 	if (wl) {
 		dv_wdestroy(wsurf);
@@ -2405,7 +2405,7 @@ activate(int kind, int index)
 
 /* ------------------------------------------------------------- keyboard */
 
-/* The rows the keys walk (Panel.qml's keyRows): the hero's buttons, each
+/* The rows the keys walk: the hero's buttons, each
  * line's mark, star and terminal and each of its accounts not in use
  * (Autoswitch, Use), then the starters two by two. On the add screen: the X,
  * then the subscriptions. */
@@ -3005,7 +3005,7 @@ main(int argc, char *argv[])
 	if (strrchr(exedir, '/'))
 		*strrchr(exedir, '/') = '\0';
 	g_free(exe);
-	snprintf(usagedir, sizeof usagedir, "%s/omarchy/agents/usage", g_get_user_state_dir());
+	snprintf(usagedir, sizeof usagedir, "%s/devos/agents/usage", g_get_user_state_dir());
 	g_mkdir_with_parents(usagedir, 0755);
 	readrecords();
 	readdefault();
