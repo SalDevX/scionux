@@ -98,7 +98,29 @@ display() {
   fi
 }
 
-# The percentage shows beside it once the battery's right button turns it on.
+# Draining at 10% or less: a critical card (it waits to be dismissed and shows
+# even when notifications are silenced), once, and again at each 5% further
+# down. Plugging in replaces it with a short "Charging" one.
+lowpercent=10
+lowwarned=""
+lowbattery() {
+  local cap=$1 status=$2 step
+  local tag=string:x-canonical-private-synchronous:devos-battery
+  if [[ $status != "Discharging" ]]; then
+    [[ -n $lowwarned ]] && notify-send -u low -h "$tag" "Charging" "Battery at $cap%" 2>/dev/null
+    lowwarned=""
+    return
+  fi
+  (( cap <= lowpercent )) || { lowwarned=""; return; }
+  step=$(( (cap + 4) / 5 ))
+  [[ -n $lowwarned ]] && (( step >= lowwarned )) && return
+  lowwarned=$step
+  notify-send -u critical -h "$tag" --icon battery-caution \
+    "Battery low: $cap%" "Plug in soon, or the Mac will shut down" 2>/dev/null
+}
+
+# The percentage shows beside it once the battery's right button turns it on,
+# and always while it's low.
 battery() {
   local bat=/sys/class/power_supply/BAT0 cap status i label=""
   local draining=($'\U000f007a' $'\U000f007b' $'\U000f007c' $'\U000f007d' $'\U000f007e'
@@ -115,8 +137,11 @@ battery() {
   (( i < 0 )) && i=0
   (( i > 9 )) && i=9
   [[ -f $XDG_RUNTIME_DIR/devos-bar-battery-percent ]] && label="$cap%"
+  lowbattery "$cap" "$status"
   if [[ $status == "Full" ]]; then
     emit battery $'\U000f0085' "$label"
+  elif [[ $status == "Discharging" ]] && (( cap <= lowpercent )); then
+    emit battery "${draining[i]}" "$cap%" urgent
   elif [[ $status == "Discharging" ]]; then
     emit battery "${draining[i]}" "$label"
   else
