@@ -119,6 +119,9 @@ lowphrases=(
 )
 lowwarned=""
 lowphrase=-1
+# A soft two-note chime with each warning (made with sox: E6 then B5, a
+# little reverb).
+lowsound=$(dirname "$(realpath "$0")")/sounds/battery-low.ogg
 lowbattery() {
   local cap=$1 status=$2 level reached="" pick
   local tag=string:x-canonical-private-synchronous:devos-battery
@@ -139,6 +142,7 @@ lowbattery() {
   lowphrase=$pick
   notify-send -u critical -h "$tag" --icon battery-caution \
     "Battery low: $cap%" "${lowphrases[pick]}" 2>/dev/null
+  (paplay "$lowsound" >/dev/null 2>&1 &)
 }
 
 # The percentage shows beside it once the battery's right button turns it on,
