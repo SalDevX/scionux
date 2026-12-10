@@ -98,25 +98,29 @@ display() {
   fi
 }
 
-# Draining at 10% or less: a critical card (it waits to be dismissed and shows
-# even when notifications are silenced), once, and again at each 5% further
-# down. Plugging in replaces it with a short "Charging" one.
+# Draining past each of warnlevels: a critical card (it waits to be dismissed
+# and shows even when notifications are silenced), once a level, each
+# replacing the last. Plugging in replaces it with a short "Charging" one.
+# At lowpercent or less the bar's battery turns urgent too.
+warnlevels=(20 10 5)
 lowpercent=10
 lowwarned=""
 lowbattery() {
-  local cap=$1 status=$2 step
+  local cap=$1 status=$2 level reached=""
   local tag=string:x-canonical-private-synchronous:devos-battery
   if [[ $status != "Discharging" ]]; then
     [[ -n $lowwarned ]] && notify-send -u low -h "$tag" "Charging" "Battery at $cap%" 2>/dev/null
     lowwarned=""
     return
   fi
-  (( cap <= lowpercent )) || { lowwarned=""; return; }
-  step=$(( (cap + 4) / 5 ))
-  [[ -n $lowwarned ]] && (( step >= lowwarned )) && return
-  lowwarned=$step
+  for level in "${warnlevels[@]}"; do
+    (( cap <= level )) && reached=$level
+  done
+  [[ -n $reached ]] || { lowwarned=""; return; }
+  [[ -n $lowwarned ]] && (( reached >= lowwarned )) && return
+  lowwarned=$reached
   notify-send -u critical -h "$tag" --icon battery-caution \
-    "Battery low: $cap%" "Plug in soon, or the Mac will shut down" 2>/dev/null
+    "Battery low: $cap%" "Plug in soon, or your machine will shut down" 2>/dev/null
 }
 
 # The percentage shows beside it once the battery's right button turns it on,
