@@ -13,6 +13,7 @@
 /lib/*-client-protocol.h
 /bar/devos-bar
 /dock/devos-dock
+/dock/devos-dock-settings
 /menu/devos-menu
 /notify/devos-notify
 /picker/devos-picker

@@ -1,13 +1,17 @@
 /* devos-dock: the dock, for the dwm and dwl sessions.
  *
  * An apps button, then the pinned apps, then whatever else is running, on a
- * see-through shelf that floats just off the bottom edge. It stays out on an
- * empty tag; once the tag has a window it slides away until the pointer
- * reaches the bottom edge, and a fullscreen window hides it altogether.
- * Clicking an app brings its window forward (again: the next one), or opens
- * it; the middle button opens another window; the right button offers to keep
- * it in the dock, take it out, or quit it. Dragging an app along the dock
- * moves it there and keeps it in the dock in that place.
+ * see-through shelf that floats just off the bottom edge (or the left or
+ * right one: ~/.config/devos/dock/position). It stays out on an empty tag;
+ * once the tag has a window it slides away until the pointer reaches its
+ * edge, and a fullscreen window hides it altogether. Clicking an app brings
+ * its window forward (again: the next one), or opens it; the middle button
+ * opens another window; the right button offers to keep it in the dock, take
+ * it out, or quit it, and every right-button menu ends with Dock Settings…,
+ * the settings panel (devos-dock-settings: the edge, the icons' size, when
+ * it shows, its style). On the dock's own buttons it is the only row. Dragging
+ * an app along the dock moves it there and keeps it in the dock in that
+ * place.
  *
  * The apps button opens the app grid:
  * every app on a card in the middle of the screen, to search, open, keep in
@@ -69,7 +73,13 @@
 
 enum { VisAlways, VisAuto, VisHidden };
 static const char *visnames[]  = { "always", "first-app", "hidden" };
-static const char *vislabels[] = { "Show Dock", "Hide Dock on App", "Hide Dock" };
+/* The screen edge it sits on, from ~/.config/devos/dock/position. */
+enum { PosBottom, PosLeft, PosRight };
+static const char *posnames[]  = { "bottom", "left", "right" };
+/* Its look, from ~/.config/devos/dock/style and icons. */
+enum { StyleGlass, StyleSolid, StyleMinimal };
+static const char *stylenames[] = { "glass", "solid", "minimal" };
+static const char *iconnames[]  = { "mono", "colour" };
 
 enum { NetClientList, NetCurrentDesktop, NetActiveWindow, NetWMDesktop, NetWMState,
 	NetWMStateFullscreen, NetWMStateSkipTaskbar, NetWMIcon, NetWMWindowType, NetWMWindowTypeDock,
@@ -151,6 +161,11 @@ static char **pins;
 static int npins;
 static int nopinsfile; /* the pins are the defaults, not yet in the file */
 static int visibility = VisAuto;
+static int position = PosBottom;
+static int style = StyleGlass;
+static int coloricons; /* the icon theme's full colour, not silhouettes */
+static int wantsize = defaulticon; /* ~/.config/devos/dock/size */
+static int iconsize = defaulticon; /* that, or less when the dock wouldn't fit along its edge */
 
 static long curdesk, placeddesk = -1;
 static Window active;
@@ -180,7 +195,8 @@ static cairo_surface_t *dockimg; /* the dock as draw() last drew it, rings aside
 static cairo_surface_t *docksurf; /* the dock's window, kept: making one asks the server */
 static int needrebuild, needupdate, needdraw, needrescan, needconfig;
 
-static struct { pid_t pid; int fd; int apps; char *key; char buf[512]; size_t len; } menu = { .fd = -1 };
+static struct { pid_t pid; int fd; char *key; char buf[512]; size_t len; } menu = { .fd = -1 };
+static struct { pid_t pid; int fd; } settings = { 0, -1 }; /* the settings panel, while open */
 static char confdir[PATH_MAX];
 
 /* The app grid */
@@ -218,6 +234,62 @@ static int kept(void) { return nitems - (griddrag && finditem(griddrag)); }
 static int dockslots(void) { return griddrag ? FIXED + kept() + (incoming >= 0) : nslots(); }
 static int dockw(void) { return dockslots() * slot() + 2 * shelfpast; }
 static int dockh(void) { return slot() + edgegap; }
+static int vertical(void) { return position != PosBottom; }
+
+/* A strip along the dock's edge of a screen scrw by scrh, centred on it:
+ * along long, across deep, and off further out past the edge (the slide). */
+static void
+edgerect(int along, int across, int off, int scrw, int scrh, int *x, int *y, int *w, int *h)
+{
+	switch (position) {
+	case PosLeft:
+		*x = -off, *y = (scrh - along) / 2, *w = across, *h = along;
+		break;
+	case PosRight:
+		*x = scrw - across + off, *y = (scrh - along) / 2, *w = across, *h = along;
+		break;
+	default:
+		*x = (scrw - along) / 2, *y = scrh - across + off, *w = along, *h = across;
+	}
+}
+
+/* The dock is laid out as a strip, whichever edge it is on: u along it from
+ * its first slot, v across it with the screen edge at v = dockh(). These
+ * turn the strip into the picture's x and y, and back. */
+static void
+tophys(double u, double v, double *x, double *y)
+{
+	switch (position) {
+	case PosLeft:  *x = dockh() - v, *y = u; break;
+	case PosRight: *x = v, *y = u; break;
+	default:       *x = u, *y = v;
+	}
+}
+
+static void
+tostrip(int x, int y, int *u, int *v)
+{
+	switch (position) {
+	case PosLeft:  *u = y, *v = dockh() - x; break;
+	case PosRight: *u = y, *v = x; break;
+	default:       *u = x, *v = y;
+	}
+}
+
+/* A rectangle of the strip, in the picture. */
+static void
+physrect(double u, double v, double w, double h, double *x, double *y, double *pw, double *ph)
+{
+	double x0, y0, x1, y1;
+
+	tophys(u, v, &x0, &y0);
+	tophys(u + w, v + h, &x1, &y1);
+	*x = fmin(x0, x1), *y = fmin(y0, y1), *pw = fabs(x1 - x0), *ph = fabs(y1 - y0);
+}
+
+/* The dock's picture: the strip, standing up on the left or right. */
+static int imgw(void) { return vertical() ? dockh() : dockw(); }
+static int imgh(void) { return vertical() ? dockw() : dockh(); }
 
 static double
 now(void)
@@ -715,20 +787,24 @@ geticon(Item *it)
 	for (ic = icons; ic; ic = ic->next)
 		if (!strcmp(ic->key, it->key))
 			return ic;
+	/* silhouettes come from the theme's small set; colour from the set
+	 * for the size drawn (Gruvbox's 48px set is in colour) */
+	int lookup = coloricons ? (iconpx() > 48 ? iconpx() : 48) : iconlookup;
+
 	if (it->entry)
-		themed = !!(s = dv_icon(it->entry->icon, iconlookup, iconpx()));
+		themed = !!(s = dv_icon(it->entry->icon, lookup, iconpx()));
 	if (!s && it->nwins && !wl)
 		s = windowicon(it->wins[0]->win, iconpx());
 	if (!s && it->nwins && wl) /* no window icons there: the theme's by app id */
-		themed = !!(s = dv_icon(it->wins[0]->class, iconlookup, iconpx()));
+		themed = !!(s = dv_icon(it->wins[0]->class, lookup, iconpx()));
 	if (!s && it->entry)
-		themed = !!(s = dv_icon("application-x-executable", iconlookup, iconpx()));
+		themed = !!(s = dv_icon("application-x-executable", lookup, iconpx()));
 	if (!s)
 		return NULL; /* tried again next time: a window may set its icon late */
 	ic = ecalloc(1, sizeof *ic);
 	ic->key = xstrdup(it->key);
 	ic->surface = s;
-	ic->mono = tinticons && themed && dv_iconmono(s);
+	ic->mono = !coloricons && tinticons && themed && dv_iconmono(s);
 	ic->next = icons;
 	icons = ic;
 	return ic;
@@ -810,6 +886,59 @@ loadconfig(void)
 				free(order[j]);
 			norder = 0;
 		}
+	}
+
+	{
+		int pos = PosBottom, size = defaulticon;
+
+		snprintf(path, sizeof path, "%s/position", confdir);
+		if ((f = fopen(path, "r"))) {
+			if (fgets(line, sizeof line, f))
+				for (i = 0; i < LENGTH(posnames); i++)
+					if (!strcmp(trim(line), posnames[i]))
+						pos = i;
+			fclose(f);
+		}
+		snprintf(path, sizeof path, "%s/size", confdir);
+		if ((f = fopen(path, "r"))) {
+			if (fgets(line, sizeof line, f) && atoi(line) > 0)
+				size = atoi(line);
+			fclose(f);
+		}
+		wantsize = size < minicon ? minicon : size > maxicon ? maxicon : size;
+
+		style = StyleGlass;
+		snprintf(path, sizeof path, "%s/style", confdir);
+		if ((f = fopen(path, "r"))) {
+			if (fgets(line, sizeof line, f))
+				for (i = 0; i < LENGTH(stylenames); i++)
+					if (!strcmp(trim(line), stylenames[i]))
+						style = i;
+			fclose(f);
+		}
+		{
+			int colour = 0;
+			snprintf(path, sizeof path, "%s/icons", confdir);
+			if ((f = fopen(path, "r"))) {
+				if (fgets(line, sizeof line, f))
+					colour = !strcmp(trim(line), iconnames[1]);
+				fclose(f);
+			}
+			if (colour != coloricons) {
+				coloricons = colour;
+				forgeticons();
+			}
+		}
+		if (pos != position) {
+			position = pos;
+			hover = -1;
+			/* under Wayland the surface is anchored to its edge: a new one */
+			if (wl && dsurf) {
+				dv_wdestroy(dsurf);
+				dsurf = NULL;
+			}
+		}
+		needupdate = needdraw = 1;
 	}
 
 	visibility = VisAuto;
@@ -1294,6 +1423,13 @@ closeclient(Client *c)
 
 /* -------------------------------------------------------------------- menus */
 
+#define SETTINGSROW "Dock Settings…"
+
+static void opensettings(void);
+
+/* The right button's menu at slot slotno (an app's: keep, new window, quit),
+ * or on the dock's own buttons and the shelf's ends (-1) only the settings,
+ * which every menu ends with. */
 static void
 openmenu(int slotno)
 {
@@ -1306,22 +1442,19 @@ openmenu(int slotno)
 
 	if (menu.pid)
 		return;
-	if (!it) {
-		for (i = 0; i < LENGTH(vislabels); i++)
-			len += snprintf(opts + len, sizeof opts - len, "%s%s\n", vislabels[i],
-				(int)i == visibility ? " ✓" : "");
-		snprintf(prompt, sizeof prompt, "Dock:");
-	} else {
-		if (it->entry)
-			len += snprintf(opts + len, sizeof opts - len, "%s\n",
-				it->pinned ? "Remove from Dock" : "Keep in Dock");
-		if (it->entry)
-			len += snprintf(opts + len, sizeof opts - len, "New Window\n");
-		if (it->nwins)
-			len += snprintf(opts + len, sizeof opts - len, "Quit\n");
+	if (it && it->entry)
+		len += snprintf(opts + len, sizeof opts - len, "%s\n",
+			it->pinned ? "Remove from Dock" : "Keep in Dock");
+	if (it && it->entry)
+		len += snprintf(opts + len, sizeof opts - len, "New Window\n");
+	if (it && it->nwins)
+		len += snprintf(opts + len, sizeof opts - len, "Quit\n");
+	len += snprintf(opts + len, sizeof opts - len, "%s\n", SETTINGSROW);
+	if (it)
 		snprintf(prompt, sizeof prompt, "%s:", it->entry ? it->entry->name : it->key + 3);
-	}
-	if (!len || pipe2(in, O_CLOEXEC) || pipe2(out, O_CLOEXEC))
+	else
+		snprintf(prompt, sizeof prompt, "Dock:");
+	if (pipe2(in, O_CLOEXEC) || pipe2(out, O_CLOEXEC))
 		return;
 	for (i = 0; menucmd[i]; i++)
 		argv[i] = menucmd[i];
@@ -1340,7 +1473,6 @@ openmenu(int slotno)
 	if (write(in[1], opts, len) < 0) {}
 	close(in[1]);
 	menu.fd = out[0];
-	menu.apps = !it;
 	free(menu.key);
 	menu.key = it ? xstrdup(it->key) : NULL;
 	menu.len = 0;
@@ -1350,22 +1482,11 @@ openmenu(int slotno)
 static void
 menuchose(char *choice)
 {
-	char *mark;
-	unsigned int i;
 	int j;
 	Item *it;
 
-	if ((mark = strstr(choice, " ✓")))
-		*mark = '\0';
-	if (menu.apps) {
-		for (i = 0; i < LENGTH(vislabels); i++)
-			if (!strcmp(choice, vislabels[i])) {
-				char text[32];
-				snprintf(text, sizeof text, "%s\n", visnames[i]);
-				writefile("visibility", text);
-				visibility = i;
-				needupdate = 1;
-			}
+	if (!strcmp(choice, SETTINGSROW)) {
+		opensettings();
 		return;
 	}
 	if (!menu.key || !(it = finditem(menu.key)))
@@ -1399,6 +1520,63 @@ readmenu(void)
 	menu.buf[strcspn(menu.buf, "\n")] = '\0';
 	if (*menu.buf)
 		menuchose(menu.buf);
+	needupdate = 1;
+	if (autohide && revealed)
+		hidedeadline = now() + hidedelay;
+}
+
+/* The settings panel (devos-dock-settings, beside the dock's own binary),
+ * opened from the right button's menu, in the middle of the screen where
+ * the menu was. The dock stays out while it's open: the panel holds a
+ * pipe's end, which closes with it. */
+static void
+opensettings(void)
+{
+	char path[PATH_MAX], *slash;
+	int p[2];
+	ssize_t n;
+
+	if (settings.fd >= 0) {
+		kill(settings.pid, SIGTERM);
+		return;
+	}
+	if ((n = readlink("/proc/self/exe", path, sizeof path - 32)) <= 0)
+		return;
+	path[n] = '\0';
+	if (!(slash = strrchr(path, '/')))
+		return;
+	strcpy(slash + 1, "devos-dock-settings");
+	if (pipe2(p, O_CLOEXEC))
+		return;
+	if ((settings.pid = fork()) == 0) {
+		signal(SIGCHLD, SIG_DFL);
+		if (p[1] == 3)
+			fcntl(3, F_SETFD, 0);
+		else
+			dup2(p[1], 3);
+		execl(path, path, (char *)NULL);
+		_exit(127);
+	}
+	close(p[1]);
+	if (settings.pid < 0) {
+		close(p[0]);
+		settings.pid = 0;
+		return;
+	}
+	settings.fd = p[0];
+	needupdate = 1;
+}
+
+static void
+readsettings(void)
+{
+	char buf[64];
+
+	if (read(settings.fd, buf, sizeof buf) > 0)
+		return;
+	close(settings.fd);
+	settings.fd = -1;
+	settings.pid = 0;
 	needupdate = 1;
 	if (autohide && revealed)
 		hidedeadline = now() + hidedelay;
@@ -1461,6 +1639,24 @@ slotx(int i)
 }
 
 static void present(int only);
+
+/* Sets cr up to draw an icon iconsize square at 0,0 in the slot drawn at x
+ * along the strip, scaled by s from its side nearest the screen edge, so it
+ * grows away from it: upright, whichever edge the dock is on. */
+static void
+iconat(cairo_t *cr, double x, double s)
+{
+	double ax, ay;
+
+	tophys(x + iconsize / 2.0, iconinset + iconsize, &ax, &ay);
+	cairo_translate(cr, ax, ay);
+	cairo_scale(cr, s, s);
+	switch (position) {
+	case PosLeft:  cairo_translate(cr, 0, -iconsize / 2.0); break;
+	case PosRight: cairo_translate(cr, -iconsize, -iconsize / 2.0); break;
+	default:       cairo_translate(cr, -iconsize / 2.0, -iconsize);
+	}
+}
 
 /* Whether any of an app's windows says it is playing. */
 static int
@@ -1525,8 +1721,8 @@ drawring(cairo_t *cr, double t)
 static void
 draw(void)
 {
-	int w = dockw(), h = dockh(), i, x;
-	double s, alpha, t = now();
+	int i, x;
+	double s, alpha, t = now(), rx, ry, rw, rh;
 	cairo_surface_t *img;
 	Icon *icon;
 	cairo_t *cr;
@@ -1535,15 +1731,28 @@ draw(void)
 	if (!dockmapped)
 		return;
 	/* under dwl at the dock surface's scale, so it copies pixel for pixel */
-	img = dv_scaledimage(CAIRO_FORMAT_ARGB32, w, h, wl && dsurf ? dv_wscale(dsurf) : 1);
+	img = dv_scaledimage(CAIRO_FORMAT_ARGB32, imgw(), imgh(), wl && dsurf ? dv_wscale(dsurf) : 1);
 	cr = cairo_create(img);
 	if (!composited) {
 		cairo_set_source_rgb(cr, theme.bg[0], theme.bg[1], theme.bg[2]);
 		cairo_paint(cr);
 	}
-	dv_roundrect(cr, 0, shelfinset, w, slot() - 2 * shelfinset, round(slot() * 0.2));
-	cairo_set_source_rgba(cr, theme.bg[0], theme.bg[1], theme.bg[2], composited ? shelfalpha : 1);
-	cairo_fill(cr);
+	/* the shelf: see-through (glass), opaque with a faint edge (solid), or
+	 * none (minimal) */
+	if (style != StyleMinimal) {
+		physrect(0, shelfinset, dockw(), slot() - 2 * shelfinset, &rx, &ry, &rw, &rh);
+		dv_roundrect(cr, rx, ry, rw, rh, round(slot() * 0.2));
+		cairo_set_source_rgba(cr, theme.bg[0], theme.bg[1], theme.bg[2],
+			composited && style == StyleGlass ? shelfalpha : 1);
+		cairo_fill_preserve(cr);
+		cairo_new_path(cr);
+		if (style == StyleSolid) {
+			dv_roundrect(cr, rx + 0.5, ry + 0.5, rw - 1, rh - 1, round(slot() * 0.2) - 0.5);
+			cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], solidedge);
+			cairo_set_line_width(cr, 1);
+			cairo_stroke(cr);
+		}
+	}
 
 	for (int pass = 0; pass < 2; pass++)
 	for (i = 0; i < nslots(); i++) {
@@ -1554,10 +1763,7 @@ draw(void)
 			continue;
 		s = hoverscales[i];
 		cairo_save(cr);
-		/* grows from the bottom of the icon, away from the screen edge */
-		cairo_translate(cr, x + iconsize / 2.0, iconinset + iconsize);
-		cairo_scale(cr, s, s);
-		cairo_translate(cr, -iconsize / 2.0, -iconsize);
+		iconat(cr, x, s);
 		if (i == MissionSlot) {
 			drawmission(cr);
 		} else if (i == AppsSlot) {
@@ -1598,8 +1804,8 @@ draw(void)
 static void
 present(int only)
 {
-	int w = dockw(), h = dockh(), i, x, sx, sw2;
-	double t = now(), s;
+	int w = imgw(), h = imgh(), i, x;
+	double t = now(), rx, ry, rw, rh;
 	cairo_surface_t *win, *sq;
 	cairo_t *cr, *sc;
 
@@ -1626,22 +1832,19 @@ present(int only)
 			continue;
 		/* drawn in memory, the slot and the room a hovered icon grows into,
 		 * then sent as one square */
-		sx = x - iconinset;
-		sw2 = iconsize + 2 * iconinset;
-		sq = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, sw2, h);
+		physrect(x - iconinset, 0, iconsize + 2 * iconinset, dockh(), &rx, &ry, &rw, &rh);
+		sq = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, (int)rw, (int)rh);
 		sc = cairo_create(sq);
 		cairo_set_operator(sc, CAIRO_OPERATOR_SOURCE);
-		cairo_set_source_surface(sc, dockimg, -sx, 0);
+		cairo_set_source_surface(sc, dockimg, -rx, -ry);
 		cairo_paint(sc);
 		cairo_set_operator(sc, CAIRO_OPERATOR_OVER);
-		s = hoverscales[i];
-		cairo_translate(sc, iconinset + iconsize / 2.0, iconinset + iconsize);
-		cairo_scale(sc, s, s);
-		cairo_translate(sc, -iconsize / 2.0, -iconsize);
+		cairo_translate(sc, -rx, -ry);
+		iconat(sc, x, hoverscales[i]);
 		drawring(sc, t);
 		cairo_destroy(sc);
-		cairo_set_source_surface(cr, sq, sx, 0);
-		cairo_rectangle(cr, sx, 0, sw2, h);
+		cairo_set_source_surface(cr, sq, rx, ry);
+		cairo_rectangle(cr, rx, ry, rw, rh);
 		cairo_fill(cr);
 		cairo_surface_destroy(sq);
 	}
@@ -1667,7 +1870,7 @@ static void wplace(void);
 static void
 placedock(void)
 {
-	int w = dockw(), h = dockh(), y = sh - h + (int)round(tuck);
+	int h = dockh(), x, y, pw, ph;
 
 	if (wl) {
 		if ((tuck < h - 0.5) != dockmapped) {
@@ -1684,7 +1887,8 @@ placedock(void)
 		}
 		return;
 	}
-	XMoveResizeWindow(dpy, dockwin, (sw - w) / 2, y, w, h);
+	edgerect(dockw(), h, (int)round(tuck), sw, sh, &x, &y, &pw, &ph);
+	XMoveResizeWindow(dpy, dockwin, x, y, pw, ph);
 	if (!dockmapped) {
 		XMapRaised(dpy, dockwin);
 		dockmapped = 1;
@@ -1692,18 +1896,17 @@ placedock(void)
 	}
 }
 
-/* The pointer's way in. Away, it is a strip along the bottom edge, running
- * past both ends of the dock; out, it reaches around the dock by half a slot,
- * so a pointer straying just off the icons does not send it away. */
+/* The pointer's way in, on a screen scrw by scrh. Away, it is a strip along
+ * the dock's edge, running past both ends of the dock; out, it reaches
+ * around the dock by half a slot, so a pointer straying just off the icons
+ * does not send it away. */
 static void
-zonerect(int big, int *x, int *y, int *w, int *h)
+zonerect(int big, int scrw, int scrh, int *x, int *y, int *w, int *h)
 {
 	int margin = (slot() + edgegap + 1) / 2;
 
-	*w = dockslots() * slot() + 2 * margin;
-	*h = big ? edgegap + slot() + margin : (edgegap + 2) * 2;
-	*x = (sw - *w) / 2;
-	*y = sh - *h;
+	edgerect(dockslots() * slot() + 2 * margin, big ? edgegap + slot() + margin : (edgegap + 2) * 2, 0,
+		scrw, scrh, x, y, w, h);
 }
 
 static void
@@ -1724,7 +1927,7 @@ placezone(void)
 		return;
 	}
 	zonebig = shown;
-	zonerect(zonebig, &x, &y, &w, &h);
+	zonerect(zonebig, sw, sh, &x, &y, &w, &h);
 	XMoveResizeWindow(dpy, zonewin, x, y, w, h);
 	if (!zonemapped) {
 		XMapWindow(dpy, zonewin);
@@ -1744,7 +1947,7 @@ pointerinzone(void)
 		return wpx >= 0;
 	if (!XQueryPointer(dpy, root, &r, &c, &rx, &ry, &wx, &wy, &mask))
 		return 0;
-	zonerect(1, &x, &y, &w, &h);
+	zonerect(1, sw, sh, &x, &y, &w, &h);
 	return rx >= x && rx < x + w && ry >= y && ry < y + h;
 }
 
@@ -1765,11 +1968,35 @@ settuck(double to, int animate)
 	tuckdur = to > tuck ? hidetime : showtime;
 }
 
+/* The icons at the size asked for, or as large as lets every slot fit
+ * along the dock's edge (clear of the bar on the left and right). */
+static void
+fiticons(void)
+{
+	int len = vertical() ? sh - 2 * (dv_px(26) + edgegap) : sw - 2 * edgegap;
+	int n = nslots() + (griddrag != NULL), size = wantsize;
+
+	if (sw > 0 && sh > 0)
+		while (size > 16 && n * (size + 2 * iconinset) + 2 * shelfpast > len)
+			size--;
+	if (size == iconsize)
+		return;
+	iconsize = size;
+	forgeticons();
+	if (ringimg) {
+		cairo_surface_destroy(ringimg);
+		ringimg = NULL;
+	}
+	needdraw = 1;
+}
+
 /* Works out whether the dock is out, from the windows on the tag in view. */
 static void
 update(void)
 {
 	int i, animate;
+
+	fiticons();
 
 	if (wl) {
 		composited = 1; /* the compositor blends it */
@@ -1789,7 +2016,7 @@ update(void)
 	autohide = !fullscreen && (visibility == VisHidden || (visibility == VisAuto && occupied));
 	if (!autohide)
 		revealed = 0;
-	shown = griddrag || (!fullscreen && (!autohide || revealed || menu.pid || dragkey));
+	shown = griddrag || (!fullscreen && (!autohide || revealed || menu.pid || settings.fd >= 0 || dragkey));
 
 	/* It slides only on the tag it was already on: one arriving with a switch
 	 * of tag is where it belongs at once. */
@@ -2438,10 +2665,12 @@ menuact(int row)
 static void
 dockincoming(double x, double y)
 {
-	int n = kept(), base = (FIXED + n) * slot() + 2 * shelfpast, left = (sw - base) / 2, to = -1;
+	int n = kept(), base = (FIXED + n) * slot() + 2 * shelfpast, left = ((vertical() ? sh : sw) - base) / 2, to = -1;
+	double a = vertical() ? y : x; /* along the dock's edge, and how far from it */
+	double off = position == PosLeft ? x : position == PosRight ? sw - x : sh - y;
 
-	if (y >= sh - dockh() - slot() / 2 && x >= left - slot() && x < left + base + slot()) {
-		to = (int)floor((x - left - shelfpast - FIXED * slot()) / slot() + 0.5);
+	if (off <= dockh() + slot() / 2 && a >= left - slot() && a < left + base + slot()) {
+		to = (int)floor((a - left - shelfpast - FIXED * slot()) / slot() + 0.5);
 		to = to < 0 ? 0 : to > n ? n : to;
 	}
 	if (to != incoming) {
@@ -2783,18 +3012,13 @@ click(int s, unsigned int button)
 {
 	Item *it;
 
-	if (s == MissionSlot) {
-		if (button == Button1)
+	if (s == MissionSlot || s == AppsSlot) {
+		if (button == Button1 && s == MissionSlot)
 			spawn(missioncmd);
-		else if (button == Button3)
-			openmenu(s);
-		return;
-	}
-	if (s == AppsSlot) {
-		if (button == Button1)
+		else if (button == Button1)
 			showgrid();
 		else if (button == Button3)
-			openmenu(s);
+			openmenu(-1);
 		return;
 	}
 	it = &items[s - FIXED];
@@ -2864,10 +3088,25 @@ drop(void)
 		hidedeadline = now() + hidedelay;
 }
 
+/* The button coming up at u, v along the strip: a click on a slot, the
+ * dock's menu from the right button on the shelf's ends, or a drop. */
+static void
+release(int u, int v, unsigned int button)
+{
+	if (dragkey)
+		drop();
+	else if (!dragged && pressed >= 0 && pressed == slotat(u, v))
+		click(pressed, button);
+	else if (!dragged && pressed < 0 && button == Button3 && pressbutton == Button3
+		&& pressx >= 0 && pressx < dockw() && pressy >= 0 && pressy < dockh())
+		openmenu(-1); /* the shelf's ends: the dock's own menu */
+	pressed = -1;
+}
+
 static void
 handle(XEvent *ev)
 {
-	int i;
+	int i, u, v;
 
 	if (ev->xany.window == gridwin && ev->type != PropertyNotify) {
 		gridhandle(ev);
@@ -2892,8 +3131,10 @@ handle(XEvent *ev)
 			revealed = 1;
 			needupdate = 1;
 		}
-		if (ev->xcrossing.window == dockwin)
-			sethover(slotat(ev->xcrossing.x, ev->xcrossing.y));
+		if (ev->xcrossing.window == dockwin) {
+			tostrip(ev->xcrossing.x, ev->xcrossing.y, &u, &v);
+			sethover(slotat(u, v));
+		}
 		break;
 	case LeaveNotify:
 		if (dragkey)
@@ -2904,23 +3145,22 @@ handle(XEvent *ev)
 			hidedeadline = now() + hidedelay;
 		break;
 	case MotionNotify:
-		if (drag(ev->xmotion.x, ev->xmotion.y, ev->xmotion.state))
+		tostrip(ev->xmotion.x, ev->xmotion.y, &u, &v);
+		if (drag(u, v, ev->xmotion.state))
 			break;
-		sethover(slotat(ev->xmotion.x, ev->xmotion.y));
+		sethover(slotat(u, v));
 		break;
 	case ButtonPress:
-		pressed = slotat(ev->xbutton.x, ev->xbutton.y);
+		tostrip(ev->xbutton.x, ev->xbutton.y, &u, &v);
+		pressed = slotat(u, v);
 		pressbutton = ev->xbutton.button;
-		pressx = ev->xbutton.x;
-		pressy = ev->xbutton.y;
+		pressx = u;
+		pressy = v;
 		dragged = 0;
 		break;
 	case ButtonRelease:
-		if (dragkey)
-			drop();
-		else if (!dragged && pressed >= 0 && pressed == slotat(ev->xbutton.x, ev->xbutton.y))
-			click(pressed, ev->xbutton.button);
-		pressed = -1;
+		tostrip(ev->xbutton.x, ev->xbutton.y, &u, &v);
+		release(u, v, ev->xbutton.button);
 		break;
 	case ConfigureNotify:
 		if (ev->xconfigure.window == root) {
@@ -3048,7 +3288,7 @@ tick(void)
 	}
 	if (hidedeadline && t >= hidedeadline) {
 		hidedeadline = 0;
-		if (revealed && !menu.pid && !dragkey && !pointerinzone()) {
+		if (revealed && !menu.pid && settings.fd < 0 && !dragkey && !pointerinzone()) {
 			revealed = 0;
 			needupdate = 1;
 		}
@@ -3142,13 +3382,13 @@ commonsetup(void)
 
 	for (i = 0; i <= MAXITEMS; i++)
 		hoverscales[i] = 1;
-	tuck = tuckto = dockh();
 	dv_themedefaults(&theme);
 	loadcolors();
 	setupappdirs();
 	setupicons();
 	scanentries();
 	loadconfig();
+	tuck = tuckto = dockh();
 	/* The defaults go out to the file, so the app grid can keep an app in
 	 * the dock or take one out by editing it. */
 	if (nopinsfile)
@@ -3157,10 +3397,19 @@ commonsetup(void)
 
 /* ---------------------------------------------------------------- Wayland */
 
-/* Where the dock is drawn in its surface: at the bottom, centred, down by
- * its slide. */
-static int wdockx(void) { return (dsw - dockw()) / 2; }
-static int wdocky(void) { return dsh - dockh() + (int)round(tuck); }
+/* Where the dock is drawn in its surface: against its edge, centred, out
+ * past it by its slide. */
+static void
+wdockrect(int *x, int *y, int *w, int *h)
+{
+	edgerect(dockw(), dockh(), (int)round(tuck), dsw, dsh, x, y, w, h);
+}
+static int wdockx(void) { int x, y, w, h; wdockrect(&x, &y, &w, &h); return x; }
+static int wdocky(void) { int x, y, w, h; wdockrect(&x, &y, &w, &h); return y; }
+static int wanchor(void)
+{
+	return position == PosLeft ? DV_WANCHORLEFT : position == PosRight ? DV_WANCHORRIGHT : DV_WANCHORBOTTOM;
+}
 
 /* The surface's size (the big zone's, which holds the dock) and its input
  * region: the dock while it shows, and the zone, big while the dock is out
@@ -3173,18 +3422,22 @@ wplace(void)
 
 	if (!dsurf)
 		return;
-	zonerect(1, &x, &y, &w, &h);
+	zonerect(1, sw, sh, &x, &y, &w, &h);
 	if (w != wantw || h != wanth) {
 		wantw = w, wanth = h;
 		dv_wsize(dsurf, w, h);
 		wnregion = -1;
 	}
-	if (dsw && dockmapped) {
-		rect[n++] = wdockx(), rect[n++] = wdocky(), rect[n++] = dockw(), rect[n++] = dsh - wdocky();
+	if (dsw && dockmapped) { /* the part of it on the surface */
+		int x0, y0, x1, y1;
+		wdockrect(&zx, &zy, &zw, &zh);
+		x0 = zx < 0 ? 0 : zx, y0 = zy < 0 ? 0 : zy;
+		x1 = zx + zw > dsw ? dsw : zx + zw, y1 = zy + zh > dsh ? dsh : zy + zh;
+		rect[n++] = x0, rect[n++] = y0, rect[n++] = x1 - x0, rect[n++] = y1 - y0;
 	}
 	if (dsw && autohide) {
-		zonerect(zonebig, &zx, &zy, &zw, &zh);
-		rect[n++] = (dsw - zw) / 2, rect[n++] = dsh - zh, rect[n++] = zw, rect[n++] = zh;
+		zonerect(zonebig, dsw, dsh, &zx, &zy, &zw, &zh);
+		rect[n++] = zx, rect[n++] = zy, rect[n++] = zw, rect[n++] = zh;
 	}
 	if (n / 4 != wnregion || memcmp(rect, wregionset, n * sizeof *rect)) {
 		memcpy(wregionset, rect, n * sizeof *rect);
@@ -3289,7 +3542,7 @@ wreadrequests(void)
 static void
 winput(const DvWinput *e, void *data)
 {
-	double x, y;
+	int x, y;
 	unsigned int mask = e->button >= 1 && e->button <= 5 ? Button1Mask << (e->button - 1) : 0;
 
 	if (gsurf && (e->type == DV_WKEY || e->surface == gsurf)) {
@@ -3314,7 +3567,7 @@ winput(const DvWinput *e, void *data)
 	}
 	if (!dsurf || e->surface != dsurf)
 		return;
-	x = e->x - wdockx(), y = e->y - wdocky();
+	tostrip((int)floor(e->x) - wdockx(), (int)floor(e->y) - wdocky(), &x, &y);
 	switch (e->type) {
 	case DV_WENTER:
 		wpx = (int)e->x, wpy = (int)e->y;
@@ -3323,7 +3576,7 @@ winput(const DvWinput *e, void *data)
 			revealed = 1;
 			needupdate = 1;
 		}
-		sethover(slotat((int)x, (int)y));
+		sethover(slotat(x, y));
 		break;
 	case DV_WLEAVE:
 		wpx = wpy = -1;
@@ -3343,15 +3596,15 @@ winput(const DvWinput *e, void *data)
 			revealed = 1;
 			needupdate = 1;
 		}
-		if (drag((int)x, (int)y, wbuttons))
+		if (drag(x, y, wbuttons))
 			break;
-		sethover(slotat((int)x, (int)y));
+		sethover(slotat(x, y));
 		break;
 	case DV_WPRESS:
 		if (e->button > Button3)
 			break; /* the wheel: nothing in the dock */
 		wbuttons |= mask;
-		pressed = slotat((int)x, (int)y);
+		pressed = slotat(x, y);
 		pressbutton = e->button;
 		pressx = x;
 		pressy = y;
@@ -3359,11 +3612,7 @@ winput(const DvWinput *e, void *data)
 		break;
 	case DV_WRELEASE:
 		wbuttons &= ~mask;
-		if (dragkey)
-			drop();
-		else if (!dragged && pressed >= 0 && pressed == slotat((int)x, (int)y))
-			click(pressed, e->button);
-		pressed = -1;
+		release(x, y, e->button);
 		break;
 	}
 }
@@ -3427,7 +3676,7 @@ frame(void)
 /* The config folder, the app folders, a menu's answer, the versions, and
  * under Wayland the theme. */
 static void
-readfds(int ino, int confwd, int inoready, int menuready, int vscanready)
+readfds(int ino, int confwd, int inoready, int menuready, int vscanready, int settingsready)
 {
 	char buf[4096];
 
@@ -3453,6 +3702,8 @@ readfds(int ino, int confwd, int inoready, int menuready, int vscanready)
 		readmenu();
 	if (vscanready)
 		readversions();
+	if (settingsready)
+		readsettings();
 }
 
 static int
@@ -3461,7 +3712,7 @@ wmain(int argc)
 	const char *home = getenv("HOME");
 	char path[PATH_MAX];
 	int ino, confwd, i, lockfd, ow[4], oh[4];
-	struct pollfd pfd[5];
+	struct pollfd pfd[6];
 	double wake;
 
 	if (argc >= 2)
@@ -3484,7 +3735,7 @@ wmain(int argc)
 	reqfd = dv_runfifo("dock-request");
 	runfd = dv_runwatch();
 	wreadstate();
-	dsurf = dv_wlayer(wl, DV_WTOP, DV_WANCHORBOTTOM, 1, 1, "devos-dock", wdockconfigure, NULL);
+	dsurf = dv_wlayer(wl, DV_WTOP, wanchor(), 1, 1, "devos-dock", wdockconfigure, NULL);
 	dv_wcursor(dsurf, DV_WCURSORHAND);
 	wplace();
 	dv_wcommit(dsurf);
@@ -3499,7 +3750,7 @@ wmain(int argc)
 
 	for (;;) {
 		if (!dsurf && !gridopen) { /* after its output went away */
-			dsurf = dv_wlayer(wl, DV_WTOP, DV_WANCHORBOTTOM, 1, 1, "devos-dock", wdockconfigure, NULL);
+			dsurf = dv_wlayer(wl, DV_WTOP, wanchor(), 1, 1, "devos-dock", wdockconfigure, NULL);
 			dv_wcursor(dsurf, DV_WCURSORHAND);
 			wantw = wanth = 0;
 			wplace();
@@ -3513,11 +3764,13 @@ wmain(int argc)
 		pfd[2] = (struct pollfd){ vscan.fd, POLLIN, 0 };
 		pfd[3] = (struct pollfd){ runfd, POLLIN, 0 };
 		pfd[4] = (struct pollfd){ reqfd, POLLIN, 0 };
-		if (dv_wpoll(wl, pfd, 5, wake < 0 ? -1 : (int)ceil(wake)) < 0)
+		pfd[5] = (struct pollfd){ settings.fd, POLLIN, 0 };
+		if (dv_wpoll(wl, pfd, 6, wake < 0 ? -1 : (int)ceil(wake)) < 0)
 			return 1; /* the compositor is gone */
 		/* a pipe's end comes as POLLHUP, which select counts as readable */
 		readfds(ino, confwd, pfd[0].revents & POLLIN, menu.fd >= 0 && pfd[1].revents & (POLLIN | POLLHUP | POLLERR),
-			vscan.fd >= 0 && pfd[2].revents & (POLLIN | POLLHUP | POLLERR));
+			vscan.fd >= 0 && pfd[2].revents & (POLLIN | POLLHUP | POLLERR),
+			settings.fd >= 0 && pfd[5].revents & (POLLIN | POLLHUP | POLLERR));
 		if (runfd >= 0 && pfd[3].revents & POLLIN && dv_runchanged(runfd, "bar"))
 			wreadstate();
 		if (reqfd >= 0 && pfd[4].revents & POLLIN)
@@ -3582,6 +3835,10 @@ main(int argc, char *argv[])
 			FD_SET(vscan.fd, &fds);
 			maxfd = maxfd > vscan.fd ? maxfd : vscan.fd;
 		}
+		if (settings.fd >= 0) {
+			FD_SET(settings.fd, &fds);
+			maxfd = maxfd > settings.fd ? maxfd : settings.fd;
+		}
 		/* Drawing reads replies, and with them any events that came first:
 		 * those wait in Xlib's queue, not on the socket, and select would
 		 * sleep past them (a screen resize then landed a change late). */
@@ -3596,6 +3853,7 @@ main(int argc, char *argv[])
 		if (select(maxfd + 1, &fds, NULL, NULL, wake < 0 ? NULL : &tv) < 0)
 			continue;
 		readfds(ino, confwd, FD_ISSET(ino, &fds), menu.fd >= 0 && FD_ISSET(menu.fd, &fds),
-			vscan.fd >= 0 && FD_ISSET(vscan.fd, &fds));
+			vscan.fd >= 0 && FD_ISSET(vscan.fd, &fds),
+			settings.fd >= 0 && FD_ISSET(settings.fd, &fds));
 	}
 }

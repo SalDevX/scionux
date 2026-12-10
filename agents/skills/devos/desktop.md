@@ -41,6 +41,13 @@ after they log out and back in. Their sizes and colours are the library's
 ## The dock and the app grid
 
 - Pins: `~/.config/devos/dock/pins`, one desktop file name a line, in order.
+  Where it sits: `~/.config/devos/dock/position`, `bottom` (the default),
+  `left` or `right`. Its icons' size in px: `size` beside it (24 to 64,
+  default 36; drawn smaller when the dock wouldn't fit along its edge).
+  Its look: `style` (`glass`, `solid`, `minimal`) and `icons` (`mono`,
+  `colour`).
+  The settings panel (`dock/devos-dock-settings`, Dock Settings… at the
+  end of the dock's right-button menu) writes all five.
   When it shows: `~/.config/devos/dock/visibility`, one of `always`,
   `first-app` (the default: out on an empty workspace, hidden once a window is
   there) or `hidden`. The dock picks up edits to either at once. The user can
