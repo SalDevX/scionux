@@ -1,6 +1,6 @@
 # Rename: DevOS → Scionux
 
-**Status: phase 1 done** (2026-12-11) in `~/dev/scionux-session`, branch `rename-scionux`, tag `pre-rename` before it; `docs/CHANGELOG.md` has how it was checked. The running session still runs from `~/dev/devos-calamary`. Phases 2 to 5 not started.
+**Status: phase 1 done** (2026-12-11) in `~/dev/scionux-session`, branch `rename-scionux`, tag `pre-rename` before it; `docs/CHANGELOG.md` has how it was checked. The running session still runs from `~/dev/devos-calamary`. Phase 2 written and tested on an invented home; it runs at the first login from the new folder. Phases 3 to 5 not started.
 
 ## Why
 
@@ -46,8 +46,21 @@ What was checked on 2026-12-10:
 
 ### Phase 2: state
 
-- Extend `session/devos-migrate-state` (it already moves state from old paths once, at login) to move `~/.config`, `~/.cache` and `~/.local/state` from `devos` to `scionux`.
-- Leave a link at each old path for one release.
+**Written 2026-12-11** in `session/sxn-migrate-state`, which both logins run first. Every step is safe at every login, since the old session, if used in between, writes some things again under the old names. What it does, beyond moving the four folders and linking the old names to them: `theme.name`, `alacritty.toml`, foot's include and the fuzzel and swaylock links; the account registries' paths and the dispatchers; the dock's pins; the four desktop files `sxn-dock` writes (removed, it writes them again), web apps (renamed, `X-Scionux-WebApp`, `Exec` on the new script, a fetched icon renamed) and games; the skills' old links. Tested on an invented home shaped like the real one: everything moved and rewritten, a second run changing nothing, the old session's writes put right by the next run, the user's own files left alone. Not run on the real home: that happens at the switch.
+
+The user's own files, changed by hand with their approval (2026-12-11): `~/.config/picom.conf` (shared with Xfce) has the four `sxn-` window classes beside the `devos-` ones in `fade-exclude`; the mpv script `~/.config/mpv/scripts/devos-playing.lua` sets `_SXN_PLAYING` and `_DEVOS_PLAYING` (one `xprop` call each: it takes one `-set` a call), checked with a test pattern in Xephyr, playing and paused. Phase 5 can drop the old names from both.
+
+The links at the old paths stay as long as the Xfce session reads them (`~/.config/devos/display.sh`, `panel-dynamic.sh`), so phase 5 waits for Xfce's own rename.
+
+### The switch (between phases 2 and 3)
+
+1. In the new folder: clone Folio, llama.cpp and whisper.cpp from the old folder's copies (nothing downloaded) and build them (`make folio`, `make ai`); CMake builds hold absolute paths, so they aren't copied.
+2. `sudo session/install.sh` from the new folder: the login screen gets "dwm (Scionux)" and dwl from the new folder, and loses the old entry.
+3. Log out and log in to "dwm (Scionux)": the migration runs.
+4. Copy the coding agent's memory for this project (`~/.claude/projects/` keys it by the folder's path).
+5. Once settled: the old folder's worktree can be removed and the branch merged; the old folder stays until then as the fallback.
+
+
 - What else carries the old name outside the repository (found in phase 1):
   - `theme.name` holding `devos` (now `scionux`), and the current theme link, which points into the old folder's `themes/devos`.
   - The dock's pins: `devos-terminal.desktop`, `devos-files.desktop` and the others are now `sxn-…`.

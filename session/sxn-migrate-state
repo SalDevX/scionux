@@ -1,14 +1,19 @@
 #!/bin/bash
-# Moves what Scionux kept in folders named after another project into its own,
-# once, at login: the agents' usage records and accounts (state), the usage
-# collectors' cache, and the key providers' settings (config). Each login
-# runs it before anything reads them; a second run finds nothing to move.
+# Moves state kept under older names into Scionux's own, at login, before
+# anything reads it: everything kept under DevOS, the project's name until
+# 2026-12-11 (docs/RENAME.md), and before that the agents' records, cache
+# and settings kept in folders named after another project. Each step is
+# safe to run at every login: a second run finds nothing to do, and what the
+# old session writes again under the old names, if it's used in between, is
+# moved again.
 #   sxn-migrate-state
 
 state=${XDG_STATE_HOME:-$HOME/.local/state}
 cache=${XDG_CACHE_HOME:-$HOME/.cache}
 config=${XDG_CONFIG_HOME:-$HOME/.config}
-root="$(dirname "$(readlink -f "$0")")/.."
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+apps=$data/applications
+root="$(readlink -f "$(dirname "$(readlink -f "$0")")/..")"
 
 # move <from> <to>: only when there's something to move and nothing in the way
 move() {
@@ -38,6 +43,81 @@ merge() {
   rmdir "$1" 2>/dev/null
   return 0
 }
+
+# DevOS to Scionux. Each folder moves whole (or merges, when the new one
+# exists), and the old name stays as a link for what still reads it there:
+# the Xfce session's display script, foot's include, the old session.
+for base in "$config" "$state" "$cache" "$data"; do
+  [[ -L $base/devos ]] || merge "$base/devos" "$base/scionux"
+  if [[ ! -e $base/devos && ! -L $base/devos && -d $base/scionux ]]; then
+    ln -s scionux "$base/devos"
+  fi
+done
+
+# The theme that was Scionux's own under the old name; sxn-theme restore,
+# later in the login, renders it and links it again.
+if [[ $(cat "$state/scionux/theme.name" 2>/dev/null) == devos ]]; then
+  echo scionux >"$state/scionux/theme.name"
+fi
+# What sxn-theme wrote once, naming the state folder by its full path.
+[[ -f $state/scionux/alacritty.toml ]] && sed -i "s|$state/devos/|$state/scionux/|g" "$state/scionux/alacritty.toml"
+[[ -f $HOME/.config/foot/foot.ini ]] && sed -i "s|^include=$state/devos/|include=$state/scionux/|" "$HOME/.config/foot/foot.ini"
+for link in "$HOME/.config/fuzzel/fuzzel.ini" "$HOME/.config/swaylock/config"; do
+  target=$(readlink "$link")
+  [[ $target == "$state/devos/"* ]] && ln -sfn "$state/scionux/${target#"$state/devos/"}" "$link"
+done
+
+# The agents: the registries' homes by full path, and the dispatchers, which
+# run the account tool by its old name.
+for registry in "$state/scionux/agents/accounts"/*.json; do
+  [[ -f $registry ]] && sed -i "s|$state/devos/agents/|$state/scionux/agents/|g" "$registry"
+done
+for dispatcher in "$state/scionux/agent-accounts/bin"/*; do
+  [[ -f $dispatcher ]] && sed -i 's/^exec devos-agent-account /exec sxn-agent-account /' "$dispatcher"
+done
+
+# The dock's pins name the desktop files below.
+[[ -f $config/scionux/dock/pins ]] && sed -i 's/^devos-/sxn-/' "$config/scionux/dock/pins"
+
+# Desktop files. The four sxn-dock writes at every start are removed (it
+# writes them again under the new name); web apps and games are renamed and
+# pointed at the new scripts, a web app's fetched icon with it. Anything
+# else named so is left alone.
+shopt -s nullglob
+for file in "$apps"/devos-*.desktop; do
+  name=${file##*/}
+  case $name in
+    devos-files.desktop | devos-terminal.desktop | devos-agent.desktop | devos-calc.desktop)
+      grep -q '^Exec=devos-' "$file" && rm -f "$file"
+      continue
+      ;;
+    devos-webapp-*.desktop)
+      sed -i -e 's|^X-DevOS-WebApp=|X-Scionux-WebApp=|' \
+        -e "s|^Exec=\"[^\"]*/session/devos-webapp\"|Exec=\"$root/session/sxn-webapp\"|" "$file"
+      icon=$(sed -n 's/^Icon=//p' "$file")
+      if [[ $icon == */devos-webapp-*.png && -f $icon ]]; then
+        newicon=${icon%/*}/sxn-${icon##*/devos-}
+        [[ -e $newicon ]] || mv "$icon" "$newicon"
+        sed -i "s|^Icon=.*|Icon=$newicon|" "$file"
+      fi
+      ;;
+    devos-game-*.desktop)
+      sed -i 's|^Exec=devos-game |Exec=sxn-game |' "$file"
+      ;;
+    *) continue ;;
+  esac
+  [[ -e $apps/sxn-${name#devos-} ]] || mv "$file" "$apps/sxn-${name#devos-}"
+done
+shopt -u nullglob
+
+# The skills' old links, wherever sxn-agent skills links them; the linker
+# itself now only tidies links named scionux*.
+for dir in ~/.agents/skills ~/.claude/skills ~/.codex/skills ~/.pi/agent/skills \
+  ~/.gemini/config/skills ~/.hermes/skills ~/.hermes/profiles/*/skills; do
+  for link in "$dir"/devos*; do
+    [[ -L $link && $(readlink "$link") == */agents/skills/devos* ]] && rm -f "$link"
+  done
+done
 
 # The agents' records. The account registries name each account's home by
 # its full path, so those paths move with the folder.
