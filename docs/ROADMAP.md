@@ -1,6 +1,6 @@
 # Roadmap
 
-Written 2026-12-08, after eight months of DevOS and the move from dwl to dwm. It turns a long talk about the project's direction into steps, checked against what is in this folder. Update it as things land; the changelog in `CLAUDE.md` records what did.
+Written 2026-12-08, after eight months of DevOS and the move from dwl to dwm. It turns a long talk about the project's direction into steps, checked against what is in this folder. Update it as things land; `docs/CHANGELOG.md` records what did.
 
 ## What the project is
 
@@ -28,7 +28,7 @@ The desktop is already the small part. Keeping it that way, while it gains featu
 
 ## Phase 0: make it shareable (about a week)
 
-**Done 2026-12-08**, except the PKGBUILD (later) and the battery reading (needs the machine unplugged). See the changelog in `CLAUDE.md` and `docs/benchmarks.md`.
+**Done 2026-12-08**, except the PKGBUILD (later) and the battery reading (needs the machine unplugged). See `docs/CHANGELOG.md` and `docs/benchmarks.md`.
 
 Nothing here is committed yet, and a stranger couldn't build it. Before anyone else can help:
 
