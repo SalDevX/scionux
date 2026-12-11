@@ -1,6 +1,6 @@
 # Working on scionux-session
 
-Scionux is an Arch distro for Macs. This folder is its suckless session, built and run on a MacBookPro11,2 (Late 2013, Intel Iris Pro, 16 GB). `README.md` is the map of what's here and how to build it; read it first. The folder is a git repository (`main`, local only, not pushed anywhere) holding our own code. dwm, dwl, dwlb, Folio, llama.cpp and whisper.cpp are other people's repositories, cloned at the commits `upstream` pins by `tools/fetch-upstream` and ignored; our changes to dwm and dwl live in `wm/` (`dwm/config.h` and `dwl/config.h` are links into it, dwl's other changes are `wm/dwl/scionux.patch`). Commit only when the user asks.
+Scionux is an Arch distro for Macs. This folder is its suckless session, built and run on a MacBookPro11,2 (Late 2013, Intel Iris Pro, 16 GB). `README.md` is the map of what's here and how to build it; read it first. The folder is a git repository holding our own code, public on GitHub as `SalDevX/scionux` (since 2026-12-11; `origin`, its `main`). Until the rename's clean-up (`docs/RENAME.md`, phase 5) the folder is a worktree of `~/dev/devos-calamary`, on branch `rename-scionux`, which pushes to `main`: `git push origin rename-scionux:main`. Commits use GitHub's noreply address, set in the repository's config: never one from the global config, which is personal. dwm, dwl, dwlb, Folio, llama.cpp and whisper.cpp are other people's repositories, cloned at the commits `upstream` pins by `tools/fetch-upstream` and ignored; our changes to dwm and dwl live in `wm/` (`dwm/config.h` and `dwl/config.h` are links into it, dwl's other changes are `wm/dwl/scionux.patch`). Commit and push only when the user asks.
 
 ## The setup
 
@@ -15,7 +15,7 @@ Scionux is an Arch distro for Macs. This folder is its suckless session, built a
 - Long-running code reacts to events instead of polling: X properties, inotify, `pactl subscribe`, `nmcli monitor`, D-Bus signals, UPower. A timer is the last resort.
 - Ask before downloading external code. A clone the user has approved is fine.
 - Scripts are bash with `[[ ]]` and `(( ))`, two-space indents, `#!/bin/bash`.
-- Nothing personal goes in the repository: no home paths (write them as templates, as `session/*.desktop.in`), user or host names, addresses, network names or screenshots that show them. It is meant to be published.
+- Nothing personal goes in the repository: no home paths (write them as templates, as `session/*.desktop.in`), user or host names, addresses, network names or screenshots that show them. It is public: whatever is pushed is published, history included.
 - After changing dwl's `config.mk` or `dwl.c`, refresh the patch: `git -C dwl diff > wm/dwl/scionux.patch`.
 
 ## The shared library
