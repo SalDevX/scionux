@@ -55,7 +55,7 @@ The links at the old paths stay as long as the Xfce session reads them (`~/.conf
 ### The switch (between phases 2 and 3)
 
 1. In the new folder: clone Folio, llama.cpp and whisper.cpp from the old folder's copies (nothing downloaded) and build them (`make folio`, `make ai`); CMake builds hold absolute paths, so they aren't copied.
-2. `sudo session/install.sh` from the new folder: the login screen gets "dwm (Scionux)" and dwl from the new folder, and loses the old entry.
+2. `sudo session/install.sh` from the new folder: the login screen gets "dwm (Scionux)" and dwl from the new folder. The old "dwm (devos)" entry stays, running the old folder, as the fallback until phase 5.
 3. Log out and log in to "dwm (Scionux)": the migration runs.
 4. Copy the coding agent's memory for this project (`~/.claude/projects/` keys it by the folder's path).
 5. Once settled: the old folder's worktree can be removed and the branch merged; the old folder stays until then as the fallback.
@@ -97,7 +97,8 @@ Done like phase 1: a tag, a branch, the same script with its list read first. Wh
 
 ### Phase 5: clean up (after about a week of normal use)
 
-- Remove the compatibility links. Check for leftovers with `grep -ri devos`, outside the credits.
+- Remove the old login entry, `/usr/share/xsessions/devos-dwm.desktop` (the old folder's fallback), and then the old folder. First make `~/dev/scionux-session` the repository itself: today it is a worktree whose `.git` is a file pointing into `~/dev/devos-calamary/.git`, so deleting the old folder would take its history with it.
+- Remove the compatibility links, once the Xfce session no longer reads them. Check for leftovers with `grep -ri devos`, outside the credits.
 
 ## Rollback
 

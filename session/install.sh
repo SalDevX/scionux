@@ -20,5 +20,3 @@ render "$here/dwl.desktop.in" /usr/share/wayland-sessions/dwl.desktop
 # They kept the name the project had then.
 rm -f /etc/X11/xorg.conf.d/30-devos-mode.conf /etc/sddm.conf.d/devos-display.conf /usr/local/lib/devos/devos-sddm-setup
 rmdir /usr/local/lib/devos 2>/dev/null || true
-# The dwm session's entry under the project's old name (DevOS, until 2026-12-11).
-rm -f /usr/share/xsessions/devos-dwm.desktop
