@@ -14,7 +14,7 @@
 #include <string.h>
 #include <webp/decode.h>
 
-#include "devos.h"
+#include "scionux.h"
 
 struct jerr { struct jpeg_error_mgr pub; jmp_buf jump; };
 

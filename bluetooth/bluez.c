@@ -16,7 +16,7 @@
 #define ADAPTER   "org.bluez.Adapter1"
 #define DEVICE    "org.bluez.Device1"
 #define BATTERY   "org.bluez.Battery1"
-#define AGENTPATH "/org/devos/bluetooth/agent"
+#define AGENTPATH "/org/scionux/bluetooth/agent"
 
 static GDBusConnection *bus;
 static GDBusObjectManager *om;

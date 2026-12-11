@@ -1,5 +1,5 @@
 /* Invented devices for trying the panel: nothing real is read or changed.
- * DEVOS_BTDEMO picks a start: nearby (the default), off, noadapter or empty
+ * SXN_BTDEMO picks a start: nearby (the default), off, noadapter or empty
  * (on, nothing known, nothing near). Pairing the JBL shows a passkey; the
  * Old Speaker fails to connect. */
 #include <glib.h>
@@ -53,7 +53,7 @@ nearby(gpointer data)
 static int
 start(void)
 {
-	mode = getenv("DEVOS_BTDEMO");
+	mode = getenv("SXN_BTDEMO");
 	if (!mode || !*mode)
 		mode = "nearby";
 	bt.adapter = strcmp(mode, "noadapter") != 0;

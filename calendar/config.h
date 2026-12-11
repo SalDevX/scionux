@@ -1,4 +1,4 @@
-/* devos-calendar: the clock panel. */
+/* sxn-calendar: the clock panel. */
 
 static const char *font      = "JetBrainsMono Nerd Font"; /* the bar's, as every panel uses */
 static const int contentw    = 560;  /* the content's width */

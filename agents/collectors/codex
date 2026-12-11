@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-# Prints the Codex usage record as JSON; devos-agent-usage runs it. (MIT, see LICENSE)
+# Prints the Codex usage record as JSON; sxn-agent-usage runs it. (MIT, see LICENSE)
 #   codex [--force] [--limits-only]
 """Collect Codex usage into one display-ready JSON record.
 
@@ -595,7 +595,7 @@ def fetch_codex_rpc(home=None, primary=True):
     return result
 
   try:
-    rpc_request(proc, 1, "initialize", {"clientInfo": {"name": "devos-agent-usage", "version": "1"}}, timeout=8)
+    rpc_request(proc, 1, "initialize", {"clientInfo": {"name": "sxn-agent-usage", "version": "1"}}, timeout=8)
     rpc_send(proc, {"method": "initialized", "params": {}}, "initialized")
     limits_msg = rpc_request(proc, 2, "account/rateLimits/read", timeout=8)
 

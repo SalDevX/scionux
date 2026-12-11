@@ -1,0 +1,91 @@
+#!/bin/bash
+# rename-scionux [--apply] [repo]: rename DevOS to Scionux in a git
+# repository's tracked files (docs/RENAME.md has the plan and decisions).
+#
+# Without --apply it only lists what would change: every path, then every
+# distinct word that changes, with how many times. With --apply it moves the
+# paths with git mv and rewrites the text. Binary files are left alone, and so
+# are the plan itself and this script.
+#
+# The rules, in order (case-sensitive):
+#   devos-calamary                     -> scionux-session (this folder)
+#   devos-make-, devos-diagnose-crash  -> scionux-... (the skills: the linker
+#                                         takes links named scionux*)
+#   DevOS, devOS                       -> Scionux
+#   DEVOS                              -> SXN     (DEVOS_*, _DEVOS_*, DEVOSLIB)
+#   Devos                              -> Sxn     (C names such as DevosTheme)
+#   devos-                             -> sxn-    (commands, files, classes)
+#   devos                              -> scionux (paths, libdevos, devos.h)
+set -euo pipefail
+
+apply=0
+if [[ ${1:-} == --apply ]]; then
+  apply=1
+  shift
+fi
+repo=$(cd "${1:-.}" && git rev-parse --show-toplevel)
+cd "$repo"
+
+rules='
+  s/devos-calamary/scionux-session/g;
+  s/devos-(make-|diagnose-crash)/scionux-$1/g;
+  s/DevOS|devOS/Scionux/g;
+  s/DEVOS/SXN/g;
+  s/Devos/Sxn/g;
+  s/devos-/sxn-/g;
+  s/devos/scionux/g;
+'
+keep='^(docs/RENAME\.md|tools/rename-scionux)$'
+
+rename() {
+  perl -pe "$rules" <<<"$1"
+}
+
+paths=()
+while IFS= read -r f; do
+  [[ $f =~ $keep ]] && continue
+  [[ ${f,,} == *devos* ]] && paths+=("$f")
+done < <(git ls-files)
+
+texts=()
+while IFS= read -r f; do
+  [[ $f =~ $keep ]] && continue
+  texts+=("$f")
+done < <(git grep -lI -i devos || true)
+
+if (( ! apply )); then
+  echo "== ${#paths[@]} paths"
+  for f in "${paths[@]}"; do
+    printf '%s -> %s\n' "$f" "$(rename "$f")"
+  done
+  echo
+  echo "== ${#texts[@]} files with text to change; each word that changes:"
+  grep -ohiE '[A-Za-z0-9_.:/-]*devos[A-Za-z0-9_.-]*' "${texts[@]}" \
+    | sort | uniq -c | sort -rn \
+    | while read -r n word; do
+        printf '%5d  %s -> %s\n' "$n" "$word" "$(rename "$word")"
+      done
+  exit 0
+fi
+
+# Text first, so the paths moved below carry their new contents.
+for f in "${texts[@]}"; do
+  [[ -L $f ]] && continue
+  perl -pi -e "$rules" "$f"
+done
+
+for f in "${paths[@]}"; do
+  new=$(rename "$f")
+  [[ $new == "$f" ]] && continue
+  mkdir -p "$(dirname "$new")"
+  git mv "$f" "$new"
+done
+
+# Folders left empty by the moves.
+find . -path ./.git -prune -o -type d -empty -print | while IFS= read -r d; do
+  [[ ${d,,} == *devos* ]] && rmdir -p "$d" 2>/dev/null || true
+done
+
+echo "Renamed ${#paths[@]} paths, rewrote ${#texts[@]} files."
+echo "Left: grep -rIi devos (outside docs/RENAME.md and this script):"
+git grep -nIi devos -- . ':!docs/RENAME.md' ':!tools/rename-scionux' || echo "  nothing"

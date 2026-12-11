@@ -1,7 +1,7 @@
 /* Invented devices and apps for trying the panel: nothing real is read or
- * changed. DEVOS_AUDIODEMO picks a start: playing (the default), muted,
+ * changed. SXN_AUDIODEMO picks a start: playing (the default), muted,
  * quiet (nothing playing), nomic (no input) or browser (Spotify's stream
- * named only "audio-src" beside a browser's, for the names devos-media's
+ * named only "audio-src" beside a browser's, for the names sxn-media's
  * players give them). */
 #include <glib.h>
 #include <math.h>
@@ -53,7 +53,7 @@ stream(const char *label, double v, int muted)
 static int
 start(void)
 {
-	const char *mode = getenv("DEVOS_AUDIODEMO");
+	const char *mode = getenv("SXN_AUDIODEMO");
 
 	if (!mode || !*mode)
 		mode = "playing";

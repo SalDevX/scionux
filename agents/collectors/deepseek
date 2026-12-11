@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-# Prints the DeepSeek usage record as JSON; devos-agent-usage runs it. (MIT, see LICENSE)
+# Prints the DeepSeek usage record as JSON; sxn-agent-usage runs it. (MIT, see LICENSE)
 #   deepseek [--force] [--limits-only]
 """Collect DeepSeek usage into one display-ready JSON record.
 

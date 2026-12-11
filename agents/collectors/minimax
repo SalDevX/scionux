@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-# Prints the MiniMax Token Plan usage record as JSON; devos-agent-usage runs it. (MIT, see LICENSE)
+# Prints the MiniMax Token Plan usage record as JSON; sxn-agent-usage runs it. (MIT, see LICENSE)
 #   minimax [--force] [--limits-only]
 """Collect MiniMax usage into a display-ready JSON record.
 

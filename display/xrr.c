@@ -3,8 +3,8 @@
  * command; the built-in
  * display's backlight from sysfs, set with brightnessctl; the text size as
  * Xft.dpi in the X resources (xrdb), which GTK, Qt, Chromium, Electron and
- * Alacritty read as they start, kept in ~/.local/state/devos/text-size for
- * the next login. What xrandr changes is kept in ~/.local/state/devos/displays
+ * Alacritty read as they start, kept in ~/.local/state/scionux/text-size for
+ * the next login. What xrandr changes is kept in ~/.local/state/scionux/displays
  * for the next login too. */
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
@@ -64,7 +64,7 @@ brightness(void)
 static char *
 textsizepath(void)
 {
-	return g_build_filename(g_get_user_state_dir(), "devos", "text-size", NULL);
+	return g_build_filename(g_get_user_state_dir(), "scionux", "text-size", NULL);
 }
 
 static void
@@ -227,7 +227,7 @@ event(void *ev)
 
 static void runnext(void);
 
-/* Each display's mode, rotation and place, for devos-dwm-session to put
+/* Each display's mode, rotation and place, for sxn-dwm-session to put
  * back at the next login:
  * "<output> <w>x<h> <rate> <rotation> <x> <y>" a line. A copy isn't kept:
  * it follows what it copies. */
@@ -235,7 +235,7 @@ static void
 save(void)
 {
 	static const char *turns[] = { "normal", "left", "inverted", "right" };
-	char *path = g_build_filename(g_get_user_state_dir(), "devos", "displays", NULL), *dir = g_path_get_dirname(path);
+	char *path = g_build_filename(g_get_user_state_dir(), "scionux", "displays", NULL), *dir = g_path_get_dirname(path);
 	GString *s = g_string_new(NULL);
 	int i;
 
@@ -259,7 +259,7 @@ static void
 rewallpaper(void)
 {
 	static unsigned int lastw, lasth;
-	char *argv[] = { "devos-background", "restore", NULL };
+	char *argv[] = { "sxn-background", "restore", NULL };
 	Window r;
 	int x, y;
 	unsigned int w, h, b, depth;
@@ -394,14 +394,14 @@ settextsize(int px)
 
 	ds.textpx = px;
 	/* the bar, the room dwm keeps for it and the panels follow at once */
-	XChangeProperty(dpy, DefaultRootWindow(dpy), XInternAtom(dpy, "_DEVOS_TEXTSIZE", False),
+	XChangeProperty(dpy, DefaultRootWindow(dpy), XInternAtom(dpy, "_SXN_TEXTSIZE", False),
 		XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&v, 1);
 	XFlush(dpy);
 	g_mkdir_with_parents(dir, 0755);
 	g_file_set_contents(path, text, -1, NULL);
 	if (g_spawn_async_with_pipes(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, &pid, &in, NULL, NULL, NULL)) {
 		if (write(in, line, strlen(line)) < 0)
-			perror("devos-display: xrdb");
+			perror("sxn-display: xrdb");
 		close(in);
 		g_spawn_close_pid(pid);
 	}

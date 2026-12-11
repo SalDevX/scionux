@@ -9,7 +9,7 @@
  * New* signals, until its connection goes. A click is Activate,
  * SecondaryActivate, ContextMenu or Scroll; the menu, when the item has a
  * dbusmenu, is read whole (GetLayout), its submenus flattened into
- * "Parent › Child" lines, and shown through `devos-ui menu`, the pick sent
+ * "Parent › Child" lines, and shown through `sxn-ui menu`, the pick sent
  * back as a "clicked" event. Nothing is polled. */
 
 #include <gio/gio.h>
@@ -20,7 +20,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "devos.h"
+#include "scionux.h"
 #include "sni.h"
 
 #define MAXITEMS 32
@@ -332,7 +332,7 @@ static void
 lost(GDBusConnection *c, const gchar *name, gpointer data)
 {
 	if (!watcher)
-		fputs("devos-bar: another program is the tray's watcher; no tray\n", stderr);
+		fputs("sxn-bar: another program is the tray's watcher; no tray\n", stderr);
 	watcher = 0;
 }
 
@@ -508,7 +508,7 @@ gotlayout(GObject *src, GAsyncResult *res, gpointer data)
 	Menu *m = data;
 	GVariant *r, *layout;
 	guint32 revision;
-	char *argv[] = { "devos-ui", "menu", m->title, NULL };
+	char *argv[] = { "sxn-ui", "menu", m->title, NULL };
 	gint in, out;
 	ssize_t done = 0, n;
 

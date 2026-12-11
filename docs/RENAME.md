@@ -1,6 +1,6 @@
 # Rename: DevOS → Scionux
 
-**Status: decided, not started.** Planned 2026-12-10, decisions 2026-12-11 (below). Nothing has been renamed yet.
+**Status: phase 1 done** (2026-12-11) in `~/dev/scionux-session`, branch `rename-scionux`, tag `pre-rename` before it; `docs/CHANGELOG.md` has how it was checked. The running session still runs from `~/dev/devos-calamary`. Phases 2 to 5 not started.
 
 ## Why
 
@@ -48,11 +48,19 @@ What was checked on 2026-12-10:
 
 - Extend `session/devos-migrate-state` (it already moves state from old paths once, at login) to move `~/.config`, `~/.cache` and `~/.local/state` from `devos` to `scionux`.
 - Leave a link at each old path for one release.
+- What else carries the old name outside the repository (found in phase 1):
+  - `theme.name` holding `devos` (now `scionux`), and the current theme link, which points into the old folder's `themes/devos`.
+  - The dock's pins: `devos-terminal.desktop`, `devos-files.desktop` and the others are now `sxn-…`.
+  - Web apps and games in `~/.local/share/applications/`: `devos-webapp-*` and `devos-game-*` files, the `X-DevOS-WebApp` key (now `X-Scionux-WebApp`), and `Exec` paths into the old folder.
+  - The agent account registry's absolute paths (`~/.local/state/devos/agents/accounts/`), as the last migration rewrote them.
+  - The skill links `~/.claude/skills/devos*` and `~/.agents/skills/devos*`: the linker now removes only stale `scionux*` links, so the migration removes the old ones.
+  - The user's own mpv script sets `_DEVOS_PLAYING` (now `_SXN_PLAYING`): ask before changing it.
+  - `~/.claude/projects/` keys an agent's memory by the folder's path: copy the old folder's memory when the session moves.
 
 ### Phase 3: the installed system (sudo; ask before each step)
 
 1. Back up every `/etc` file that will change.
-2. Install new units, sddm config, xsession, udev, modprobe, font and pacman hook files under the new names. Disable the old units, enable the new ones, then delete the old files.
+2. Install new units, sddm config, xsession, udev, modprobe, font and pacman hook files under the new names. The login entries: `sudo session/install.sh` from the new folder writes `sxn-dwm.desktop` and removes `devos-dwm.desktop`. `/usr/share/backgrounds/devos` becomes `/usr/share/backgrounds/scionux`. A DNS drop-in set from the panel is `20-devos-dns.conf` in `/etc/NetworkManager/conf.d/` and `/etc/systemd/resolved.conf.d/`: rename it, or `sxn-dns`'s DHCP won't remove it. Disable the old units, enable the new ones, then delete the old files.
 3. Move `/var/lib/devos`. Change `/etc/os-release` to `NAME="Scionux"`, `ID=scionux`.
 4. Keep `devos-*` links to the new `sxn-*` commands until everything has been tested.
 5. **Last:** rename the Plymouth theme to `scionux-aurora` and rebuild the initramfs. This is the only step that can stop the machine from booting, so keep a fallback boot entry ready.

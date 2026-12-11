@@ -1,4 +1,4 @@
-/* devos-elsewhen's model, shared by the panel (devos-elsewhen.c), the
+/* sxn-elsewhen's model, shared by the panel (sxn-elsewhen.c), the
  * fetcher (fetch.c) and the sky (sky.c). */
 
 #include <glib.h>
@@ -15,7 +15,7 @@ typedef struct {
 	char people[MAXPEOPLE][48];
 } City;
 
-/* Settings, kept in ~/.config/devos/elsewhen.json. */
+/* Settings, kept in ~/.config/scionux/elsewhen.json. */
 typedef struct {
 	City cities[MAXCITIES];
 	int ncities, seeded;     /* seeded: the list was ever written */

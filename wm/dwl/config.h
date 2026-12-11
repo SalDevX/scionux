@@ -40,8 +40,8 @@ static int log_level = WLR_ERROR;
 
 static const Rule rules[] = {
 	/* app_id             title       tags mask     isfloating   monitor */
-	{ "devos-console",    NULL,       0,            1,           -1 }, /* the drop-down agent console floats */
-	{ "devos-ask",        NULL,       0,            1,           -1 }, /* and so do quick answers */
+	{ "sxn-console",    NULL,       0,            1,           -1 }, /* the drop-down agent console floats */
+	{ "sxn-ask",        NULL,       0,            1,           -1 }, /* and so do quick answers */
     /* default/example rule: can be changed but cannot be eliminated; at least one rule must exist */
 };
 
@@ -161,8 +161,8 @@ togglegaps(const Arg *arg)
 		arrange(selmon);
 }
 
-/* Theme. devos-theme renders the theme's colours to
- * ~/.local/state/devos/theme/dwl-colors, one "<name> 0xRRGGBBAA" a line, and
+/* Theme. sxn-theme renders the theme's colours to
+ * ~/.local/state/scionux/theme/dwl-colors, one "<name> 0xRRGGBBAA" a line, and
  * writes theme.name beside it last. dwl watches that directory and recolours
  * when theme.name lands. setuptheme() is called from setup() in dwl.c. */
 static void
@@ -184,7 +184,7 @@ loadtheme(void)
 
 	if (!home)
 		return;
-	snprintf(path, sizeof(path), "%s/.local/state/devos/theme/dwl-colors", home);
+	snprintf(path, sizeof(path), "%s/.local/state/scionux/theme/dwl-colors", home);
 	if (!(f = fopen(path, "r")))
 		return;
 	while (fscanf(f, "%15s %x", name, &hex) == 2) {
@@ -243,7 +243,7 @@ setuptheme(struct wl_event_loop *loop)
 	loadtheme();
 	if (!home)
 		return;
-	snprintf(path, sizeof(path), "%s/.local/state/devos", home);
+	snprintf(path, sizeof(path), "%s/.local/state/scionux", home);
 	if ((fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC)) < 0)
 		return;
 	if (inotify_add_watch(fd, path, IN_MOVED_TO | IN_CLOSE_WRITE) < 0) {
@@ -397,7 +397,7 @@ cyclelayout(const Arg *arg)
 	setlayout(&next);
 }
 
-/* Requests from the bar (bar/devos-bar) and the dock (dock/devos-dock), what
+/* Requests from the bar (bar/sxn-bar) and the dock (dock/sxn-dock), what
  * dwm takes as client messages to the root: a line each, "view <tag>" (from
  * 0), "layout <+1|-1>", "cycle <window>...", "close <window>", "send
  * <window> <tag>" (windows by their ext-foreign-toplevel identifier),
@@ -406,7 +406,7 @@ cyclelayout(const Arg *arg)
  * with it: the trackpad's four-finger swipe) or "console" (Super + `'s, for
  * the three-finger swipe up), written to the FIFO "request" in
  * the runtime folder,
- * $XDG_RUNTIME_DIR/devos-<WAYLAND_DISPLAY>/ (lib/run.c). A FIFO rather than
+ * $XDG_RUNTIME_DIR/sxn-<WAYLAND_DISPLAY>/ (lib/run.c). A FIFO rather than
  * a file so that two clicks close together are both read. The folder's name
  * is known only once run() has named the socket, after setup(), so this is
  * an idle callback setuptheme() adds: it runs as the loop starts. */
@@ -464,7 +464,7 @@ cycle(char *ids)
 	focusclient(pick, 1);
 }
 
-/* Mission Control's view of the windows (mission/devos-mission), written
+/* Mission Control's view of the windows (mission/sxn-mission), written
  * to the runtime folder's "windows" when it asks: a first line with the
  * tags in view, then the selected monitor's box, then a line a window,
  * bottom to top (the least recently focused first), as
@@ -480,7 +480,7 @@ writewindows(void)
 
 	if (!run || !display || strchr(display, '/') || !selmon)
 		return;
-	snprintf(path, sizeof(path), "%s/devos-%s/windows", run, display);
+	snprintf(path, sizeof(path), "%s/sxn-%s/windows", run, display);
 	snprintf(tmp, sizeof(tmp), "%s.new", path);
 	if (!(f = fopen(tmp, "w")))
 		return;
@@ -691,9 +691,9 @@ setuprequests(void *data)
 	setupgestures();
 	if (!run || !display || strchr(display, '/'))
 		return;
-	snprintf(path, sizeof(path), "%s/devos-%s", run, display);
+	snprintf(path, sizeof(path), "%s/sxn-%s", run, display);
 	mkdir(path, 0700);
-	snprintf(path, sizeof(path), "%s/devos-%s/request", run, display);
+	snprintf(path, sizeof(path), "%s/sxn-%s/request", run, display);
 	unlink(path);
 	/* Held open for writing too, so it never reads as ended. */
 	if (mkfifo(path, 0600) < 0 || (fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC)) < 0)
@@ -704,9 +704,9 @@ setuprequests(void *data)
 /* The drop-down console: Super + ` brings it down
  * over the current tag with the default agent in it, starting it the first
  * time, and puts it away again. Put away, it waits on a tag no key shows. */
-#define CONSOLE_APPID "devos-console"
+#define CONSOLE_APPID "sxn-console"
 #define CONSOLE_HIDDEN (1u << TAGCOUNT)
-static const char *consolecmd[] = { "foot", "--app-id", CONSOLE_APPID, "devos-agent", "run", NULL };
+static const char *consolecmd[] = { "foot", "--app-id", CONSOLE_APPID, "sxn-agent", "run", NULL };
 
 static Client *
 findconsole(void)
@@ -756,28 +756,28 @@ toggleconsole(const Arg *arg)
 
 /* commands */
 static const char *termcmd[]    = { "foot", NULL };
-static const char *menucmd[]    = { "devos-ui", "run", NULL }; /* devos-menu, or fuzzel */
+static const char *menucmd[]    = { "sxn-ui", "run", NULL }; /* sxn-menu, or fuzzel */
 static const char *browsercmd[] = { "brave", NULL };
 static const char *privatecmd[] = { "brave", "--incognito", NULL };
 static const char *filescmd[]   = { "thunar", NULL };
 static const char *editorcmd[]  = { "foot", "nvim", NULL };
-static const char *powercmd[]   = { "devos-dwl-power", NULL };
+static const char *powercmd[]   = { "sxn-dwl-power", NULL };
 static const char *calccmd[]    = { "foot", "qalc", NULL };
 
 /* The same scripts as dwm's: each changes the level and shows it on the OSD
- * (osd/devos-osd, on the overlay layer here). VOLUME also refreshes dwlb's
+ * (osd/sxn-osd, on the overlay layer here). VOLUME also refreshes dwlb's
  * status until the bar is ported. */
-#define KBD_LIGHT "devos-brightness keyboard "
-#define SCREEN    "devos-brightness display "
-#define VOLUME(v) "devos-volume " v "; devos-dwl-status refresh"
+#define KBD_LIGHT "sxn-brightness keyboard "
+#define SCREEN    "sxn-brightness display "
+#define VOLUME(v) "sxn-volume " v "; sxn-dwl-status refresh"
 
 static const Key keys[] = {
 	/* modifier                  key                       function          argument */
 
 	/* Menus */
 	{ MODKEY,                    XKB_KEY_space,            spawn,            {.v = menucmd} },
-	{ MODKEY|ALT,                XKB_KEY_space,            spawn,            SHCMD("devos-dock apps 2>/dev/null || devos-ui run") }, /* the dock's app grid */
-	{ 0,                         XKB_KEY_XF86LaunchA,      spawn,            SHCMD("devos-dashboard") }, /* Mission Control, F3 */
+	{ MODKEY|ALT,                XKB_KEY_space,            spawn,            SHCMD("sxn-dock apps 2>/dev/null || sxn-ui run") }, /* the dock's app grid */
+	{ 0,                         XKB_KEY_XF86LaunchA,      spawn,            SHCMD("sxn-dashboard") }, /* Mission Control, F3 */
 	{ MODKEY,                    XKB_KEY_Escape,           spawn,            {.v = powercmd} },
 
 	/* Apps */
@@ -790,44 +790,44 @@ static const Key keys[] = {
 	{ MODKEY|SHIFT,              XKB_KEY_q,                spawn,            {.v = calccmd} },
 
 	/* AI: the default agent in a window, or dropped down as a console */
-	{ MODKEY|SHIFT|CTRL,         XKB_KEY_a,                spawn,            SHCMD("devos-agent launch") },
+	{ MODKEY|SHIFT|CTRL,         XKB_KEY_a,                spawn,            SHCMD("sxn-agent launch") },
 	{ MODKEY,                    XKB_KEY_grave,            toggleconsole,    {0} },
-	{ MODKEY|CTRL|ALT,           XKB_KEY_a,                spawn,            SHCMD("devos-ask") },
-	{ ALT,                       XKB_KEY_space,            spawn,            SHCMD("devos-dictate toggle") },
+	{ MODKEY|CTRL|ALT,           XKB_KEY_a,                spawn,            SHCMD("sxn-ask") },
+	{ ALT,                       XKB_KEY_space,            spawn,            SHCMD("sxn-dictate toggle") },
 	{ 0,                         XKB_KEY_XF86Calculator,   spawn,            {.v = calccmd} },
 
 	/* Universal clipboard on the Command key, and its history */
-	{ MODKEY,                    XKB_KEY_c,                spawn,            SHCMD("devos-dwl-clipboard copy") },
-	{ MODKEY,                    XKB_KEY_v,                spawn,            SHCMD("devos-dwl-clipboard paste") },
-	{ MODKEY,                    XKB_KEY_x,                spawn,            SHCMD("devos-dwl-clipboard cut") },
-	{ MODKEY,                    XKB_KEY_a,                spawn,            SHCMD("devos-dwl-clipboard all") },
-	{ MODKEY|CTRL,               XKB_KEY_v,                spawn,            SHCMD("devos-dwl-clipboard history") },
+	{ MODKEY,                    XKB_KEY_c,                spawn,            SHCMD("sxn-dwl-clipboard copy") },
+	{ MODKEY,                    XKB_KEY_v,                spawn,            SHCMD("sxn-dwl-clipboard paste") },
+	{ MODKEY,                    XKB_KEY_x,                spawn,            SHCMD("sxn-dwl-clipboard cut") },
+	{ MODKEY,                    XKB_KEY_a,                spawn,            SHCMD("sxn-dwl-clipboard all") },
+	{ MODKEY|CTRL,               XKB_KEY_v,                spawn,            SHCMD("sxn-dwl-clipboard history") },
 
 	/* Panels and system menus */
-	{ MODKEY|CTRL,               XKB_KEY_c,                spawn,            SHCMD("devos-dwl-capture menu") },
-	{ MODKEY|CTRL,               XKB_KEY_o,                spawn,            SHCMD("devos-dwl-toggle menu") },
-	{ MODKEY|CTRL,               XKB_KEY_i,                spawn,            SHCMD("devos-dwl-toggle idle") },
-	{ MODKEY|CTRL,               XKB_KEY_space,            spawn,            SHCMD("devos-background menu") },
-	{ MODKEY|CTRL,               XKB_KEY_t,                spawn,            SHCMD("devos-theme menu") },
-	{ MODKEY|SHIFT|CTRL,         XKB_KEY_space,            spawn,            SHCMD("devos-theme menu") },
-	{ MODKEY|CTRL,               XKB_KEY_w,                spawn,            SHCMD("devos-background menu") },
+	{ MODKEY|CTRL,               XKB_KEY_c,                spawn,            SHCMD("sxn-dwl-capture menu") },
+	{ MODKEY|CTRL,               XKB_KEY_o,                spawn,            SHCMD("sxn-dwl-toggle menu") },
+	{ MODKEY|CTRL,               XKB_KEY_i,                spawn,            SHCMD("sxn-dwl-toggle idle") },
+	{ MODKEY|CTRL,               XKB_KEY_space,            spawn,            SHCMD("sxn-background menu") },
+	{ MODKEY|CTRL,               XKB_KEY_t,                spawn,            SHCMD("sxn-theme menu") },
+	{ MODKEY|SHIFT|CTRL,         XKB_KEY_space,            spawn,            SHCMD("sxn-theme menu") },
+	{ MODKEY|CTRL,               XKB_KEY_w,                spawn,            SHCMD("sxn-background menu") },
 
 	/* Capture: Print takes a region, Alt + Print records one (again to stop) */
-	{ 0,                         XKB_KEY_Print,            spawn,            SHCMD("devos-dwl-capture screenshot") },
-	{ MODKEY|CTRL|ALT,           XKB_KEY_c,                spawn,            SHCMD("devos-dwl-capture screenshot") },
-	{ ALT,                       XKB_KEY_Print,            spawn,            SHCMD("devos-dwl-capture record") },
-	{ MODKEY|SHIFT|CTRL|ALT,     XKB_KEY_c,                spawn,            SHCMD("devos-dwl-capture record-silent") },
-	{ MODKEY,                    XKB_KEY_Print,            spawn,            SHCMD("devos-dwl-capture color") },
-	{ MODKEY|CTRL,               XKB_KEY_Print,            spawn,            SHCMD("devos-dwl-capture text") },
+	{ 0,                         XKB_KEY_Print,            spawn,            SHCMD("sxn-dwl-capture screenshot") },
+	{ MODKEY|CTRL|ALT,           XKB_KEY_c,                spawn,            SHCMD("sxn-dwl-capture screenshot") },
+	{ ALT,                       XKB_KEY_Print,            spawn,            SHCMD("sxn-dwl-capture record") },
+	{ MODKEY|SHIFT|CTRL|ALT,     XKB_KEY_c,                spawn,            SHCMD("sxn-dwl-capture record-silent") },
+	{ MODKEY,                    XKB_KEY_Print,            spawn,            SHCMD("sxn-dwl-capture color") },
+	{ MODKEY|CTRL,               XKB_KEY_Print,            spawn,            SHCMD("sxn-dwl-capture text") },
 
 	/* Notifications */
-	/* devos-notify, as dwm's: a layer surface here (notify/). */
-	{ MODKEY,                    XKB_KEY_comma,            spawn,            SHCMD("devos-notify invoke") },     /* its action */
-	{ MODKEY|ALT,                XKB_KEY_comma,            spawn,            SHCMD("devos-notify dismiss") },
-	{ MODKEY|SHIFT,              XKB_KEY_comma,            spawn,            SHCMD("devos-notify dismiss-all") },
-	{ MODKEY|SHIFT|ALT,          XKB_KEY_comma,            spawn,            SHCMD("devos-notify history") },    /* the last few closed */
-	{ MODKEY|CTRL,               XKB_KEY_comma,            spawn,            SHCMD("devos-notify keyboard") },   /* work the cards from the keys */
-	{ MODKEY|CTRL|ALT,           XKB_KEY_comma,            spawn,            SHCMD("devos-dwl-toggle silence") },
+	/* sxn-notify, as dwm's: a layer surface here (notify/). */
+	{ MODKEY,                    XKB_KEY_comma,            spawn,            SHCMD("sxn-notify invoke") },     /* its action */
+	{ MODKEY|ALT,                XKB_KEY_comma,            spawn,            SHCMD("sxn-notify dismiss") },
+	{ MODKEY|SHIFT,              XKB_KEY_comma,            spawn,            SHCMD("sxn-notify dismiss-all") },
+	{ MODKEY|SHIFT|ALT,          XKB_KEY_comma,            spawn,            SHCMD("sxn-notify history") },    /* the last few closed */
+	{ MODKEY|CTRL,               XKB_KEY_comma,            spawn,            SHCMD("sxn-notify keyboard") },   /* work the cards from the keys */
+	{ MODKEY|CTRL|ALT,           XKB_KEY_comma,            spawn,            SHCMD("sxn-dwl-toggle silence") },
 
 	/* Windows */
 	{ MODKEY,                    XKB_KEY_w,                killclient,       {0} },
@@ -886,7 +886,7 @@ static const Key keys[] = {
 	{ ALT,                       XKB_KEY_XF86AudioRaiseVolume,  spawn, SHCMD(VOLUME("+1")) },
 	{ ALT,                       XKB_KEY_XF86AudioLowerVolume,  spawn, SHCMD(VOLUME("-1")) },
 	{ 0,                         XKB_KEY_XF86AudioMute,         spawn, SHCMD(VOLUME("mute-toggle")) },
-	{ 0,                         XKB_KEY_XF86AudioMicMute,      spawn, SHCMD("devos-mic-mute") },
+	{ 0,                         XKB_KEY_XF86AudioMicMute,      spawn, SHCMD("sxn-mic-mute") },
 	{ 0,                         XKB_KEY_XF86MonBrightnessUp,   spawn, SHCMD(SCREEN "5%+") },
 	{ 0,                         XKB_KEY_XF86MonBrightnessDown, spawn, SHCMD(SCREEN "5%-") },
 	{ SHIFT,                     XKB_KEY_XF86MonBrightnessUp,   spawn, SHCMD(SCREEN "100%") },
@@ -898,11 +898,11 @@ static const Key keys[] = {
 	{ CTRL,                      XKB_KEY_XF86MonBrightnessUp,   spawn, SHCMD(KBD_LIGHT "10%+") },
 	{ CTRL,                      XKB_KEY_XF86MonBrightnessDown, spawn, SHCMD(KBD_LIGHT "10%-") },
 
-	/* Media: through devos-media's daemon, with the OSD (playerctl without it) */
-	{ 0,                         XKB_KEY_XF86AudioPlay,         spawn, SHCMD("devos-media play-pause") },
-	{ 0,                         XKB_KEY_XF86AudioPause,        spawn, SHCMD("devos-media play-pause") },
-	{ 0,                         XKB_KEY_XF86AudioNext,         spawn, SHCMD("devos-media next") },
-	{ 0,                         XKB_KEY_XF86AudioPrev,         spawn, SHCMD("devos-media previous") },
+	/* Media: through sxn-media's daemon, with the OSD (playerctl without it) */
+	{ 0,                         XKB_KEY_XF86AudioPlay,         spawn, SHCMD("sxn-media play-pause") },
+	{ 0,                         XKB_KEY_XF86AudioPause,        spawn, SHCMD("sxn-media play-pause") },
+	{ 0,                         XKB_KEY_XF86AudioNext,         spawn, SHCMD("sxn-media next") },
+	{ 0,                         XKB_KEY_XF86AudioPrev,         spawn, SHCMD("sxn-media previous") },
 	{ 0,                         XKB_KEY_XF86Eject,             spawn, SHCMD("eject") },
 
 	/* Leaving: Ctrl + Alt + Backspace quits dwl at once, as X used to */

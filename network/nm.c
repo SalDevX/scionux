@@ -22,7 +22,7 @@
 #define SETTLEMS   3000       /* limitedSettle: a fresh link reads Limited until NM's first probe */
 #define SCANMS     1500       /* scanDone */
 #define GIVEUPMS   35000      /* actionTimeout */
-#define DNSCONF    "/etc/NetworkManager/conf.d/20-devos-dns.conf"
+#define DNSCONF    "/etc/NetworkManager/conf.d/20-sxn-dns.conf"
 
 static NMClient *client;
 static NMDeviceWifi *wifi;
@@ -187,7 +187,7 @@ addband(const char *b)
 	net.nbands++;
 }
 
-/* DNS as the panel names it, from what devos-dns wrote: NM's global DNS,
+/* DNS as the panel names it, from what sxn-dns wrote: NM's global DNS,
  * else resolved's; nothing set is DHCP. */
 static void
 readdns(void)
@@ -205,7 +205,7 @@ readdns(void)
 		}
 		fclose(f);
 	}
-	if (!*servers && (f = fopen("/etc/systemd/resolved.conf.d/20-devos-dns.conf", "r"))) {
+	if (!*servers && (f = fopen("/etc/systemd/resolved.conf.d/20-sxn-dns.conf", "r"))) {
 		while (fgets(line, sizeof line, f))
 			if (!strncmp(line, "DNS=", 4))
 				snprintf(servers, sizeof servers, "%s", line + 4);
@@ -623,7 +623,7 @@ nstart(void)
 	guint i;
 
 	if (!(client = nm_client_new(NULL, &err))) {
-		fprintf(stderr, "devos-network: %s\n", err->message);
+		fprintf(stderr, "sxn-network: %s\n", err->message);
 		g_error_free(err);
 		return 0;
 	}
@@ -789,7 +789,7 @@ activated(GObject *src, GAsyncResult *res, gpointer data)
 	          : nm_client_activate_connection_finish(client, res, &err);
 	if (!ac) {
 		/* refused before it started: polkit, a profile NM won't take */
-		fprintf(stderr, "devos-network: %s\n", err->message);
+		fprintf(stderr, "sxn-network: %s\n", err->message);
 		g_error_free(err);
 		if (net.action == ACT_CONNECT)
 			fail("Failed to connect", 0);
@@ -823,7 +823,7 @@ committed(GObject *src, GAsyncResult *res, gpointer data)
 	GError *err = NULL;
 
 	if (!nm_remote_connection_commit_changes_finish(NM_REMOTE_CONNECTION(src), res, &err)) {
-		fprintf(stderr, "devos-network: %s\n", err->message);
+		fprintf(stderr, "sxn-network: %s\n", err->message);
 		g_error_free(err);
 		fail("Failed to connect", 0);
 		return;
@@ -911,7 +911,7 @@ disconnected(GObject *src, GAsyncResult *res, gpointer data)
 	GError *err = NULL;
 
 	if (!nm_device_disconnect_finish(NM_DEVICE(src), res, &err)) {
-		fprintf(stderr, "devos-network: %s\n", err->message);
+		fprintf(stderr, "sxn-network: %s\n", err->message);
 		g_error_free(err);
 		fail("Failed", 0);
 		return;
@@ -936,7 +936,7 @@ deleted(GObject *src, GAsyncResult *res, gpointer data)
 	GError *err = NULL;
 
 	if (!nm_remote_connection_delete_finish(NM_REMOTE_CONNECTION(src), res, &err)) {
-		fprintf(stderr, "devos-network: %s\n", err->message);
+		fprintf(stderr, "sxn-network: %s\n", err->message);
 		g_error_free(err);
 	}
 	if (--forgetting == 0)
@@ -975,7 +975,7 @@ wifiset(GObject *src, GAsyncResult *res, gpointer data)
 	GError *err = NULL;
 
 	if (!nm_client_dbus_set_property_finish(client, res, &err)) {
-		fprintf(stderr, "devos-network: %s\n", err->message);
+		fprintf(stderr, "sxn-network: %s\n", err->message);
 		g_error_free(err);
 	}
 }
@@ -1004,7 +1004,7 @@ bandup(GObject *src, GAsyncResult *res, gpointer revert)
 	if (ac) {
 		g_object_unref(ac);
 	} else {
-		fprintf(stderr, "devos-network: %s\n", err->message);
+		fprintf(stderr, "sxn-network: %s\n", err->message);
 		g_error_free(err);
 		if (!revert && bandconn && (sw = nm_connection_get_setting_wireless(NM_CONNECTION(bandconn)))) {
 			g_object_set(sw, NM_SETTING_WIRELESS_BAND, *previousband ? previousband : NULL, NULL);
@@ -1022,7 +1022,7 @@ bandsaved(GObject *src, GAsyncResult *res, gpointer revert)
 	GError *err = NULL;
 
 	if (!nm_remote_connection_commit_changes_finish(NM_REMOTE_CONNECTION(src), res, &err)) {
-		fprintf(stderr, "devos-network: %s\n", err->message);
+		fprintf(stderr, "sxn-network: %s\n", err->message);
 		g_error_free(err);
 		*net.pendingband = '\0';
 		refresh();
@@ -1063,16 +1063,16 @@ dnsdone(GObject *src, GAsyncResult *res, gpointer data)
 	netchanged();
 }
 
-/* DNS is the system's (/etc), so it goes through devos-dns, which asks for
+/* DNS is the system's (/etc), so it goes through sxn-dns, which asks for
  * the password through pkexec. */
 static void
 nsetdns(const char *provider)
 {
 	GError *err = NULL;
-	GSubprocess *p = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &err, "devos-dns", provider, NULL);
+	GSubprocess *p = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &err, "sxn-dns", provider, NULL);
 
 	if (!p) {
-		fprintf(stderr, "devos-network: %s\n", err->message);
+		fprintf(stderr, "sxn-network: %s\n", err->message);
 		g_error_free(err);
 		return;
 	}
@@ -1149,7 +1149,7 @@ optioncommitted(GObject *src, GAsyncResult *res, gpointer data)
 	NMSettingConnection *sc;
 
 	if (!nm_remote_connection_commit_changes_finish(NM_REMOTE_CONNECTION(src), res, &err)) {
-		fprintf(stderr, "devos-network: %s\n", err->message);
+		fprintf(stderr, "sxn-network: %s\n", err->message);
 		g_error_free(err);
 		savefailed = 1;
 		/* the local copy took the change NM didn't: put it back */
@@ -1205,7 +1205,7 @@ passcommitted(GObject *src, GAsyncResult *res, gpointer data)
 	GError *err = NULL;
 
 	if (!nm_remote_connection_commit_changes_finish(NM_REMOTE_CONNECTION(src), res, &err)) {
-		fprintf(stderr, "devos-network: %s\n", err->message);
+		fprintf(stderr, "sxn-network: %s\n", err->message);
 		g_error_free(err);
 		savefailed = 1;
 	}
@@ -1260,7 +1260,7 @@ gotsecrets(GObject *src, GAsyncResult *res, gpointer data)
 	char *ssid;
 
 	if (!v) {
-		fprintf(stderr, "devos-network: %s\n", err->message);
+		fprintf(stderr, "sxn-network: %s\n", err->message);
 		g_error_free(err);
 		secretcb(NULL, NULL, NULL, 0, "Could not read the Wi-Fi password");
 		return;

@@ -1,0 +1,28 @@
+#!/bin/bash
+# Changes the screen's or the keyboard's backlight and shows it on the OSD.
+#   sxn-brightness display|keyboard <value>
+# The value is brightnessctl's: 5%+, 5%-, 100%, 1%.
+
+what="${1:-}"
+value="${2:-}"
+
+case $what in
+  display) class=backlight icon=brightness ;;
+  keyboard) class=leds icon=keyboard ;;
+  *)
+    echo "usage: sxn-brightness display|keyboard <value>" >&2
+    exit 2
+    ;;
+esac
+
+# The first backlight, or the keyboard's light (smc::kbd_backlight here).
+device="$(brightnessctl -l -m -c "$class" 2>/dev/null | awk -F, -v what="$what" \
+  'what == "display" || $1 ~ /kbd_backlight/ { print $1; exit }')"
+[[ -n $device ]] || exit 1
+
+[[ -n $value ]] && brightnessctl -q -d "$device" set "$value"
+
+# brightnessctl -m: device,class,current,percent%,max
+IFS=, read -r _ _ current _ max < <(brightnessctl -m -d "$device")
+(( max > 0 )) || exit 1
+sxn-osd -i "$icon" -p "$(( (current * 100 + max / 2) / max ))"

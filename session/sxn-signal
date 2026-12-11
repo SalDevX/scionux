@@ -1,0 +1,12 @@
+#!/bin/bash
+# Sends USR1 to a session script by the pid file it wrote, but only if that pid
+# is still the script: a file left from an earlier login may name a process
+# that USR1 would kill.
+#   sxn-signal sxn-dwl-startup|sxn-dwl-status [pid file's name]
+
+pidfile="$XDG_RUNTIME_DIR/${2:-$1}.pid"
+[[ -f $pidfile ]] || exit 0
+pid="$(<"$pidfile")"
+if [[ $(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null) == *"/$1"* ]]; then
+  kill -USR1 "$pid"
+fi

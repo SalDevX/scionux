@@ -1,4 +1,4 @@
-# devos-dock: the dock and app grid, for the dwm and dwl sessions, and its
+# sxn-dock: the dock and app grid, for the dwm and dwl sessions, and its
 # settings panel
 
 PKGS    = x11 cairo cairo-xlib librsvg-2.0 pangocairo
@@ -9,16 +9,16 @@ include ../lib/lib.mk
 
 PANELPKGS = x11 cairo cairo-xlib pangocairo glib-2.0
 
-all: devos-dock devos-dock-settings
+all: sxn-dock sxn-dock-settings
 
-devos-dock: devos-dock.c config.h $(DEVOS)
-	$(CC) $(CFLAGS) -o $@ devos-dock.c $(LDLIBS)
+sxn-dock: sxn-dock.c config.h $(SXN)
+	$(CC) $(CFLAGS) -o $@ sxn-dock.c $(LDLIBS)
 
-devos-dock-settings: devos-dock-settings.c config.h $(DEVOS)
-	$(CC) $(CFLAGS) -D_DEFAULT_SOURCE $(shell pkg-config --cflags $(PANELPKGS)) -o $@ devos-dock-settings.c \
+sxn-dock-settings: sxn-dock-settings.c config.h $(SXN)
+	$(CC) $(CFLAGS) -D_DEFAULT_SOURCE $(shell pkg-config --cflags $(PANELPKGS)) -o $@ sxn-dock-settings.c \
 		$(LDLIBS) $(shell pkg-config --libs $(PANELPKGS))
 
 clean:
-	rm -f devos-dock devos-dock-settings
+	rm -f sxn-dock sxn-dock-settings
 
 .PHONY: all clean

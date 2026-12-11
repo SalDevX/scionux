@@ -1,4 +1,4 @@
-/* devos-osd: the on-screen display */
+/* sxn-osd: the on-screen display */
 
 static const char *font = "JetBrainsMono Nerd Font";
 

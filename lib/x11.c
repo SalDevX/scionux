@@ -1,4 +1,4 @@
-/* libdevos: the X11 half. The only part that knows about X. */
+/* libscionux: the X11 half. The only part that knows about X. */
 #include <stdio.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -10,7 +10,7 @@
 #include <X11/extensions/Xinerama.h>
 #include <X11/extensions/shape.h>
 
-#include "devos.h"
+#include "scionux.h"
 
 void
 dv_xvisual(Display *dpy, int screen, DvVisual *v)
@@ -187,7 +187,7 @@ dv_xmedia(Display *dpy, Window root, DvMedia *m)
 	unsigned long len, after;
 	unsigned char *data = NULL;
 
-	if (XGetWindowProperty(dpy, root, XInternAtom(dpy, "_DEVOS_MEDIA", False), 0, 1 << 20, False,
+	if (XGetWindowProperty(dpy, root, XInternAtom(dpy, "_SXN_MEDIA", False), 0, 1 << 20, False,
 	                       AnyPropertyType, &type, &format, &len, &after, &data) != Success || !data || format != 8) {
 		if (data)
 			XFree(data);
@@ -206,22 +206,22 @@ static const struct {
 	KeySym sym;
 	const char *argv[4];
 } levelkeys[] = {
-	{ 0,           XF86XK_AudioRaiseVolume,  { "devos-volume", "+5" } },
-	{ 0,           XF86XK_AudioLowerVolume,  { "devos-volume", "-5" } },
-	{ Mod1Mask,    XF86XK_AudioRaiseVolume,  { "devos-volume", "+1" } },
-	{ Mod1Mask,    XF86XK_AudioLowerVolume,  { "devos-volume", "-1" } },
-	{ 0,           XF86XK_AudioMute,         { "devos-volume", "mute-toggle" } },
-	{ 0,           XF86XK_AudioMicMute,      { "devos-mic-mute" } },
-	{ 0,           XF86XK_MonBrightnessUp,   { "devos-brightness", "display", "5%+" } },
-	{ 0,           XF86XK_MonBrightnessDown, { "devos-brightness", "display", "5%-" } },
-	{ ShiftMask,   XF86XK_MonBrightnessUp,   { "devos-brightness", "display", "100%" } },
-	{ ShiftMask,   XF86XK_MonBrightnessDown, { "devos-brightness", "display", "1%" } },
-	{ Mod1Mask,    XF86XK_MonBrightnessUp,   { "devos-brightness", "display", "1%+" } },
-	{ Mod1Mask,    XF86XK_MonBrightnessDown, { "devos-brightness", "display", "1%-" } },
-	{ 0,           XF86XK_KbdBrightnessUp,   { "devos-brightness", "keyboard", "10%+" } },
-	{ 0,           XF86XK_KbdBrightnessDown, { "devos-brightness", "keyboard", "10%-" } },
-	{ ControlMask, XF86XK_MonBrightnessUp,   { "devos-brightness", "keyboard", "10%+" } },
-	{ ControlMask, XF86XK_MonBrightnessDown, { "devos-brightness", "keyboard", "10%-" } },
+	{ 0,           XF86XK_AudioRaiseVolume,  { "sxn-volume", "+5" } },
+	{ 0,           XF86XK_AudioLowerVolume,  { "sxn-volume", "-5" } },
+	{ Mod1Mask,    XF86XK_AudioRaiseVolume,  { "sxn-volume", "+1" } },
+	{ Mod1Mask,    XF86XK_AudioLowerVolume,  { "sxn-volume", "-1" } },
+	{ 0,           XF86XK_AudioMute,         { "sxn-volume", "mute-toggle" } },
+	{ 0,           XF86XK_AudioMicMute,      { "sxn-mic-mute" } },
+	{ 0,           XF86XK_MonBrightnessUp,   { "sxn-brightness", "display", "5%+" } },
+	{ 0,           XF86XK_MonBrightnessDown, { "sxn-brightness", "display", "5%-" } },
+	{ ShiftMask,   XF86XK_MonBrightnessUp,   { "sxn-brightness", "display", "100%" } },
+	{ ShiftMask,   XF86XK_MonBrightnessDown, { "sxn-brightness", "display", "1%" } },
+	{ Mod1Mask,    XF86XK_MonBrightnessUp,   { "sxn-brightness", "display", "1%+" } },
+	{ Mod1Mask,    XF86XK_MonBrightnessDown, { "sxn-brightness", "display", "1%-" } },
+	{ 0,           XF86XK_KbdBrightnessUp,   { "sxn-brightness", "keyboard", "10%+" } },
+	{ 0,           XF86XK_KbdBrightnessDown, { "sxn-brightness", "keyboard", "10%-" } },
+	{ ControlMask, XF86XK_MonBrightnessUp,   { "sxn-brightness", "keyboard", "10%+" } },
+	{ ControlMask, XF86XK_MonBrightnessDown, { "sxn-brightness", "keyboard", "10%-" } },
 };
 
 int

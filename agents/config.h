@@ -1,4 +1,4 @@
-/* devos-agents: the agents panel. */
+/* sxn-agents: the agents panel. */
 
 static const char *font      = "JetBrainsMono Nerd Font"; /* the bar's, as every panel uses */
 static const int width       = 380;   /* the card's whole width */
@@ -21,8 +21,8 @@ static const char *harnesses[][2] = {
 };
 
 /* Make something cool: the starters, asked of the
- * default agent through devos-agent make <what>, whose prompt names the skill
- * that says how it's done here (agents/skills/devos-make-*). DevOS has no
+ * default agent through sxn-agent make <what>, whose prompt names the skill
+ * that says how it's done here (agents/skills/scionux-make-*). Scionux has no
  * shell plugins, so the plugin tile makes a bar plugin. */
 static const struct { const char *glyph, *label, *make; } starters[] = {
 	{ "\U000f03d8", "Theme",      "theme" },

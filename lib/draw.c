@@ -1,8 +1,8 @@
-/* libdevos: time and drawing. No X here. */
+/* libscionux: time and drawing. No X here. */
 #include <math.h>
 #include <stdlib.h>
 
-#include "devos.h"
+#include "scionux.h"
 
 double
 dv_since(const struct timespec *t)
@@ -56,7 +56,7 @@ dv_easeout(double x)
 int
 dv_textsize(void)
 {
-	const char *s = getenv("DEVOS_TEXTSIZE");
+	const char *s = getenv("SXN_TEXTSIZE");
 	int t = s ? atoi(s) : 0;
 
 	return t >= 9 && t <= 20 ? t : 12;

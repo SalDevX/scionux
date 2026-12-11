@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-# Prints the Grok usage record as JSON; devos-agent-usage runs it. (MIT, see LICENSE)
+# Prints the Grok usage record as JSON; sxn-agent-usage runs it. (MIT, see LICENSE)
 #   grok [--force] [--limits-only]
 """Collect Grok usage into one display-ready JSON record.
 

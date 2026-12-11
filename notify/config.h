@@ -1,4 +1,4 @@
-/* devos-notify: the notifications' sizes, timings and rules. */
+/* sxn-notify: the notifications' sizes, timings and rules. */
 
 static const char *font      = "JetBrainsMono Nerd Font"; /* the panels' font */
 static const char *textfont  = "Liberation Sans";         /* the title and body */

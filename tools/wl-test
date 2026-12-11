@@ -24,8 +24,8 @@ up() {
   local before s i startup=${1:-cat >/dev/null}
   before=$(sockets)
   WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 \
-    DEVOS_WLTEST=1 env -u DISPLAY -u WAYLAND_DISPLAY \
-    setsid "$root/dwl/dwl" -s "$startup" >"${TMPDIR:-/tmp}/devos-wl-test.log" 2>&1 &
+    SXN_WLTEST=1 env -u DISPLAY -u WAYLAND_DISPLAY \
+    setsid "$root/dwl/dwl" -s "$startup" >"${TMPDIR:-/tmp}/sxn-wl-test.log" 2>&1 &
   for (( i = 0; i < 50; i++ )); do
     for s in $(sockets); do
       if [[ " $before " != *" $s "* ]]; then
@@ -35,7 +35,7 @@ up() {
     done
     sleep 0.1
   done
-  echo "wl-test: dwl didn't start; see ${TMPDIR:-/tmp}/devos-wl-test.log" >&2
+  echo "wl-test: dwl didn't start; see ${TMPDIR:-/tmp}/sxn-wl-test.log" >&2
   return 1
 }
 
@@ -46,10 +46,10 @@ down() {
     tr '\0' '\n' 2>/dev/null </proc/$p/environ | grep -qx "WAYLAND_DISPLAY=$socket" && kill "$p" 2>/dev/null
   done
   for p in $(pgrep -u "$USER" -x dwl); do
-    tr '\0' '\n' 2>/dev/null </proc/$p/environ | grep -qx 'DEVOS_WLTEST=1' && kill "$p"
+    tr '\0' '\n' 2>/dev/null </proc/$p/environ | grep -qx 'SXN_WLTEST=1' && kill "$p"
   done
   sleep 0.5
-  rm -rf "$XDG_RUNTIME_DIR/devos-$socket"
+  rm -rf "$XDG_RUNTIME_DIR/sxn-$socket"
 }
 
 pointer() {

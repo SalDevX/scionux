@@ -1,0 +1,13 @@
+#!/bin/bash
+# Sends dwl one request, a line in its "request" FIFO in the runtime folder
+# ($XDG_RUNTIME_DIR/sxn-<WAYLAND_DISPLAY>/), which wm/dwl/config.h reads:
+#   sxn-dwl-request view <tag>|carry <tag>|layout <+1|-1>|console|...
+# Fails when there's no dwl reading on this display.
+
+(( $# > 0 )) || { echo "usage: sxn-dwl-request <request>..." >&2; exit 1; }
+[[ -n ${WAYLAND_DISPLAY:-} ]] || exit 1
+fifo="${XDG_RUNTIME_DIR:-/run/user/$UID}/sxn-$WAYLAND_DISPLAY/request"
+[[ -p $fifo ]] || exit 1
+# opened for reading too, so it never waits for a reader
+exec {fd}<>"$fifo" || exit 1
+printf '%s\n' "$*" >&"$fd"

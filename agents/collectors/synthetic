@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-# Prints the Synthetic usage record as JSON; devos-agent-usage runs it. (MIT, see LICENSE)
+# Prints the Synthetic usage record as JSON; sxn-agent-usage runs it. (MIT, see LICENSE)
 #   synthetic [--force] [--limits-only]
 """Collect Synthetic usage into one display-ready JSON record.
 
@@ -230,7 +230,7 @@ def probe_quotas(key, base_url):
     headers={
       "Authorization": "Bearer " + key,
       "Accept": "application/json",
-      "User-Agent": "devos-agent-usage-synthetic/1.0",
+      "User-Agent": "sxn-agent-usage-synthetic/1.0",
     },
   )
   try:

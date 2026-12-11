@@ -1,14 +1,14 @@
 # Included by each program's Makefile after its PKGS, CFLAGS and LDLIBS:
-# links libdevos and rebuilds it when its sources change. The program's
-# target lists $(DEVOS) among its prerequisites.
+# links libscionux and rebuilds it when its sources change. The program's
+# target lists $(SXN) among its prerequisites.
 
-DEVOSDIR := $(dir $(lastword $(MAKEFILE_LIST)))
-DEVOS    := $(DEVOSDIR)libdevos.a $(DEVOSDIR)devos.h
-CFLAGS   += -I$(DEVOSDIR)
-LDLIBS   := $(DEVOSDIR)libdevos.a $(LDLIBS) $(shell pkg-config --libs x11 xext xinerama pangocairo wayland-client xkbcommon) -lm
+SXNDIR := $(dir $(lastword $(MAKEFILE_LIST)))
+SXN    := $(SXNDIR)libscionux.a $(SXNDIR)scionux.h
+CFLAGS   += -I$(SXNDIR)
+LDLIBS   := $(SXNDIR)libscionux.a $(LDLIBS) $(shell pkg-config --libs x11 xext xinerama pangocairo wayland-client xkbcommon) -lm
 
-$(DEVOSDIR)libdevos.a: FORCE
-	$(MAKE) -C $(DEVOSDIR)
+$(SXNDIR)libscionux.a: FORCE
+	$(MAKE) -C $(SXNDIR)
 
 FORCE:
 .PHONY: FORCE

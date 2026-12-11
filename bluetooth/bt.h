@@ -1,4 +1,4 @@
-/* The Bluetooth panel's model: what devos-bluetooth draws, filled by a
+/* The Bluetooth panel's model: what sxn-bluetooth draws, filled by a
  * backend (bluez.c for the machine, demo.c for invented devices). */
 #define MAXBT 64
 

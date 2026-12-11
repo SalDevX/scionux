@@ -1,5 +1,5 @@
-/* What's playing, as devos-media's daemon publishes it in the root's
- * _DEVOS_MEDIA (UTF8_STRING): the active player's key on the first line, then
+/* What's playing, as sxn-media's daemon publishes it in the root's
+ * _SXN_MEDIA (UTF8_STRING): the active player's key on the first line, then
  * a line per player in order (playing first, by when
  * they started, proxies after, then by name),
  *
@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "devos.h"
+#include "scionux.h"
 
 static char *
 field(char **p)

@@ -1,4 +1,4 @@
-/* libdevos: icons by name from the icon theme, as the freedesktop spec
+/* libscionux: icons by name from the icon theme, as the freedesktop spec
  * looks them up. No X here. */
 #include <limits.h>
 #include <stdint.h>
@@ -9,7 +9,7 @@
 
 #include <librsvg/rsvg.h>
 
-#include "devos.h"
+#include "scionux.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 #define MAXDIRS   16
@@ -27,7 +27,7 @@ xstrdup(const char *s)
 	char *p = strdup(s);
 
 	if (!p) {
-		perror("libdevos: strdup");
+		perror("libscionux: strdup");
 		exit(1);
 	}
 	return p;

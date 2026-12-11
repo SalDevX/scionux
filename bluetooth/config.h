@@ -1,4 +1,4 @@
-/* devos-bluetooth: the Bluetooth panel. */
+/* sxn-bluetooth: the Bluetooth panel. */
 
 static const char *font      = "JetBrainsMono Nerd Font"; /* the bar's, as every panel uses */
 static const int width       = 380;  /* the card's whole width */

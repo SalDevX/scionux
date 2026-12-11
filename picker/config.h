@@ -1,4 +1,4 @@
-/* devos-picker: the image picker, the carousel the theme and background
+/* sxn-picker: the image picker, the carousel the theme and background
  * menus open. */
 
 static const char *font      = "JetBrainsMono Nerd Font";

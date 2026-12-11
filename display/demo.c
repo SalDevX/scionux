@@ -1,6 +1,6 @@
-/* The display panel's demo: a built-in display and, unless DEVOS_DISPDEMO
+/* The display panel's demo: a built-in display and, unless SXN_DISPDEMO
  * says otherwise, an outside one, acting out every change a moment later
- * and touching nothing real. DEVOS_DISPDEMO picks a start: dual (the
+ * and touching nothing real. SXN_DISPDEMO picks a start: dual (the
  * default), single, mirror, rotated, highrate (the built-in one at 120 Hz). */
 #include <glib.h>
 #include <stdio.h>
@@ -53,7 +53,7 @@ start(void *dpy)
 	                              { 1440, 900 }, { 1280, 800 }, { 1920, 1080 }, { 1024, 768 } };
 	static const int lg[][2] = { { 3840, 2160 }, { 2560, 1440 }, { 1920, 1080 }, { 1280, 720 } };
 	static const double mac60[] = { 59.95 }, mac120[] = { 59.95, 120.0 }, lgrates[] = { 60.0, 119.88, 143.97, 50.0 };
-	const char *what = getenv("DEVOS_DISPDEMO");
+	const char *what = getenv("SXN_DISPDEMO");
 	Disp *b = &ds.d[0], *e = &ds.d[1];
 
 	what = what ? what : "dual";

@@ -1,0 +1,8 @@
+#!/bin/bash
+# The dwm session's file manager: Folio, built in folio/ (see the README).
+# It follows the theme through the link sxn-theme keeps for it at
+# ~/.local/state/omarchy/current/theme, the only place Folio looks.
+#   sxn-files [folder or file...]
+
+root="$(dirname "$(readlink -f "$0")")/.."
+exec "$root/folio/build/folio" "$@"

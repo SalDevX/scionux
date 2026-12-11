@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# devos-agent look theme <name|dir> [--out file.png]
+# sxn-agent look theme <name|dir> [--out file.png]
 #
 # Draws a theme as a desktop (its first background, the bar, a terminal and a
 # window in its colours) without applying it, and checks the palette: every
@@ -16,7 +16,7 @@ import tempfile
 
 args = sys.argv[1:]
 if not args or args[0].startswith("-"):
-    sys.exit("Usage: devos-agent look theme <name|dir> [--out file.png]")
+    sys.exit("Usage: sxn-agent look theme <name|dir> [--out file.png]")
 found = subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "themedir"), args[0]],
                        capture_output=True, text=True)
 if found.returncode != 0:
@@ -83,7 +83,7 @@ if mode == "dark" and luminance(bg) > 0.2:
     problems.append(f"mode is dark but background {bg} is light")
 
 bgdir = os.path.join(theme, "backgrounds")
-# Backgrounds are optional here: without them, devos-theme set leaves the
+# Backgrounds are optional here: without them, sxn-theme set leaves the
 # wallpaper as it is.
 images = sorted(f for f in os.listdir(bgdir) if os.path.isfile(os.path.join(bgdir, f))) if os.path.isdir(bgdir) else []
 for name in images:
@@ -116,7 +116,7 @@ def rect(x0, y0, x1, y1, fill, stroke=None, width=0):
 def text(x, y, s, fill, size=15):
     draw.extend(["-stroke", "none", "-fill", fill, "-font", mono, "-pointsize", str(size), "-annotate", f"+{x}+{y}", s])
 
-# The bar, as bar/devos-bar draws it: the workspaces on the left (the one in
+# The bar, as bar/sxn-bar draws it: the workspaces on the left (the one in
 # view in the accent, the empty ones dimmed), the clock in the middle, the
 # modules on the right, one urgent.
 rect(0, 0, W, 26, c("background"))
@@ -162,7 +162,7 @@ if result.returncode != 0:
     print("preview failed: " + result.stderr.strip()[:300], file=sys.stderr)
     sys.exit(1)
 print(f"screenshot: {out}")
-print(f"backgrounds: {len(images)} ({', '.join(images[:6])})" if images else "backgrounds: none (devos-theme set keeps the wallpaper)")
+print(f"backgrounds: {len(images)} ({', '.join(images[:6])})" if images else "backgrounds: none (sxn-theme set keeps the wallpaper)")
 print("problems:" if problems else "problems: none")
 for p in problems:
     print("  - " + p)

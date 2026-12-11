@@ -1,4 +1,4 @@
-/* The audio panel's model: what devos-audio draws, filled by a backend
+/* The audio panel's model: what sxn-audio draws, filled by a backend
  * (pulse.c for PipeWire through its PulseAudio server, demo.c for invented
  * devices). Volumes are 0 to 1 at 100%; a stream goes to 1.5. */
 #define MAXDEVS    16
@@ -57,7 +57,7 @@ int devkind(int sink, const char *blob);
 
 /* A stream's label, and whether it is a player's: an app's name as its
  * media player gives it (Spotify's stream is only "audio-src"), and whether
- * it's the player devos-media has active. players is the root's
- * _DEVOS_MEDIA, as libdevos reads it. */
+ * it's the player sxn-media has active. players is the root's
+ * _SXN_MEDIA, as libscionux reads it. */
 void streamlabel(int i, const void *players, char *out, size_t size);
 int streamactive(int i, const void *players);

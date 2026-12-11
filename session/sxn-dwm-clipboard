@@ -1,0 +1,30 @@
+#!/bin/bash
+# The universal clipboard on the Command key: Super + C / V / X / A send
+# the app its own copy, paste, cut or select-all shortcut. Terminals take
+# Ctrl + Shift, since Ctrl + C there stops the running program.
+#   sxn-dwm-clipboard copy|paste|cut|all|history
+
+send() {
+  local key=$1
+  case "$(sxn-ui focused)" in
+    sxn-*|Alacritty|kitty|XTerm|URxvt|St|Xfce4-terminal|com.mitchellh.ghostty|org.wezfurlong.wezterm)
+      if [[ $key == "c" || $key == "v" ]]; then
+        xdotool key --clearmodifiers "ctrl+shift+$key"
+        return
+      fi
+      ;;
+  esac
+  xdotool key --clearmodifiers "ctrl+$key"
+}
+
+case $1 in
+  copy) send c ;;
+  paste) send v ;;
+  cut) send x ;;
+  all) send a ;;
+  history)
+    # clipmenu puts the pick back on the clipboard itself; sxn-menu stands
+    # in for dmenu, and takes the clips' lines as they are.
+    CM_LAUNCHER=sxn-menu clipmenu -p "Clipboard:" --plain
+    ;;
+esac

@@ -113,7 +113,7 @@ hoursfrom(const Reading *r, int n, time_t now, int pluggednow, double levelnow)
 }
 
 /* The screen log: "<unix time> on|off" a line, written at login and logout
- * and around the lock (devos-dwm-session, devos-dwm-lock). The screen counts
+ * and around the lock (sxn-dwm-session, sxn-dwm-lock). The screen counts
  * as on while the session is unlocked: the lock comes with the screen going
  * off at idle and before sleep. A session that ended without its "off" (a
  * crash) counts until its next line in the same boot, and not past a boot. */

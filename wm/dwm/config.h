@@ -1,5 +1,5 @@
-/* devos: dwm on X11, with DevOS's hotkeys and layouts.
- * Everything devos adds lives in this file; dwm.c is upstream's, untouched. */
+/* Scionux: dwm on X11, with Scionux's hotkeys and layouts.
+ * Everything Scionux adds lives in this file; dwm.c is upstream's, untouched. */
 
 #include <limits.h>
 #include <X11/XF86keysym.h>
@@ -9,7 +9,7 @@ static const unsigned int borderpx  = 2;        /* border pixel of windows */
 static const unsigned int snap      = 32;       /* snap pixel */
 static const int showbar            = 1;        /* 0 means no bar */
 static const int topbar             = 1;        /* 0 means bottom bar */
-static int barheight                = 26;       /* bar/devos-bar's height, which dwm keeps free; at text size 12, scaled at start as the bar does (dv_px) */
+static int barheight                = 26;       /* bar/sxn-bar's height, which dwm keeps free; at text size 12, scaled at start as the bar does (dv_px) */
 static const char *fonts[]          = { "JetBrainsMono Nerd Font:size=10" };
 
 /* Colours until the theme says otherwise; see loadtheme() below. The theme
@@ -35,11 +35,11 @@ static const Rule rules[] = {
 	 *	WM_NAME(STRING) = title
 	 */
 	/* class      instance          title       tags mask     isfloating   monitor */
-	{ NULL,       "devos-console",  NULL,       0,            1,           -1 }, /* the drop-down agent console floats */
-	{ NULL,       "devos-ask",      NULL,       0,            1,           -1 }, /* and so do quick answers */
+	{ NULL,       "sxn-console",  NULL,       0,            1,           -1 }, /* the drop-down agent console floats */
+	{ NULL,       "sxn-ask",      NULL,       0,            1,           -1 }, /* and so do quick answers */
 	{ "flameshot", NULL,            NULL,       0,            1,           -1 },
 	{ "Yad",      NULL,             NULL,       0,            1,           -1 },
-	/* what the top bar's buttons open (session/devos-bar-action) */
+	/* what the top bar's buttons open (session/sxn-bar-action) */
 	{ "Pavucontrol", NULL,          NULL,       0,            1,           -1 },
 	{ ".blueman-manager-wrapped", NULL, NULL,   0,            1,           -1 },
 	{ "Blueman-manager", NULL,      NULL,       0,            1,           -1 },
@@ -145,11 +145,11 @@ monoclegaps(Monitor *m)
 		place(c, m->wx + g, m->wy + g, m->ww - 2 * g, m->wh - 2 * g);
 }
 
-/* Zones: a layout drawn in Mission Control's Layout mode (devos-mission).
+/* Zones: a layout drawn in Mission Control's Layout mode (sxn-mission).
  * Each tag has its own set of zones, boxes in ten-thousandths of the area
- * inside the gaps, which Mission Control writes to the root as _DEVOS_ZONES
+ * inside the gaps, which Mission Control writes to the root as _SXN_ZONES
  * (CARDINALs: for each of the nine tags, a count and then x, y, width and
- * height per zone) and saves for the next login. A window's _DEVOS_ZONE
+ * height per zone) and saves for the next login. A window's _SXN_ZONE
  * (CARDINAL) says which zone it goes in. Windows without one fill the empty
  * zones in order, then share the largest; windows sharing a zone split it
  * along its longer side. A tag nobody drew uses a main area and two stacked. */
@@ -163,8 +163,8 @@ zoneatoms(void)
 {
 	if (zonesatom)
 		return;
-	zonesatom = XInternAtom(dpy, "_DEVOS_ZONES", False);
-	zoneatom = XInternAtom(dpy, "_DEVOS_ZONE", False);
+	zonesatom = XInternAtom(dpy, "_SXN_ZONES", False);
+	zoneatom = XInternAtom(dpy, "_SXN_ZONE", False);
 }
 
 static void
@@ -294,7 +294,7 @@ static const Layout layouts[] = {
  * to is the lowest in view. viewtag() puts the next tag's layout in place
  * before view() arranges, so windows move once; synctaglayout(), after every
  * event, keeps the layout of the tag in view and catches the other ways a tag
- * comes into view. They are kept in ~/.local/state/devos/layouts, a symbol a
+ * comes into view. They are kept in ~/.local/state/scionux/layouts, a symbol a
  * tag, for the next login. */
 static const Layout *taglt[LENGTH(tags)];
 static int ltag = -1;
@@ -322,9 +322,9 @@ taglayoutfile(void)
 	const char *s = getenv("XDG_STATE_HOME"), *h = getenv("HOME");
 
 	if (s && *s)
-		snprintf(path, sizeof path, "%s/devos/layouts", s);
+		snprintf(path, sizeof path, "%s/scionux/layouts", s);
 	else
-		snprintf(path, sizeof path, "%s/.local/state/devos/layouts", h ? h : ".");
+		snprintf(path, sizeof path, "%s/.local/state/scionux/layouts", h ? h : ".");
 	return path;
 }
 
@@ -410,9 +410,9 @@ viewtag(const Arg *arg)
 	view(arg);
 }
 
-/* Theme. devos-theme renders the theme's colours to
- * ~/.local/state/devos/theme/dwm-colors, one "<name> #rrggbb" a line, then
- * sets the _DEVOS_THEME property on the root window. dwm already listens to
+/* Theme. sxn-theme renders the theme's colours to
+ * ~/.local/state/scionux/theme/dwm-colors, one "<name> #rrggbb" a line, then
+ * sets the _SXN_THEME property on the root window. dwm already listens to
  * the root window's properties (that is how the bar's status text arrives), so
  * a wrapper around its property handler reloads the colours.
  *
@@ -435,7 +435,7 @@ loadtheme(void)
 
 	if (!home)
 		return;
-	snprintf(path, sizeof(path), "%s/.local/state/devos/theme/dwm-colors", home);
+	snprintf(path, sizeof(path), "%s/.local/state/scionux/theme/dwm-colors", home);
 	if (!(f = fopen(path, "r")))
 		return;
 	while (fscanf(f, "%15s %15s", name, value) == 2) {
@@ -468,8 +468,8 @@ reloadtheme(void)
 }
 
 /* The display panel's text size: the bar is that much taller (lib/draw.c's
- * dv_px, which dwm doesn't link). At start from DEVOS_TEXTSIZE, which
- * devos-dwm-session exports; then live from the root's _DEVOS_TEXTSIZE,
+ * dv_px, which dwm doesn't link). At start from SXN_TEXTSIZE, which
+ * sxn-dwm-session exports; then live from the root's _SXN_TEXTSIZE,
  * which the panel sets as its slider moves: the room kept for the bar
  * changes at once, and programs started after get the new size. */
 static Atom textsizeatom;
@@ -483,7 +483,7 @@ scalebar(int t)
 		t = 12;
 	barheight = (26 * t + 6) / 12;
 	snprintf(v, sizeof v, "%d", t);
-	setenv("DEVOS_TEXTSIZE", v, 1);
+	setenv("SXN_TEXTSIZE", v, 1);
 }
 
 static void
@@ -526,9 +526,9 @@ themepropertynotify(XEvent *e)
 	XPropertyEvent *ev = &e->xproperty;
 
 	if (!themeatom)
-		themeatom = XInternAtom(dpy, "_DEVOS_THEME", False);
+		themeatom = XInternAtom(dpy, "_SXN_THEME", False);
 	if (!textsizeatom)
-		textsizeatom = XInternAtom(dpy, "_DEVOS_TEXTSIZE", False);
+		textsizeatom = XInternAtom(dpy, "_SXN_TEXTSIZE", False);
 	if (ev->window == root && ev->atom == themeatom) {
 		reloadtheme();
 		return;
@@ -942,9 +942,9 @@ static void (*ewmhnext[LASTEvent])(XEvent *);
 __attribute__((constructor)) static void
 setuphooks(void)
 {
-	/* the display panel's text size, which devos-dwm-session exports: the
+	/* the display panel's text size, which sxn-dwm-session exports: the
 	 * bar is that much taller (lib/draw.c's dv_px, which dwm doesn't link) */
-	const char *ts = getenv("DEVOS_TEXTSIZE");
+	const char *ts = getenv("SXN_TEXTSIZE");
 
 	scalebar(ts ? atoi(ts) : 0);
 	loadtheme();
@@ -1037,9 +1037,9 @@ togglefullscreen(const Arg *arg)
 /* The drop-down console: Super + ` brings it down
  * over the current tag with the default agent in it, starting it the first
  * time, and puts it away again. Put away, it waits on a tag no key shows. */
-#define CONSOLE_CLASS "devos-console"
+#define CONSOLE_CLASS "sxn-console"
 #define CONSOLE_HIDDEN (1u << LENGTH(tags))
-static const char *consolecmd[] = { "devos-ui", "term", CONSOLE_CLASS, "devos-agent", "run", NULL };
+static const char *consolecmd[] = { "sxn-ui", "term", CONSOLE_CLASS, "sxn-agent", "run", NULL };
 
 static Client *
 findconsole(void)
@@ -1104,7 +1104,7 @@ toggleconsole(const Arg *arg)
  *                            it switches tags under itself)
  *   _NET_WM_DESKTOP          move a window to a tag, or every tag
  *   _NET_CLOSE_WINDOW        close it, as Super + W does
- * Each window also carries _DEVOS_CLIENT_GEOMETRY, where dwm last laid it out
+ * Each window also carries _SXN_CLIENT_GEOMETRY, where dwm last laid it out
  * (x, y, width, height): dwm parks windows on hidden tags off the screen, so
  * an overview drawing a tag's windows asks where they go instead. */
 #define MINIMIZED (1u << (LENGTH(tags) + 1))
@@ -1123,7 +1123,7 @@ wmatoms(void)
 	netclose = XInternAtom(dpy, "_NET_CLOSE_WINDOW", False);
 	netsticky = XInternAtom(dpy, "_NET_WM_STATE_STICKY", False);
 	nethidden = XInternAtom(dpy, "_NET_WM_STATE_HIDDEN", False);
-	clientgeom = XInternAtom(dpy, "_DEVOS_CLIENT_GEOMETRY", False);
+	clientgeom = XInternAtom(dpy, "_SXN_CLIENT_GEOMETRY", False);
 }
 
 static int
@@ -1367,7 +1367,7 @@ wmclientmessage(XClientMessageEvent *cme, Client *c)
 
 /* Two windows trade places: their turns in the tiling order (dwindle, tile,
  * monocle and a zone's share all follow it) and their zones. Mission Control
- * sends _DEVOS_SWAP to the root with the two windows, when one is dropped on
+ * sends _SXN_SWAP to the root with the two windows, when one is dropped on
  * the other. */
 static void
 swapzoneprop(Client *a, Client *b)
@@ -1424,10 +1424,10 @@ dockclientmessage(XEvent *e)
 	/* The top bar: a tag to view, or the next layout. Mission Control: a
 	 * layout by its place in layouts[]. */
 	if (!cycle) {
-		cycle = XInternAtom(dpy, "_DEVOS_CYCLE_LAYOUT", False);
+		cycle = XInternAtom(dpy, "_SXN_CYCLE_LAYOUT", False);
 		desktop = XInternAtom(dpy, "_NET_CURRENT_DESKTOP", False);
-		setlt = XInternAtom(dpy, "_DEVOS_SET_LAYOUT", False);
-		swap = XInternAtom(dpy, "_DEVOS_SWAP", False);
+		setlt = XInternAtom(dpy, "_SXN_SET_LAYOUT", False);
+		swap = XInternAtom(dpy, "_SXN_SWAP", False);
 	}
 	if (cme->window == root && cme->message_type == swap) {
 		swapclients(wintoclient((Window)cme->data.l[0]), wintoclient((Window)cme->data.l[1]));
@@ -1475,7 +1475,7 @@ dockclientmessage(XEvent *e)
 	restack(selmon);
 }
 
-/* Tags as EWMH desktops, for the dock (dock/devos-dock), which hides once
+/* Tags as EWMH desktops, for the dock (dock/sxn-dock), which hides once
  * the tag in view has a window and brings windows forward on other tags.
  * _NET_CLIENT_LIST_STACKING is kept too, for pagers and docks that need it.
  * They are kept up here after each event that can change them; a property
@@ -1583,13 +1583,13 @@ syncewmh(void)
 	}
 }
 
-/* The top bar is bar/devos-bar, not dwm's own. dwm keeps its
+/* The top bar is bar/sxn-bar, not dwm's own. dwm keeps its
  * bar's space (at the height of ours) and its bar window, hidden, and tells
- * devos-bar what to show on root window properties:
- *   _DEVOS_BAR_STATE  CARDINAL: the bar is on (Super + Ctrl + B), the tags
+ * sxn-bar what to show on root window properties:
+ *   _SXN_BAR_STATE  CARDINAL: the bar is on (Super + Ctrl + B), the tags
  *                     with windows, the urgent tags, the tags in view, and
  *                     whether a fullscreen window is in view
- *   _DEVOS_LAYOUT     the layout's symbol
+ *   _SXN_LAYOUT     the layout's symbol
  * dwm makes a bar window for each monitor when it starts and when monitors
  * change; each new one is hidden here. */
 static void
@@ -1607,8 +1607,8 @@ syncbar(void)
 	int i, fresh = 0;
 
 	if (!state) {
-		state = XInternAtom(dpy, "_DEVOS_BAR_STATE", False);
-		layout = XInternAtom(dpy, "_DEVOS_LAYOUT", False);
+		state = XInternAtom(dpy, "_SXN_BAR_STATE", False);
+		layout = XInternAtom(dpy, "_SXN_LAYOUT", False);
 	}
 	for (m = mons; m; m = m->next) {
 		for (i = 0; i < nhidden && hidden[i] != m->barwin; i++);
@@ -1664,7 +1664,7 @@ ewmhevent(XEvent *e)
 	synchandles(e->type != PropertyNotify && e->type != Expose);
 }
 
-/* Web apps (devos-webapp's --app windows, whose instance is the site, and
+/* Web apps (sxn-webapp's --app windows, whose instance is the site, and
  * installed ones, crx_…) are drawn without a border, like a native app's
  * content edge to edge. The browser's own windows keep theirs: their instance
  * is the browser's name, the class's in lower case (followed by the profile's
@@ -1722,19 +1722,19 @@ consolemaprequest(XEvent *e)
 	}
 }
 
-/* commands. The launcher, terminal and menus go through devos-ui: the menus
- * and launcher are devos-menu, the terminal Alacritty, themed. */
+/* commands. The launcher, terminal and menus go through sxn-ui: the menus
+ * and launcher are sxn-menu, the terminal Alacritty, themed. */
 static char dmenumon[2] = "0"; /* component of dmenucmd, manipulated in spawn() */
-static const char *dmenucmd[]   = { "devos-ui", "run", NULL };
-static const char *appscmd[]    = { "devos-dock", "apps", NULL };
-static const char *termcmd[]    = { "devos-ui", "term", NULL };
+static const char *dmenucmd[]   = { "sxn-ui", "run", NULL };
+static const char *appscmd[]    = { "sxn-dock", "apps", NULL };
+static const char *termcmd[]    = { "sxn-ui", "term", NULL };
 static const char *browsercmd[] = { "brave", NULL };
 static const char *privatecmd[] = { "brave", "--incognito", NULL };
-static const char *filescmd[]   = { "devos-files", NULL };
-static const char *editorcmd[]  = { "devos-ui", "term", "", "nvim", NULL };
-static const char *powercmd[]   = { "devos-dwm-menu", "system", NULL }; /* the system menu at System */
-static const char *dashcmd[]    = { "devos-dashboard", NULL }; /* Mission Control */
-static const char *calccmd[]    = { "devos-ui", "term", "devos-calc", "qalc", NULL };
+static const char *filescmd[]   = { "sxn-files", NULL };
+static const char *editorcmd[]  = { "sxn-ui", "term", "", "nvim", NULL };
+static const char *powercmd[]   = { "sxn-dwm-menu", "system", NULL }; /* the system menu at System */
+static const char *dashcmd[]    = { "sxn-dashboard", NULL }; /* Mission Control */
+static const char *calccmd[]    = { "sxn-ui", "term", "sxn-calc", "qalc", NULL };
 
 /* wifi toggle – shows current network and toggles the connection */
 static const char *wificmd[] = { "sh", "-c",
@@ -1749,10 +1749,10 @@ static const char *volupcmd[] = { "wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@",
 /* battery status (read-only query) */
 static const char *batterycmd[] = { "cat", "/sys/class/power_supply/BAT0/capacity", NULL };
 
-/* Each shows the new level on the OSD (osd/devos-osd). */
-#define KBD_LIGHT "devos-brightness keyboard "
-#define SCREEN    "devos-brightness display "
-#define VOLUME    "devos-volume "
+/* Each shows the new level on the OSD (osd/sxn-osd). */
+#define KBD_LIGHT "sxn-brightness keyboard "
+#define SCREEN    "sxn-brightness display "
+#define VOLUME    "sxn-volume "
 
 static const Key keys[] = {
 	/* modifier                  key                       function          argument */
@@ -1774,47 +1774,47 @@ static const Key keys[] = {
 	{ MODKEY|SHIFT,              XK_q,                     spawn,            {.v = calccmd} },
 
 	/* AI: the default agent in a window, or dropped down as a console */
-	{ MODKEY|SHIFT|CTRL,         XK_a,                     spawn,            SHCMD("devos-agent launch") },
+	{ MODKEY|SHIFT|CTRL,         XK_a,                     spawn,            SHCMD("sxn-agent launch") },
 	{ MODKEY,                    XK_grave,                 toggleconsole,    {0} },
-	{ MODKEY|CTRL|ALT,           XK_a,                     spawn,            SHCMD("devos-ask") },
-	{ ALT,                       XK_space,                 spawn,            SHCMD("devos-dictate toggle") },
+	{ MODKEY|CTRL|ALT,           XK_a,                     spawn,            SHCMD("sxn-ask") },
+	{ ALT,                       XK_space,                 spawn,            SHCMD("sxn-dictate toggle") },
 	{ 0,                         XF86XK_Calculator,        spawn,            {.v = calccmd} },
 
 	/* Universal clipboard on the Command key, and its history */
-	{ MODKEY,                    XK_c,                     spawn,            SHCMD("devos-dwm-clipboard copy") },
-	{ MODKEY,                    XK_v,                     spawn,            SHCMD("devos-dwm-clipboard paste") },
-	{ MODKEY,                    XK_x,                     spawn,            SHCMD("devos-dwm-clipboard cut") },
-	{ MODKEY,                    XK_a,                     spawn,            SHCMD("devos-dwm-clipboard all") },
-	{ MODKEY|CTRL,               XK_v,                     spawn,            SHCMD("devos-dwm-clipboard history") },
+	{ MODKEY,                    XK_c,                     spawn,            SHCMD("sxn-dwm-clipboard copy") },
+	{ MODKEY,                    XK_v,                     spawn,            SHCMD("sxn-dwm-clipboard paste") },
+	{ MODKEY,                    XK_x,                     spawn,            SHCMD("sxn-dwm-clipboard cut") },
+	{ MODKEY,                    XK_a,                     spawn,            SHCMD("sxn-dwm-clipboard all") },
+	{ MODKEY|CTRL,               XK_v,                     spawn,            SHCMD("sxn-dwm-clipboard history") },
 
 	/* Panels and system menus */
-	{ MODKEY|CTRL,               XK_c,                     spawn,            SHCMD("devos-dwm-capture menu") },
-	{ MODKEY|CTRL,               XK_o,                     spawn,            SHCMD("devos-dwm-toggle menu") },
-	{ MODKEY|CTRL,               XK_e,                     spawn,            SHCMD("devos-emoji") },      /* the emoji picker */
-	{ MODKEY|CTRL,               XK_d,                     spawn,            SHCMD("devos-panel display") }, /* the display panel */
-	{ MODKEY|CTRL,               XK_i,                     spawn,            SHCMD("devos-dwm-toggle idle") },
-	{ MODKEY|CTRL,               XK_space,                 spawn,            SHCMD("devos-background menu") },
-	{ MODKEY|CTRL,               XK_t,                     spawn,            SHCMD("devos-theme menu") },
-	{ MODKEY|SHIFT|CTRL,         XK_space,                 spawn,            SHCMD("devos-theme menu") },
-	{ MODKEY|CTRL,               XK_w,                     spawn,            SHCMD("devos-background menu") },
+	{ MODKEY|CTRL,               XK_c,                     spawn,            SHCMD("sxn-dwm-capture menu") },
+	{ MODKEY|CTRL,               XK_o,                     spawn,            SHCMD("sxn-dwm-toggle menu") },
+	{ MODKEY|CTRL,               XK_e,                     spawn,            SHCMD("sxn-emoji") },      /* the emoji picker */
+	{ MODKEY|CTRL,               XK_d,                     spawn,            SHCMD("sxn-panel display") }, /* the display panel */
+	{ MODKEY|CTRL,               XK_i,                     spawn,            SHCMD("sxn-dwm-toggle idle") },
+	{ MODKEY|CTRL,               XK_space,                 spawn,            SHCMD("sxn-background menu") },
+	{ MODKEY|CTRL,               XK_t,                     spawn,            SHCMD("sxn-theme menu") },
+	{ MODKEY|SHIFT|CTRL,         XK_space,                 spawn,            SHCMD("sxn-theme menu") },
+	{ MODKEY|CTRL,               XK_w,                     spawn,            SHCMD("sxn-background menu") },
 	{ MODKEY|CTRL,               XK_b,                     togglebar,        {0} },
 
 	/* Capture: Print takes a region, Alt + Print records one (again to stop).
 	 * The MacBook has no Print key, so Super + Ctrl + Alt + C does it too. */
-	{ 0,                         XK_Print,                 spawn,            SHCMD("devos-dwm-capture screenshot") },
-	{ MODKEY|CTRL|ALT,           XK_c,                     spawn,            SHCMD("devos-dwm-capture screenshot") },
-	{ ALT,                       XK_Print,                 spawn,            SHCMD("devos-dwm-capture record") },
-	{ MODKEY|SHIFT|CTRL|ALT,     XK_c,                     spawn,            SHCMD("devos-dwm-capture record-silent") },
-	{ MODKEY,                    XK_Print,                 spawn,            SHCMD("devos-dwm-capture color") },
-	{ MODKEY|CTRL,               XK_Print,                 spawn,            SHCMD("devos-dwm-capture text") },
+	{ 0,                         XK_Print,                 spawn,            SHCMD("sxn-dwm-capture screenshot") },
+	{ MODKEY|CTRL|ALT,           XK_c,                     spawn,            SHCMD("sxn-dwm-capture screenshot") },
+	{ ALT,                       XK_Print,                 spawn,            SHCMD("sxn-dwm-capture record") },
+	{ MODKEY|SHIFT|CTRL|ALT,     XK_c,                     spawn,            SHCMD("sxn-dwm-capture record-silent") },
+	{ MODKEY,                    XK_Print,                 spawn,            SHCMD("sxn-dwm-capture color") },
+	{ MODKEY|CTRL,               XK_Print,                 spawn,            SHCMD("sxn-dwm-capture text") },
 
 	/* Notifications */
-	{ MODKEY,                    XK_comma,                 spawn,            SHCMD("devos-notify invoke") },     /* its action, or its app */
-	{ MODKEY|ALT,                XK_comma,                 spawn,            SHCMD("devos-notify dismiss") },
-	{ MODKEY|SHIFT,              XK_comma,                 spawn,            SHCMD("devos-notify dismiss-all") },
-	{ MODKEY|SHIFT|ALT,          XK_comma,                 spawn,            SHCMD("devos-notify history") },    /* the last few closed */
-	{ MODKEY|CTRL,               XK_comma,                 spawn,            SHCMD("devos-notify keyboard") },   /* work the cards from the keys */
-	{ MODKEY|CTRL|ALT,           XK_comma,                 spawn,            SHCMD("devos-dwm-toggle silence") },
+	{ MODKEY,                    XK_comma,                 spawn,            SHCMD("sxn-notify invoke") },     /* its action, or its app */
+	{ MODKEY|ALT,                XK_comma,                 spawn,            SHCMD("sxn-notify dismiss") },
+	{ MODKEY|SHIFT,              XK_comma,                 spawn,            SHCMD("sxn-notify dismiss-all") },
+	{ MODKEY|SHIFT|ALT,          XK_comma,                 spawn,            SHCMD("sxn-notify history") },    /* the last few closed */
+	{ MODKEY|CTRL,               XK_comma,                 spawn,            SHCMD("sxn-notify keyboard") },   /* work the cards from the keys */
+	{ MODKEY|CTRL|ALT,           XK_comma,                 spawn,            SHCMD("sxn-dwm-toggle silence") },
 
 	/* Windows */
 	{ MODKEY,                    XK_w,                     killclient,       {0} },
@@ -1877,7 +1877,7 @@ static const Key keys[] = {
 	{ MODKEY,                    XK_w,                     spawn,            {.v = wificmd} },
 	{ MODKEY,                    XK_b,                     spawn,            {.v = batterycmd} },
 	{ 0,                         XF86XK_AudioMute,         spawn, SHCMD(VOLUME "mute-toggle") },
-	{ 0,                         XF86XK_AudioMicMute,      spawn, SHCMD("devos-mic-mute") },
+	{ 0,                         XF86XK_AudioMicMute,      spawn, SHCMD("sxn-mic-mute") },
 	{ 0,                         XF86XK_MonBrightnessUp,   spawn, SHCMD(SCREEN "5%+") },
 	{ 0,                         XF86XK_MonBrightnessDown, spawn, SHCMD(SCREEN "5%-") },
 	{ SHIFT,                     XF86XK_MonBrightnessUp,   spawn, SHCMD(SCREEN "100%") },
@@ -1890,10 +1890,10 @@ static const Key keys[] = {
 	{ CTRL,                      XF86XK_MonBrightnessDown, spawn, SHCMD(KBD_LIGHT "10%-") },
 
 	/* Media */
-	{ 0,                         XF86XK_AudioPlay,         spawn, SHCMD("devos-media play-pause") },
-	{ 0,                         XF86XK_AudioPause,        spawn, SHCMD("devos-media play-pause") },
-	{ 0,                         XF86XK_AudioNext,         spawn, SHCMD("devos-media next") },
-	{ 0,                         XF86XK_AudioPrev,         spawn, SHCMD("devos-media previous") },
+	{ 0,                         XF86XK_AudioPlay,         spawn, SHCMD("sxn-media play-pause") },
+	{ 0,                         XF86XK_AudioPause,        spawn, SHCMD("sxn-media play-pause") },
+	{ 0,                         XF86XK_AudioNext,         spawn, SHCMD("sxn-media next") },
+	{ 0,                         XF86XK_AudioPrev,         spawn, SHCMD("sxn-media previous") },
 	{ 0,                         XF86XK_Eject,             spawn, SHCMD("eject") },
 
 	/* Leaving: Ctrl + Alt + Backspace quits dwm at once, as X used to.
@@ -1902,7 +1902,7 @@ static const Key keys[] = {
 };
 
 /*
- * Click on a status-text segment. devos-dwm-status builds the bar text as
+ * Click on a status-text segment. sxn-dwm-status builds the bar text as
  *   " <wifi>  ·  <volume>  ·  <battery>  ·  <date> "
  * segments separated by the middle dot. Map each segment to a command:
  *   wifi    -> wificmd   (toggle Wi‑Fi)

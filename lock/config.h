@@ -1,4 +1,4 @@
-/* devos-lock: the lock screen */
+/* sxn-lock: the lock screen */
 
 /* The text. */
 static const char *placeholder = "Enter Password";

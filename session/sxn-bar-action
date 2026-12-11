@@ -1,0 +1,89 @@
+#!/bin/bash
+# What a click on the top bar (bar/sxn-bar) does. Buttons are X's: 1 left,
+# 2 middle, 3 right, 4 and 5 the wheel. The left button opens the
+# panels (session/sxn-panel) under the button clicked; the bar says where
+# in SXN_BAR_X.
+#   sxn-bar-action <module> <button>
+
+module=$1
+button=$2
+
+# A plugin of the user's (~/.config/scionux/bar/plugins/<name>/click), given the
+# button; the bar never names one after a module of its own.
+case $module in
+  menu | clock | media | elsewhen | audio | agents | network | bluetooth | display | battery | nightlight | silence | awake) ;;
+  *)
+    plugin="${XDG_CONFIG_HOME:-$HOME/.config}/scionux/bar/plugins/$module"
+    [[ $module =~ ^[A-Za-z0-9._-]+$ && -x $plugin/click ]] && cd "$plugin" && exec ./click "$button"
+    exit 0
+    ;;
+esac
+
+case $module:$button in
+  menu:1) exec sxn-dwm-menu ;;  # the system menu
+  menu:3) exec sxn-ui term ;;
+
+  clock:1) exec sxn-panel calendar ;;
+  clock:2) exec sxn-panel elsewhen ;;
+
+  # The world clock, Elsewhen.
+  elsewhen:1) exec sxn-panel elsewhen ;;
+
+  # What's playing: play or pause, skip, the card.
+  media:1) exec sxn-media play-pause ;;
+  media:2) exec sxn-media next ;;
+  media:3) exec sxn-panel media ;;
+  media:4) exec sxn-media previous ;;
+  media:5) exec sxn-media next ;;
+
+  audio:1) exec sxn-panel audio ;;
+  # The right button mutes output and input together (unmutes both
+  # if neither is audible), the wheel steps the volume with the OSD.
+  audio:3)
+    sink="$(sxn-audio-output-sink)"
+    mute=0
+    for state in "$(LC_ALL=C pactl get-sink-mute "$sink" 2>/dev/null)" \
+      "$(LC_ALL=C pactl get-source-mute @DEFAULT_SOURCE@ 2>/dev/null)"; do
+      [[ $state == *no ]] && mute=1
+    done
+    [[ -n $sink ]] && pactl set-sink-mute "$sink" "$mute"
+    pactl set-source-mute @DEFAULT_SOURCE@ "$mute" 2>/dev/null
+    ;;
+  audio:4) exec sxn-volume +5 ;;
+  audio:5) exec sxn-volume -5 ;;
+
+  agents:1) exec sxn-panel agents ;;
+  agents:2) exec "$(dirname "$(realpath "$0")")/../agents/sxn-agent-usage" --force ;;
+  agents:3) exec sxn-agent launch ;;
+
+  network:1) exec sxn-panel network ;;
+  network:3) exec nm-connection-editor ;;
+
+  bluetooth:1) exec sxn-panel bluetooth ;;
+  bluetooth:3)
+    if bluetoothctl show | grep -q "Powered: yes"; then
+      exec bluetoothctl power off
+    else
+      exec bluetoothctl power on
+    fi
+    ;;
+
+  display:1) exec sxn-panel display ;;
+  display:4) exec sxn-brightness display 5%+ ;;  # the wheel sets the brightness
+  display:5) exec sxn-brightness display 5%- ;;
+
+  battery:1) exec sxn-panel power ;;
+  battery:3)
+    flag="$XDG_RUNTIME_DIR/sxn-bar-battery-percent"
+    if [[ -f $flag ]]; then
+      rm -f "$flag"
+    else
+      touch "$flag"
+    fi
+    exec sxn-bar-status refresh
+    ;;
+
+  nightlight:1) exec sxn-dwm-toggle nightlight ;;
+  silence:1) exec sxn-dwm-toggle silence ;;
+  awake:1) exec sxn-dwm-toggle idle ;;
+esac

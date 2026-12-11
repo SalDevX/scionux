@@ -1,4 +1,4 @@
-# devos-menu: the session's menus, in place of dmenu
+# sxn-menu: the session's menus, in place of dmenu
 
 PKGS    = x11 xinerama cairo cairo-xlib pangocairo
 CFLAGS  ?= -O2
@@ -6,10 +6,10 @@ CFLAGS  += -std=c99 -Wall -Wextra -Wno-unused-parameter $(shell pkg-config --cfl
 LDLIBS  = $(shell pkg-config --libs $(PKGS)) -lm
 include ../lib/lib.mk
 
-devos-menu: devos-menu.c config.h $(DEVOS)
-	$(CC) $(CFLAGS) -o $@ devos-menu.c $(LDLIBS)
+sxn-menu: sxn-menu.c config.h $(SXN)
+	$(CC) $(CFLAGS) -o $@ sxn-menu.c $(LDLIBS)
 
 clean:
-	rm -f devos-menu
+	rm -f sxn-menu
 
 .PHONY: clean

@@ -1,0 +1,67 @@
+#!/bin/bash
+# Moves what Scionux kept in folders named after another project into its own,
+# once, at login: the agents' usage records and accounts (state), the usage
+# collectors' cache, and the key providers' settings (config). Each login
+# runs it before anything reads them; a second run finds nothing to move.
+#   sxn-migrate-state
+
+state=${XDG_STATE_HOME:-$HOME/.local/state}
+cache=${XDG_CACHE_HOME:-$HOME/.cache}
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+root="$(dirname "$(readlink -f "$0")")/.."
+
+# move <from> <to>: only when there's something to move and nothing in the way
+move() {
+  [[ -e $1 && ! -e $2 ]] || return 1
+  mkdir -p "$(dirname "$2")"
+  mv "$1" "$2"
+}
+
+# merge <from> <to>: a folder into one that may already exist (the new
+# programs write their usage records and cache there before the next login
+# runs this). What isn't there moves; a file that is there wins, being
+# newer, and the old copy goes; folders on both sides are merged the same way.
+merge() {
+  [[ -d $1 ]] || return 0
+  move "$1" "$2" && return 0
+  local entry name
+  shopt -s dotglob nullglob
+  for entry in "$1"/*; do
+    name=${entry##*/}
+    if [[ -d $entry && ! -L $entry && -d $2/$name ]]; then
+      merge "$entry" "$2/$name"
+    elif ! move "$entry" "$2/$name"; then
+      rm -rf "$entry"
+    fi
+  done
+  shopt -u dotglob nullglob
+  rmdir "$1" 2>/dev/null
+  return 0
+}
+
+# The agents' records. The account registries name each account's home by
+# its full path, so those paths move with the folder.
+merge "$state/omarchy/agents" "$state/scionux/agents"
+for registry in "$state/scionux/agents/accounts"/*.json; do
+  [[ -f $registry ]] && sed -i "s|$state/omarchy/agents/|$state/scionux/agents/|g" "$registry"
+done
+merge "$cache/omarchy/agent-usage" "$cache/scionux/agent-usage"
+merge "$config/omarchy/agents" "$config/scionux/agents"
+
+# The theme's link: sxn-theme writes the new one; a login before its next
+# run takes it from the old. The old one stays only for Folio, which reads
+# nowhere else (see sxn-theme).
+old="$HOME/.local/state/omarchy/current/theme"
+new="$HOME/.local/state/scionux/current/theme"
+if [[ -L $old && ! -e $new ]]; then
+  mkdir -p "${new%/*}"
+  ln -sfn "$(readlink "$old")" "$new"
+fi
+if [[ -L $old && ! -x $root/folio/build/folio ]]; then
+  rm -f "$old"
+fi
+
+# the old folders, if that left them empty
+rmdir "$config/omarchy/agents" "$config/omarchy" "$cache/omarchy" "$state/omarchy/current" \
+  "$state/omarchy" 2>/dev/null
+exit 0

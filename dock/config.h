@@ -1,6 +1,6 @@
-/* devos-dock settings: the dock's sizes and timings. */
+/* sxn-dock settings: the dock's sizes and timings. */
 
-static const int defaulticon    = 36;   /* an app's icon, until ~/.config/devos/dock/size says otherwise */
+static const int defaulticon    = 36;   /* an app's icon, until ~/.config/scionux/dock/size says otherwise */
 static const int minicon        = 24;   /* the smallest and largest the settings panel offers */
 static const int maxicon        = 64;
 static const int iconinset      = 6;    /* room around an icon in its slot */
@@ -14,7 +14,7 @@ static const double shelfalpha  = 0.35; /* the theme's background, see-through *
 static const double solidedge   = 0.12; /* the solid style's edge: the text colour, faint */
 static const double hoverscale  = 1.15; /* an icon under the pointer grows */
 static const double pulsealpha  = 0.7;  /* an app starting up pulses down to this */
-static const int ringperiod     = 1600; /* ms for the ring on a playing app (_DEVOS_PLAYING) to go round */
+static const int ringperiod     = 1600; /* ms for the ring on a playing app (_SXN_PLAYING) to go round */
 static const int ringframe      = 33;   /* ms between its frames: 30 a second, only while one plays */
 
 static const int hidedelay      = 150;  /* ms: long enough to cross from the edge to the icons */
@@ -22,14 +22,14 @@ static const int showtime       = 180;  /* ms to slide out */
 static const int hidetime       = 156;  /* ms to slide away */
 static const int launchtime     = 10000;/* ms an app may take to open its window */
 
-/* The menus go through devos-ui, which opens devos-menu; the prompt is added to
+/* The menus go through sxn-ui, which opens sxn-menu; the prompt is added to
  * menucmd. Apps with Terminal=true open in termcmd, their command after it. */
-static const char *menucmd[]    = { "devos-ui", "menu", NULL };
-static const char *termcmd      = "devos-ui term ''";
-static const char *missioncmd   = "devos-dashboard"; /* the dock's first button, as F3 */
-static const char *launchercmd  = "devos-ui run"; /* Super + Space over the app grid: dwm's dmenucmd */
+static const char *menucmd[]    = { "sxn-ui", "menu", NULL };
+static const char *termcmd      = "sxn-ui term ''";
+static const char *missioncmd   = "sxn-dashboard"; /* the dock's first button, as F3 */
+static const char *launchercmd  = "sxn-ui run"; /* Super + Space over the app grid: dwm's dmenucmd */
 
-/* The app grid, on the apps button and `devos-dock apps`: the menu's
+/* The app grid, on the apps button and `sxn-dock apps`: the menu's
  * colours, the theme's
  * background half over the screen behind it. */
 static const char *gridfont     = "JetBrainsMono Nerd Font";
@@ -38,7 +38,7 @@ static const int gridcolumns    = 7;    /* at most */
 static const int gridrows       = 4;    /* on show before it scrolls */
 static const double scrimalpha  = 0.5;
 
-/* The settings panel (devos-dock-settings), on the right button over the
+/* The settings panel (sxn-dock-settings), on the right button over the
  * dock anywhere but an app. */
 static const int settingswidth  = 340;  /* the card's whole width */
 static const int settingsgap    = 8;    /* between the dock and the card */
@@ -46,12 +46,12 @@ static const int settingsedge   = 8;    /* how close the card comes to the scree
 static const int sizestep       = 4;    /* the size slider's step, from minicon to maxicon */
 #define settingsbar dv_px(26)           /* dwm's barheight: the card keeps below the bar */
 
-/* Pinned until ~/.config/devos/dock/pins says otherwise: files, the browser,
+/* Pinned until ~/.config/scionux/dock/pins says otherwise: files, the browser,
  * a terminal, the coding agent and the calculator. */
 static const char *defaultpins[] = {
-	"devos-files.desktop",
+	"sxn-files.desktop",
 	"brave-browser.desktop",
-	"devos-terminal.desktop",
-	"devos-agent.desktop",
-	"devos-calc.desktop",
+	"sxn-terminal.desktop",
+	"sxn-agent.desktop",
+	"sxn-calc.desktop",
 };

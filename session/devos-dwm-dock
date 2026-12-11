@@ -1,3 +1,0 @@
-#!/bin/bash
-# The dock under its old name, which dwm's config.h runs (devos-dock).
-exec "$(dirname "$(readlink -f "$0")")/devos-dock" "$@"

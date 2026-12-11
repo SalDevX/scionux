@@ -1,4 +1,4 @@
-/* devos-bar's settings; see devos-bar.c. Sizes are pixels, times
+/* sxn-bar's settings; see sxn-bar.c. Sizes are pixels, times
  * milliseconds. Rebuild with make -C bar after changing them. Glyphs are
  * Nerd Font codepoints. */
 
@@ -17,7 +17,7 @@ static int glyphsize  = 13;    /* the icons */
 static int iconslot   = 27;    /* each icon on the right and in the middle */
 static int tagslot    = 20;    /* each workspace */
 static int tagspacing = 1;
-static const int mintags    = 5;     /* workspaces always shown (more if Mission Control added them: _DEVOS_WORKSPACES); others appear once they have windows */
+static const int mintags    = 5;     /* workspaces always shown (more if Mission Control added them: _SXN_WORKSPACES); others appear once they have windows */
 static const double emptyalpha = 0.5;  /* a workspace without windows */
 
 /* The menu button, at the far left: the Arch logo. */
@@ -33,22 +33,22 @@ static const struct { const char *symbol, *glyph; } layoutglyphs[] = {
 };
 
 /* The clock: strftime(3) formats; the right button swaps them. The left
- * opens the calendar, the middle the world clock (devos-bar-action). */
+ * opens the calendar, the middle the world clock (sxn-bar-action). */
 static const char *clockformat    = "%A %H:%M";
 static const char *clockaltformat = "%-d %B W%V %Y";
 
-/* Modules filled in by devos-bar-status, by name, in order. Middle ones sit
+/* Modules filled in by sxn-bar-status, by name, in order. Middle ones sit
  * just before the clock and show only while on (the world clock always is,
  * right beside it); right ones go after the tray. Clicks on them, and on
- * the menu button and clock, run devos-bar-action <module> <button>. */
+ * the menu button and clock, run sxn-bar-action <module> <button>. */
 static const char *centermodules[] = { "nightlight", "silence", "awake", "elsewhen" };
 static const char *rightmodules[]  = { "agents", "bluetooth", "audio", "network", "display", "battery" };
 
-/* What's playing (from devos-media's daemon):
+/* What's playing (from sxn-media's daemon):
  * the play or pause glyph and "title · artist", left of the middle modules.
  * A longer label scrolls while it plays, at medialabelms per pixel of its
  * width (6 s at least for a pass). Left plays or pauses, middle skips, the
- * wheel goes back or on, right opens the card (devos-bar-action media). */
+ * wheel goes back or on, right opens the card (sxn-bar-action media). */
 static int medialabelw  = 180;
 static const int medialabelms = 25;
 static const char *mediaplay  = "\U000f040a";
@@ -61,5 +61,5 @@ static int trayicon    = 16;
 static const int traydelay   = 400; /* how long the drawer stays open once the pointer leaves it */
 static const char *trayglyph = ""; /* the chevron */
 
-static const char *statuscmd = "devos-bar-status";
-static const char *actioncmd = "devos-bar-action";
+static const char *statuscmd = "sxn-bar-status";
+static const char *actioncmd = "sxn-bar-action";

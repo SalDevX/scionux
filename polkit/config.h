@@ -1,4 +1,4 @@
-/* devos-polkit: the polkit dialog's sizes. */
+/* sxn-polkit: the polkit dialog's sizes. */
 
 static const char *font      = "JetBrainsMono Nerd Font"; /* the menus' font */
 

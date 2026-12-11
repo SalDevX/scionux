@@ -1,17 +1,17 @@
 #!/usr/bin/python3
 # The registry of Claude, Codex, and Grok subscription accounts behind
-# devos-agent-account (copied and changed; MIT, see LICENSE): notifications go
+# sxn-agent-account (copied and changed; MIT, see LICENSE): notifications go
 # through notify-send and our marks, the text is English only, a click on an
-# alert runs devos-agent-account, and an agent set to auto switches by itself
+# alert runs sxn-agent-account, and an agent set to auto switches by itself
 # at the threshold (set_mode, the "switch" action) instead of offering it.
 #   account-state <registry|home|homes|list|refresh|begin|register|relogin|recover|use|rename|remove|threshold|mode|link|alert> [provider] [args...]
-"""The account registry behind `devos-agent-account`.
+"""The account registry behind `sxn-agent-account`.
 
-An account is a Claude Code, Codex, or Grok login DevOS keeps a home for.
+An account is a Claude Code, Codex, or Grok login Scionux keeps a home for.
 The login you already have stays where the CLI put it (~/.claude, ~/.codex,
 ~/.grok) and
 is the primary account; added accounts get a home of their own under
-~/.local/state/devos/agents/accounts/<provider>/<id>/ that holds only that
+~/.local/state/scionux/agents/accounts/<provider>/<id>/ that holds only that
 account's credentials and links everything else back to the primary home, so
 conversation history, settings and skills stay one set across accounts.
 
@@ -74,7 +74,7 @@ DEFAULT_THRESHOLD = 95
 # `use next` cycles, a provider name is read as the provider when it comes
 # first, and the menu's Add Account row is `.add`.
 RESERVED_IDS = {"next", "add", "claude", "codex", "grok", "primary"}
-LOGIN_RECEIPT = ".devos-login.json"
+LOGIN_RECEIPT = ".sxn-login.json"
 
 # Providers whose running sessions follow a switch: Claude Code re-reads its
 # credentials when the file changes, while Codex keeps the account it started as.
@@ -89,7 +89,7 @@ class AccountError(Exception):
 
 
 def state_root() -> Path:
-  return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "devos" / "agents"
+  return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "scionux" / "agents"
 
 
 def accounts_root() -> Path:
@@ -929,7 +929,7 @@ def promote(provider: str, registry: dict[str, Any], old: dict[str, Any], succes
     for name in LOGIN_FILES[provider]:
       target = (primary / name).resolve()
       if (own / name).exists():
-        staged = target.with_name(f".{target.name}.devos")
+        staged = target.with_name(f".{target.name}.scionux")
         shutil.copy2(own / name, staged)
         os.replace(staged, target)
       else:
@@ -1260,7 +1260,7 @@ def alert(provider: str, now: dt.datetime | None = None) -> None:
         provider,
         headline,
         tr("agents.offerSwitch", "%1 is at %2%. Click to switch new sessions to it.", target["label"], round(decision["toPeak"])),
-        ["devos-agent-account", "use", provider, target["id"]],
+        ["sxn-agent-account", "use", provider, target["id"]],
       )
   if switch:
     target, source, decision, headline = switch

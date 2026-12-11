@@ -1,5 +1,5 @@
 /* Invented batteries for trying the panel: nothing real is read or changed.
- * DEVOS_POWERDEMO picks the state: draining (the default), charging, full,
+ * SXN_POWERDEMO picks the state: draining (the default), charging, full,
  * holding, low, none (no battery) or notlp (no modes to pick). */
 #include <glib.h>
 #include <stdlib.h>
@@ -66,7 +66,7 @@ refresh(void)
 static int
 start(void)
 {
-	mode = getenv("DEVOS_POWERDEMO");
+	mode = getenv("SXN_POWERDEMO");
 	if (!mode || !*mode)
 		mode = "draining";
 	pw.profiles = strcmp(mode, "notlp") ? NPROFILES : 0;

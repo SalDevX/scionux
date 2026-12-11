@@ -6,7 +6,7 @@
  * timedatectl) on GLib's loop.
  *
  * This panel lives only while open, so places found and the last readings are kept in
- * ~/.cache/devos/elsewhen/facts.json, and opening shows them at once. */
+ * ~/.cache/scionux/elsewhen/facts.json, and opening shows them at once. */
 #include <gio/gio.h>
 #include <json-glib/json-glib.h>
 #include <math.h>
@@ -44,7 +44,7 @@ static int nzones, cataloguebusy;
 static char *
 cachedir(void)
 {
-	return g_build_filename(g_get_user_cache_dir(), "devos", "elsewhen", NULL);
+	return g_build_filename(g_get_user_cache_dir(), "scionux", "elsewhen", NULL);
 }
 
 typedef void (*Done)(const char *out, gpointer data);

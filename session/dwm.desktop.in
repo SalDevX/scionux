@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=dwm (devos)
-Comment=devos tiling session: dwm on X11
-Exec=@ROOT@/session/devos-dwm-session
+Name=dwm (Scionux)
+Comment=Scionux tiling session: dwm on X11
+Exec=@ROOT@/session/sxn-dwm-session
 Type=XSession
 DesktopNames=dwm

@@ -1,14 +1,14 @@
 #!/bin/bash
-# The folder of a theme, by name or path: ~/.config/devos/themes/<name> wins
-# over this folder's themes/<name>, as devos-theme looks. Prints it, or fails.
+# The folder of a theme, by name or path: ~/.config/scionux/themes/<name> wins
+# over this folder's themes/<name>, as sxn-theme looks. Prints it, or fails.
 #   themedir <name|dir>
 
 theme=${1:?usage: themedir <name|dir>}
 root="$(dirname "$(realpath "$0")")/../.."
 if [[ -d $theme ]]; then
   realpath "$theme"
-elif [[ -d $HOME/.config/devos/themes/$theme ]]; then
-  echo "$HOME/.config/devos/themes/$theme"
+elif [[ -d $HOME/.config/scionux/themes/$theme ]]; then
+  echo "$HOME/.config/scionux/themes/$theme"
 elif [[ -d $root/themes/$theme ]]; then
   realpath "$root/themes/$theme"
 else

@@ -17,7 +17,7 @@ root="$(readlink -f "$root")"
 # The session's desktop processes, one pid a line.
 desktop() {
   local session pid
-  session=$(pgrep -u "$USER" -f "^/bin/bash $root/session/devos-dwm-session" | head -1)
+  session=$(pgrep -u "$USER" -f "^/bin/bash $root/session/sxn-dwm-session" | head -1)
   [[ -z $session ]] && { echo "no dwm session running from $root" >&2; return 1; }
   local -a queue=("$session")
   while (( ${#queue[@]} )); do
@@ -25,7 +25,7 @@ desktop() {
     queue=("${queue[@]:1}")
     echo "$pid"
     case $(cat "/proc/$pid/comm" 2>/dev/null) in
-      dwm|devos-dock) continue ;;
+      dwm|sxn-dock) continue ;;
     esac
     for c in $(cat /proc/"$pid"/task/*/children 2>/dev/null); do
       queue+=("$c")
@@ -118,12 +118,12 @@ timeopen() {
 open() {
   [[ ${DISPLAY:-} == :0 ]] && { echo "not on :0: run it in Xephyr" >&2; return 1; }
   export PATH="$root/session:$PATH"
-  timeopen "menu (20 lines)" bash -c 'seq 20 | exec devos-menu -p Test'
-  timeopen "mission control" "$root/mission/devos-mission"
-  timeopen "polkit dialog (demo)" "$root/polkit/devos-polkit" --demo
-  timeopen "lock screen" "$root/lock/devos-lock"
-  timeopen "panel: network" "$root/network/devos-network" --demo 600
-  timeopen "panel: power" "$root/power/devos-power" --demo 600
+  timeopen "menu (20 lines)" bash -c 'seq 20 | exec sxn-menu -p Test'
+  timeopen "mission control" "$root/mission/sxn-mission"
+  timeopen "polkit dialog (demo)" "$root/polkit/sxn-polkit" --demo
+  timeopen "lock screen" "$root/lock/sxn-lock"
+  timeopen "panel: network" "$root/network/sxn-network" --demo 600
+  timeopen "panel: power" "$root/power/sxn-power" --demo 600
 }
 
 case ${1:-} in

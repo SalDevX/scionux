@@ -1,5 +1,5 @@
 #!/bin/bash
-# devos-agent instructions [--edit] [harness...]
+# sxn-agent instructions [--edit] [harness...]
 #
 # One set of personal rules for every coding agent, kept in
 # ~/.agents/AGENTS.md beside the shared skills in ~/.agents/skills, and
@@ -25,7 +25,7 @@ if [[ ${1:-} == "--edit" ]]; then
 fi
 
 canonical="$HOME/.agents/AGENTS.md"
-header="<!-- Your instructions for every coding agent. DevOS links this file into each agent harness (Claude Code, Codex, Pi, OpenCode, and the rest), so what you write here applies to all of them. -->"
+header="<!-- Your instructions for every coding agent. Scionux links this file into each agent harness (Claude Code, Codex, Pi, OpenCode, and the rest), so what you write here applies to all of them. -->"
 config="${XDG_CONFIG_HOME:-$HOME/.config}"
 
 # harness -> link. freebuff reads a dotfile straight from $HOME, so it is
@@ -108,6 +108,6 @@ if [[ $edit == "true" ]]; then
   if [[ -t 0 && -t 1 ]]; then
     exec "${EDITOR:-nvim}" "$canonical"
   else
-    exec devos-ui term "" "${EDITOR:-nvim}" "$canonical"
+    exec sxn-ui term "" "${EDITOR:-nvim}" "$canonical"
   fi
 fi

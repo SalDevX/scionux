@@ -1,4 +1,4 @@
-# libdevos: linked statically into each of the session's programs.
+# libscionux: linked statically into each of the session's programs.
 
 PKGS    = x11 xext xinerama cairo pangocairo librsvg-2.0 libjpeg libwebp wayland-client xkbcommon
 CFLAGS  ?= -O2
@@ -12,10 +12,10 @@ PROTOO  = $(PROTO:%=%-protocol.o)
 
 OBJ = theme.o draw.o x11.o icons.o widgets.o image.o media.o run.o wl.o $(PROTOO)
 
-libdevos.a: $(OBJ)
+libscionux.a: $(OBJ)
 	$(AR) rcs $@ $(OBJ)
 
-$(OBJ): devos.h
+$(OBJ): scionux.h
 wl.o: $(PROTOH)
 
 %-client-protocol.h: protocols/%.xml
@@ -27,10 +27,10 @@ wl.o: $(PROTOH)
 # Kept, so the library isn't rebuilt each time.
 .SECONDARY: $(PROTO:%=%-protocol.c)
 
-# For a program's Makefile: CFLAGS += $(DEVOS_CFLAGS), LDLIBS += $(DEVOS_LIBS).
+# For a program's Makefile: CFLAGS += $(SXN_CFLAGS), LDLIBS += $(SXN_LIBS).
 # The library's own pkg-config packages go in the program's PKGS.
 
 clean:
-	rm -f libdevos.a $(OBJ) $(PROTOH) $(PROTO:%=%-protocol.c)
+	rm -f libscionux.a $(OBJ) $(PROTOH) $(PROTO:%=%-protocol.c)
 
 .PHONY: clean

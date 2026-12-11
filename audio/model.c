@@ -81,7 +81,7 @@ devkind(int sink, const char *blob)
 /* ------------------------------------------------------- names from players */
 
 #include <stdio.h>
-#include "devos.h"
+#include "scionux.h"
 
 /* friendlyStreamLabel: trimmed, Spotify's own lower case put right */
 static void

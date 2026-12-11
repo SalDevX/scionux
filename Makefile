@@ -1,4 +1,4 @@
-# devos-calamary: build the session.
+# scionux-session: build the session.
 #   make            dwm and our programs (fetches dwm first if it's missing)
 #   make dwl        the Wayland session: dwl and dwlb
 #   make folio      Folio, the file manager

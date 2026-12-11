@@ -1,6 +1,6 @@
 # Roadmap
 
-Written 2026-12-08, after eight months of DevOS and the move from dwl to dwm. It turns a long talk about the project's direction into steps, checked against what is in this folder. Update it as things land; `docs/CHANGELOG.md` records what did.
+Written 2026-12-08, after eight months of Scionux and the move from dwl to dwm. It turns a long talk about the project's direction into steps, checked against what is in this folder. Update it as things land; `docs/CHANGELOG.md` records what did.
 
 ## What the project is
 
@@ -54,7 +54,7 @@ A small C library, `lib/` (name to be decided), linked statically into each prog
 | widgets | button, toggle, slider, segmented buttons, text field (with the password mode the lock and polkit already have), list rows, scrolling, stat grid, bar chart |
 | window | the X11 part: the ARGB override-redirect window, the popup grab with retry, input shapes, the selection a program holds to be the only one, root properties |
 | icons | the icon-theme lookup, now with the dock's `icons/` overrides |
-| loop | GLib's main loop with the X connection on it, as `devos-notify` does |
+| loop | GLib's main loop with the X connection on it, as `sxn-notify` does |
 
 Two rules for it:
 
@@ -63,12 +63,12 @@ Two rules for it:
 
 ## Phase 2: the panels in C (about three weeks)
 
-The panels become C programs on the library, `devos-panel` keeping its command line, so the bar doesn't change.
+The panels become C programs on the library, `sxn-panel` keeping its command line, so the bar doesn't change.
 
 1. **Wi-Fi**, the biggest gap: status and signal; ping, packet loss, live rates and totals; IP and gateway, click to copy; captive-portal detection and *Open Captive Portal* (NetworkManager's connectivity check); DNS provider buttons (systemd-resolved is running); QR code to share (`qrencode`); speed test (`speedtest`); known networks, forget, show password, hidden networks.
-2. **Battery** (done 2026-12-09, `power/devos-power`): percentage, state, time left or to full, size, health and cycles from `BAT0`, the history chart from UPower, screen-on time. Power profiles switch TLP's modes (this machine runs TLP, not power-profiles-daemon). No charge limit: the Mac's battery doesn't offer one to Linux.
-3. **Display** (done 2026-12-09, `display/devos-display`), new on the bar: brightness, resolution and refresh, rotation, mirror or extend with the layout diagram, through XRandR; text size through the X DPI setting. Not per-monitor scale, which X11 can't do sharply.
-4. **Audio, Bluetooth, Calendar** (all three done 2026-12-09, `audio/devos-audio`, `bluetooth/devos-bluetooth`, `calendar/devos-calendar`) ported as they are, then the Python and GTK removed (done 2026-12-09: `devos-panel` is a bash script now).
+2. **Battery** (done 2026-12-09, `power/sxn-power`): percentage, state, time left or to full, size, health and cycles from `BAT0`, the history chart from UPower, screen-on time. Power profiles switch TLP's modes (this machine runs TLP, not power-profiles-daemon). No charge limit: the Mac's battery doesn't offer one to Linux.
+3. **Display** (done 2026-12-09, `display/sxn-display`), new on the bar: brightness, resolution and refresh, rotation, mirror or extend with the layout diagram, through XRandR; text size through the X DPI setting. Not per-monitor scale, which X11 can't do sharply.
+4. **Audio, Bluetooth, Calendar** (all three done 2026-12-09, `audio/sxn-audio`, `bluetooth/sxn-bluetooth`, `calendar/sxn-calendar`) ported as they are, then the Python and GTK removed (done 2026-12-09: `sxn-panel` is a bash script now).
 
 Testing as `CLAUDE.md` says: screenshots and mock data, never clicks on the real network, audio or Bluetooth.
 
@@ -76,11 +76,11 @@ Testing as `CLAUDE.md` says: screenshots and mock data, never clicks on the real
 
 The user's call, ahead of "only on evidence" below: dwl becomes the main session, and dwm stays as the fallback until everything has been ported. Three rules for it:
 
-1. **Keep libdevos and all the cairo and pango drawing.** A program that draws onto a cairo surface doesn't care whether the window underneath is X11 or Wayland. Theme, draw, widgets, icons and images don't change.
+1. **Keep libscionux and all the cairo and pango drawing.** A program that draws onto a cairo surface doesn't care whether the window underneath is X11 or Wayland. Theme, draw, widgets, icons and images don't change.
 2. **Swap only the window and input layer.** X11's override-redirect windows become layer-shell surfaces (bar, dock, notifications, OSD, menus, panels), and the lock screen becomes ext-session-lock. foot and mako are the models in C. In the library that's `lib/wl.c`, beside `x11.c`, with its header half free of Wayland's types. The protocol XML is copied into `lib/protocols/` (see its `NOTICE`: wlr-layer-shell from dwl's copy, MIT/X11-style; xdg-shell from wayland-protocols, MIT).
 3. **One binary for both sessions while dwm is the fallback.** Each program picks its backend at run time (`WAYLAND_DISPLAY` set means Wayland), so the dwm session keeps working unchanged, and its X build is compared with the old one pixel for pixel, as in phase 1.
 
-What the root window does on X, Wayland has no place for. The programs leave each other files in a runtime folder instead (`lib/run.c`: `$XDG_RUNTIME_DIR/devos-<display>/`, replaced whole, followed with inotify, a lock file in place of the selection). dwl will write its state there from `config.h` and read requests the same way, as its theme already does.
+What the root window does on X, Wayland has no place for. The programs leave each other files in a runtime folder instead (`lib/run.c`: `$XDG_RUNTIME_DIR/sxn-<display>/`, replaced whole, followed with inotify, a lock file in place of the selection). dwl will write its state there from `config.h` and read requests the same way, as its theme already does.
 
 The order, smallest and most self-contained first:
 
@@ -88,14 +88,14 @@ The order, smallest and most self-contained first:
 | --- | --- | --- | --- |
 | 1 | OSD (done 2026-12-09, headless dwl only: a real login and key presses untested) | layer surface, no input | nothing (no OSD before) |
 | 2 | notifications (done 2026-12-09, headless dwl only) | layer surface, input region for the decks, exclusive keyboard in keyboard mode | mako |
-| 3 | lock (done 2026-12-09, headless dwl only, PAM stubbed) | ext-session-lock, the keyboard through xkbcommon | swaylock in `devos-dwl-lock` |
-| 4 | bar (done 2026-12-09, headless dwl only; the tray with fake apps, menus through `devos-ui`) | top layer with an exclusive zone; dwl's state in the runtime folder (written by `devos-dwl-startup`), requests through a FIFO `config.h` reads; StatusNotifierItem for the tray (XEmbed is X only) | dwlb |
+| 3 | lock (done 2026-12-09, headless dwl only, PAM stubbed) | ext-session-lock, the keyboard through xkbcommon | swaylock in `sxn-dwl-lock` |
+| 4 | bar (done 2026-12-09, headless dwl only; the tray with fake apps, menus through `sxn-ui`) | top layer with an exclusive zone; dwl's state in the runtime folder (written by `sxn-dwl-startup`), requests through a FIFO `config.h` reads; StatusNotifierItem for the tray (XEmbed is X only) | dwlb |
 | 5 | menu and picker (done 2026-12-09), the panels but display (done 2026-12-10), display; all headless dwl only | overlay layer with the keyboard exclusive; pointer and keyboard in the library, key repeat | fuzzel in the dwl menu scripts |
 | 6 | polkit (done 2026-12-10, headless dwl only) | as the panels | polkit-gnome |
 | 7 | dock and app grid (done 2026-12-10, headless dwl only) | the window list from ext-foreign-toplevel-list, which upstream dwl has; actions on dwl's request FIFO in `config.h` (cycle, close), so the hooks the user allowed (2026-12-09) weren't needed | nothing |
 | 8 | Mission Control (done 2026-12-10, headless dwl only; layout mode stays dwm's) | window pictures through ext-image-copy-capture of toplevels, which upstream dwl has; dwl's snapshot and requests in `config.h`, no dwl.c hooks | nothing |
 
-On the way: the pointer and keyboard (wl_seat, xkbcommon) and frame callbacks in `lib/wl.c` with the bar or the notifications, the output scale (this Mac runs scale 1 at 1680x1050 today) when a display needs it, and the dwm features dwl lacks (zones, per-tag layouts, edge resizing, `_DEVOS_*` messages) moved into `wm/dwl/config.h`. A level key needs no `dv_xlevelkey` there: dwl sees its bindings before any client.
+On the way: the pointer and keyboard (wl_seat, xkbcommon) and frame callbacks in `lib/wl.c` with the bar or the notifications, the output scale (this Mac runs scale 1 at 1680x1050 today) when a display needs it, and the dwm features dwl lacks (zones, per-tag layouts, edge resizing, `_SXN_*` messages) moved into `wm/dwl/config.h`. A level key needs no `dv_xlevelkey` there: dwl sees its bindings before any client.
 
 dwm becomes the fallback once the bar, notifications, lock, menus and panels run on dwl and the session has been used daily (phase 3) on it. Until then the login screen keeps both.
 
@@ -107,7 +107,7 @@ Use the session every day and change no architecture. Every crash, lost grab, st
 
 The real risk is not X11 alone. An agent running as you, unsandboxed, can read every file you can (`~/.ssh` included) and run any command, whatever the display server. So the boundary is first the sandbox, then the display:
 
-1. **Sandbox:** `devos-agent` runs its agent under bubblewrap (installed): its project folder writable, the rest of home hidden, no access to the session bus except what it is given.
+1. **Sandbox:** `sxn-agent` runs its agent under bubblewrap (installed): its project folder writable, the rest of home hidden, no access to the session bus except what it is given.
 2. **Display:** X11 has its own answer, the SECURITY extension (enabled on this server): an *untrusted* X cookie (`xauth generate :0 . untrusted`) gives a client that can't read other windows' contents, can't fake input with XTEST, and can't grab the keyboard. The agent's windows get that cookie; a nested X server (Xephyr) is the stronger fallback.
 3. **Asking:** when the agent wants the screen, a window or input, a broker asks you in our own dialog (in the polkit dialog's style), lets you pick the region or window, and hands over only that. Remembered per agent, revocable from a panel.
 
@@ -130,6 +130,6 @@ Start when phase 0 is done, not when everything is finished.
 
 ## Open decisions
 
-- **The name.** The folder is DevOS's "calamary" session. "Suckless" is the name of the suckless.org project and community; a name that leans on it may confuse people or step on theirs. Pick one before going public.
+- **The name.** The folder is Scionux's "calamary" session. "Suckless" is the name of the suckless.org project and community; a name that leans on it may confuse people or step on theirs. Pick one before going public.
 - **The library's name** and whether it is ever installed as a shared library for others, or stays inside this repository.
-- **The visual identity: settled, its own.** DevOS no longer follows another distribution's design (2026-12-10); the library's style header is where the look is changed.
+- **The visual identity: settled, its own.** Scionux no longer follows another distribution's design (2026-12-10); the library's style header is where the look is changed.

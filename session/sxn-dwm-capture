@@ -1,0 +1,94 @@
+#!/bin/bash
+# Screenshots, screen recordings and the colour picker, for the capture hotkeys
+# and the capture menu (Super + Ctrl + C).
+#   sxn-dwm-capture [menu|screenshot|screenshot-screen|screenshot-edit|record|record-silent|stop|color|text]
+
+shots="$(xdg-user-dir PICTURES)/Screenshots"
+videos="$(xdg-user-dir VIDEOS)"
+stamp="$(date +%Y-%m-%d_%H-%M-%S)"
+recording="$XDG_RUNTIME_DIR/sxn-recording.pid"
+
+# flameshot saves, copies and says so itself. In its region picker, Enter or a
+# double click takes the shot; the toolbar edits it first.
+screenshot() {
+  mkdir -p "$shots"
+  case $1 in
+    screen) flameshot full --path "$shots" --clipboard ;;
+    edit) flameshot gui --path "$shots" --clipboard ;;
+    *) flameshot gui --accept-on-select --path "$shots" --clipboard ;;
+  esac
+}
+
+# Reads the text in a region with tesseract and copies it.
+text() {
+  local found
+  found="$(flameshot gui --accept-on-select --raw 2>/dev/null | tesseract stdin stdout 2>/dev/null)"
+  if [[ -n ${found//[[:space:]]/} ]]; then
+    printf '%s' "$found" | sxn-ui copy
+    notify-send "Text copied" "$(head -c 120 <<<"$found")"
+  else
+    notify-send "No text found" "Try a larger region"
+  fi
+}
+
+# Stops the recording running, if there is one.
+stop() {
+  local pid
+  [[ -f $recording ]] || return 1
+  pid="$(<"$recording")"
+  rm -f "$recording"
+  # Only if that pid is still our ffmpeg, not a process that took its number.
+  [[ $(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null) == "ffmpeg "*x11grab* ]] || return 1
+  kill -INT "$pid"
+  notify-send "Recording stopped" "Saved in $videos"
+}
+
+# Starts a recording of a region, or stops the one running.
+record() {
+  local file="$videos/recording-$stamp.mp4" x y w h audio=()
+  stop && return
+  read -r x y w h < <(slop --format '%x %y %w %h') || return
+  # H.264 wants even sizes.
+  w=$((w / 2 * 2)) h=$((h / 2 * 2))
+  [[ $1 == "silent" ]] || audio=(-f pulse -i default)
+  mkdir -p "$videos"
+  notify-send "Recording" "Alt + Print, or Super + Shift + Ctrl + Alt + C, to stop"
+  ffmpeg -loglevel error -f x11grab -framerate 30 -video_size "${w}x$h" -i "$DISPLAY+$x,$y" \
+    "${audio[@]}" -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac "$file" </dev/null &
+  echo $! >"$recording"
+  wait
+}
+
+color() {
+  local hex
+  hex="$(xcolor)" || return
+  printf '%s' "$hex" | sxn-ui copy
+  notify-send "Colour copied" "$hex"
+}
+
+case ${1:-menu} in
+  screenshot) screenshot region ;;
+  screenshot-screen) screenshot screen ;;
+  screenshot-edit) screenshot edit ;;
+  record) record ;;
+  # The silent hotkey also stops a recording, as Alt + Print does.
+  record-silent) record silent ;;
+  stop) stop ;;
+  color) color ;;
+  text) text ;;
+  menu)
+    choice="$(printf '%s\n' "Screenshot region" "Screenshot screen" "Screenshot and edit" \
+      "Record region" "Record region without audio" "Stop recording" "Pick a colour" "Copy text from region" \
+      | sxn-ui menu "Capture:")"
+    case $choice in
+      "Screenshot region") screenshot region ;;
+      "Screenshot screen") screenshot screen ;;
+      "Screenshot and edit") screenshot edit ;;
+      "Record region") record ;;
+      "Record region without audio") record silent ;;
+      "Stop recording") stop ;;
+      "Pick a colour") color ;;
+      "Copy text from region") text ;;
+    esac
+    ;;
+esac

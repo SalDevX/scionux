@@ -1,17 +1,17 @@
-/* devos-media's popup: the media card,
+/* sxn-media's popup: the media card,
  * dropping from the bar under its now-playing button.
  *
  * The active player's album art (64px, its picture inset 2px and cropped),
  * title, artist and album; previous, play or pause and next; and, when more
  * than one player has something to show, a row each to pick which one the
- * controls and the bar follow. It reads the root's _DEVOS_MEDIA and follows
+ * controls and the bar follow. It reads the root's _SXN_MEDIA and follows
  * it while open; what it does goes to the daemon as a request.
  *
  * Keys: Space or Enter plays or
  * pauses, h/l or the arrows skip, j/k pick the next or previous player.
  * Escape or a click outside closes it.
  *
- * Art from the web is fetched with curl into ~/.cache/devos/media/ (the last
+ * Art from the web is fetched with curl into ~/.cache/scionux/media/ (the last
  * 64 kept) only while the card is open. */
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
@@ -30,7 +30,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "devos.h"
+#include "scionux.h"
 #include "media.h"
 #include "config.h"
 
@@ -106,14 +106,14 @@ demoplayer(DvPlayer *p, const char *key, const char *identity, unsigned flags, i
 		snprintf(p->art, sizeof p->art, "%s", art);
 }
 
-/* DEVOS_MEDIADEMO: playing (the default), paused, several, nothing, long */
+/* SXN_MEDIADEMO: playing (the default), paused, several, nothing, long */
 static void
 demostate(void)
 {
-	const char *kind = getenv("DEVOS_MEDIADEMO");
+	const char *kind = getenv("SXN_MEDIADEMO");
 	char *dir = g_path_get_dirname(g_file_read_link("/proc/self/exe", NULL)), *pic;
 
-	pic = g_strdup_printf("file://%s/../themes/devos/preview.png", dir);
+	pic = g_strdup_printf("file://%s/../themes/scionux/preview.png", dir);
 	memset(&media, 0, sizeof media);
 	media.active = 0;
 	if (!kind)
@@ -219,7 +219,7 @@ active(void)
 static char *
 cachedir(void)
 {
-	return g_build_filename(g_get_user_cache_dir(), "devos", "media", NULL);
+	return g_build_filename(g_get_user_cache_dir(), "scionux", "media", NULL);
 }
 
 static char *
@@ -711,7 +711,7 @@ xevent(XEvent *ev, void *data)
 		if (ev->xproperty.window == root && ev->xproperty.atom == statea) {
 			readstate();
 			redraw();
-		} else if (ev->xproperty.window == root && ev->xproperty.atom == XInternAtom(dpy, "_DEVOS_THEME", False)) {
+		} else if (ev->xproperty.window == root && ev->xproperty.atom == XInternAtom(dpy, "_SXN_THEME", False)) {
 			dv_themeload(&theme);
 			redraw();
 		}
@@ -789,7 +789,7 @@ wmain(void)
 	winh = 100;
 	dv_winput(wl, winput, NULL);
 	dv_wwatch(wl);
-	wsurf = dv_wpanel(wl, "devos-media", wconfigure, NULL);
+	wsurf = dv_wpanel(wl, "sxn-media", wconfigure, NULL);
 	loadart();
 	resize();
 	if (!demo && (runfd = dv_runwatch()) >= 0)
@@ -803,7 +803,7 @@ wmain(void)
 int
 popupmain(int demomode, int xarg)
 {
-	const char *barx = getenv("DEVOS_BAR_X");
+	const char *barx = getenv("SXN_BAR_X");
 	int rx, ry, wx, wy, grabbed, mx, my, mw, mh;
 	unsigned int mask;
 	Window dummy;
@@ -811,7 +811,7 @@ popupmain(int demomode, int xarg)
 	demo = demomode;
 	if (getenv("WAYLAND_DISPLAY")) {
 		if (!(wl = dv_wopen())) {
-			fputs("devos-media: can't open the Wayland display\n", stderr);
+			fputs("sxn-media: can't open the Wayland display\n", stderr);
 			return 1;
 		}
 		dv_themedefaults(&theme);
@@ -824,7 +824,7 @@ popupmain(int demomode, int xarg)
 		return wmain();
 	}
 	if (!(dpy = XOpenDisplay(NULL))) {
-		fputs("devos-media: can't open the display\n", stderr);
+		fputs("sxn-media: can't open the display\n", stderr);
 		return 1;
 	}
 	screen = DefaultScreen(dpy);
@@ -853,7 +853,7 @@ popupmain(int demomode, int xarg)
 
 	dv_xvisual(dpy, screen, &vis);
 	winh = 100;
-	win = dv_xpopup(dpy, screen, &vis, winx, winy, winw, winh, "devos-media", "DROPDOWN_MENU");
+	win = dv_xpopup(dpy, screen, &vis, winx, winy, winw, winh, "sxn-media", "DROPDOWN_MENU");
 	surface = cairo_xlib_surface_create(dpy, win, vis.visual, winw, winh);
 	loadart();
 	resize();
@@ -864,7 +864,7 @@ popupmain(int demomode, int xarg)
 	XFlush(dpy);
 	grabbed = dv_xgrab(dpy, win, ButtonPressMask | PointerMotionMask | LeaveWindowMask, None);
 	if (!(grabbed & DV_GRABKEYBOARD)) {
-		fputs("devos-media: can't take the keyboard\n", stderr);
+		fputs("sxn-media: can't take the keyboard\n", stderr);
 		return 1;
 	}
 	dv_xwatch(dpy, xevent, NULL);

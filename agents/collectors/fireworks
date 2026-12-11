@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-# Prints the Fireworks usage record as JSON; devos-agent-usage runs it. (MIT, see LICENSE)
+# Prints the Fireworks usage record as JSON; sxn-agent-usage runs it. (MIT, see LICENSE)
 #   fireworks [--force] [--limits-only]
 """Collect Fireworks serverless usage into one display-ready JSON record.
 
@@ -616,7 +616,7 @@ def main() -> int:
       record = scan(args.api_base_url, Path(args.auth_path).expanduser(), args.force, args.limits_only)
   except Exception as error:
     record = base_record(usageStatusText="Fireworks unavailable", authHelpText="Fireworks usage scan failed")
-    print(f"devos-agent-usage-fireworks: {type(error).__name__}", file=sys.stderr)
+    print(f"sxn-agent-usage-fireworks: {type(error).__name__}", file=sys.stderr)
   emit(record)
   return 0
 

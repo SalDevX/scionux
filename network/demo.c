@@ -1,7 +1,7 @@
 /* The panel's demo backend: invented networks, and actions acted out after a
  * short wait, so the panel can be seen and clicked without touching the real
  * network. "wrong" as a passphrase fails as a wrong one would.
- * DEVOS_NETDEMO picks where it starts: wifi (the default), portal, limited,
+ * SXN_NETDEMO picks where it starts: wifi (the default), portal, limited,
  * ethernet, disconnected or off. */
 #include <glib.h>
 #include <stdio.h>
@@ -158,7 +158,7 @@ act(int kind, const char *ssid, int ms)
 static int
 dstart(void)
 {
-	const char *state = getenv("DEVOS_NETDEMO");
+	const char *state = getenv("SXN_NETDEMO");
 	unsigned int i;
 
 	for (i = 0; i < NSEED; i++) {

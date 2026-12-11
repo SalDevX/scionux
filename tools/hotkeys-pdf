@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Draws a devos session's hotkeys on a MacBook keyboard, one page per
+"""Draws a scionux session's hotkeys on a MacBook keyboard, one page per
 modifier plane, from the bindings in its config.h.
 
     tools/hotkeys-pdf [dwm|dwl] [output.pdf]
@@ -39,7 +39,7 @@ COMMANDS = [  # (substring of the argument, label); first match wins
     ("menucmd", "App launcher"), ("appscmd", "App grid"), ("powercmd", "System menu"), ("termcmd", "Terminal"),
     ("privatecmd", "Browser, private"), ("browsercmd", "Browser"), ("filescmd", "Files"),
     ("editorcmd", "Editor"), ("calccmd", "Calculator"),
-    ("devos-agent launch", "AI agent"), ("devos-ask", "Ask local AI"), ("devos-dictate", "Dictate"),
+    ("sxn-agent launch", "AI agent"), ("sxn-ask", "Ask local AI"), ("sxn-dictate", "Dictate"),
     ("clipboard copy", "Copy"), ("clipboard paste", "Paste"), ("clipboard cut", "Cut"),
     ("clipboard all", "Select all"), ("clipboard history", "Clipboard history"),
     ("capture menu", "Capture menu"), ("capture screenshot", "Screenshot"),
@@ -245,7 +245,7 @@ def page(ctx, W, H, title, blurb, base, variant_mods, bindings, used):
     margin = 30
     text(ctx, title, margin, 44, 20, INK, bold=True)
     text(ctx, blurb, margin, 62, 9.5, MUTED)
-    text(ctx, f"devos {SESSION} session · hotkeys", W - margin, 44, 8.5, MUTED, align="right")
+    text(ctx, f"scionux {SESSION} session · hotkeys", W - margin, 44, 8.5, MUTED, align="right")
 
     def lookup(mods, key):
         for i, (bm, bk, label) in enumerate(bindings):
@@ -358,7 +358,7 @@ def main():
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     W, H = 842, 595  # A4 landscape, in points
     surface = cairo.PDFSurface(OUT, W, H)
-    surface.set_metadata(cairo.PDF_METADATA_TITLE, f"devos {SESSION} hotkeys")
+    surface.set_metadata(cairo.PDF_METADATA_TITLE, f"scionux {SESSION} hotkeys")
     ctx = cairo.Context(surface)
     used = set()
     for title, blurb, base, variant in PAGES:

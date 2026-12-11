@@ -284,7 +284,7 @@ setpeople(int i, const char *text)
 static char *
 settingspath(void)
 {
-	return g_build_filename(g_get_user_config_dir(), "devos", "elsewhen.json", NULL);
+	return g_build_filename(g_get_user_config_dir(), "scionux", "elsewhen.json", NULL);
 }
 
 static void

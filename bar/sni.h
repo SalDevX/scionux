@@ -14,5 +14,5 @@ cairo_surface_t *sni_icon(int i);
 
 /* A button on the i-th item, as X numbers them (1 to 3, 4 to 7 the wheel),
  * at x, y on the screen: Activate, SecondaryActivate, the menu (the item's
- * dbusmenu, shown through `devos-ui menu`) or ContextMenu, Scroll. */
+ * dbusmenu, shown through `sxn-ui menu`) or ContextMenu, Scroll. */
 void sni_click(int i, int button, int x, int y);

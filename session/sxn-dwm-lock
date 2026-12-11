@@ -1,0 +1,57 @@
+#!/bin/bash
+# Locks the dwm session with the lock screen (lock/sxn-lock): the
+# wallpaper blurred and a field that says "Enter Password". xss-lock runs
+# this after 5 idle minutes, before sleep, and for `loginctl lock-session`;
+# it waits for the lock to finish, so the lock must not fork.
+root="$(dirname "$(readlink -f "$0")")/.."
+
+pgrep -u "$USER" -x sxn-lock >/dev/null && exit
+pgrep -u "$USER" -x i3lock >/dev/null && exit
+
+# Whatever holds the keyboard or pointer keeps a lock from taking them, and
+# before sleep that would leave the machine unlocked: menus, panels, the app
+# grid and region or colour pickers hold them while open. Close them first.
+ondisplay() {
+  tr '\0' '\n' <"/proc/$1/environ" 2>/dev/null | grep -qx "DISPLAY=$DISPLAY"
+}
+release() {
+  local pid
+  "$root/dock/sxn-dock" apps close 2>/dev/null
+  for pid in $(pgrep -u "$USER" -x 'sxn-menu|sxn-picker|sxn-mission|sxn-network|sxn-agents|sxn-power|sxn-audio|sxn-bluetooth|sxn-calendar|sxn-display|sxn-elsewhen|dmenu|slop|xcolor'); do
+    ondisplay "$pid" && kill "$pid"
+  done
+  # The media card, not the media daemon that shares its name.
+  for pid in $(pgrep -u "$USER" -x sxn-media); do
+    [[ $(tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | sed -n 2p) == daemon ]] && continue
+    ondisplay "$pid" && kill "$pid"
+  done
+  # The polkit dialog is the session's agent: told to cancel, not killed.
+  for pid in $(pgrep -u "$USER" -x sxn-polkit); do
+    ondisplay "$pid" && kill -USR1 "$pid"
+  done
+  # The notifications' keyboard mode holds the keyboard too; USR1 lets it go.
+  for pid in $(pgrep -u "$USER" -x sxn-notify); do
+    ondisplay "$pid" && kill -USR1 "$pid"
+  done
+}
+release
+
+# The power panel's screen-on time counts the session unlocked as screen on.
+screenlog="${XDG_STATE_HOME:-$HOME/.local/state}/scionux/screen"
+screen() {
+  printf '%s %s\n' "$(date +%s)" "$1" >>"$screenlog" 2>/dev/null
+}
+screen off
+
+if [[ -x $root/lock/sxn-lock ]]; then
+  "$root/lock/sxn-lock" "$(sxn-background current)" &
+  lock=$!
+  # Only the lock may hold xss-lock's sleep delay; it lets go once locked.
+  [[ ${XSS_SLEEP_LOCK_FD:-} =~ ^[0-9]+$ ]] && eval "exec $XSS_SLEEP_LOCK_FD>&-"
+  wait "$lock" && { screen on; exit; }
+fi
+
+# Not built, or it couldn't take the keyboard: i3lock, in the theme's colour.
+colour="$(awk '$1 == "normbg" { sub("#", "", $2); print $2 }' "$HOME/.local/state/scionux/theme/dwm-colors" 2>/dev/null)"
+i3lock --nofork --show-failed-attempts --ignore-empty-password --color "${colour:-1a1b26}"
+screen on

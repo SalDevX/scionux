@@ -1,4 +1,4 @@
-/* devos-mission: Mission Control. Sizes are the panels' where they have one
+/* sxn-mission: Mission Control. Sizes are the panels' where they have one
  * (radius, border, fonts, fills, the ease-out curve and its durations); the
  * layout is macOS's. */
 

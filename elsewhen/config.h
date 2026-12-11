@@ -1,4 +1,4 @@
-/* devos-elsewhen: Elsewhen, the world clock. */
+/* sxn-elsewhen: Elsewhen, the world clock. */
 
 static const char *font      = "JetBrainsMono Nerd Font"; /* the bar's, as every panel uses */
 static const int contentw    = 340;  /* the content's width */

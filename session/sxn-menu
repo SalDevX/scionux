@@ -1,0 +1,8 @@
+#!/bin/bash
+# The session's menu (menu/sxn-menu), in place of dmenu: options on
+# stdin, the pick on stdout. sxn-ui menu, ask and run use it, and clipmenu
+# runs it as its launcher.
+#   sxn-menu [-p prompt] [--width px] [--plain] [dmenu options] < options
+
+root="$(dirname "$(readlink -f "$0")")/.."
+exec "$root/menu/sxn-menu" "$@"

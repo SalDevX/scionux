@@ -1,4 +1,4 @@
-/* The power panel's model: what devos-power draws, filled by a backend
+/* The power panel's model: what sxn-power draws, filled by a backend
  * (upower.c for the machine, demo.c for invented batteries). */
 #include <time.h>
 

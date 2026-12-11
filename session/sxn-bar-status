@@ -1,0 +1,346 @@
+#!/bin/bash
+# What the top bar (bar/sxn-bar) shows on the right and beside the clock:
+# one "<module>\t<glyph>\t<label>" line a module, again each time it changes.
+# sxn-bar runs it and reads its output. Nothing is polled: PipeWire,
+# NetworkManager, BlueZ and UPower say when something changes, and the toggles
+# send USR1 (sxn-bar-status refresh). The glyphs are Nerd Font codepoints.
+#   sxn-bar-status [refresh]
+
+# One a display: under Wayland the pid file is named after it.
+pidname=sxn-bar-status${WAYLAND_DISPLAY:+-$WAYLAND_DISPLAY}
+if [[ $1 == "refresh" ]]; then
+  exec sxn-signal sxn-bar-status "$pidname"
+fi
+
+echo $$ >"$XDG_RUNTIME_DIR/$pidname.pid"
+
+declare -A shown
+emit() {
+  local line="$1"$'\t'"$2"$'\t'"${3:-}"
+  [[ -n ${4:-} ]] && line+=$'\t'"$4"
+  if [[ ${shown[$1]-} != "$line" ]]; then
+    shown[$1]=$line
+    printf '%s\n' "$line" || exit
+  fi
+}
+
+# The level of the sink the volume really lives on: the hardware behind a
+# speaker tuning or EasyEffects (sxn-audio-output-sink), its loudest channel.
+audio() {
+  local sink out rest vol=0 glyph
+  sink="$(sxn-audio-output-sink 2>/dev/null)"
+  if [[ -z $sink ]] || ! out="$(LC_ALL=C pactl get-sink-volume "$sink" 2>/dev/null)"; then
+    emit audio $''
+    return
+  fi
+  rest=${out%%$'\n'*}
+  while [[ $rest =~ ([0-9]+)%(.*) ]]; do
+    (( BASH_REMATCH[1] > vol )) && vol=${BASH_REMATCH[1]}
+    rest=${BASH_REMATCH[2]}
+  done
+  if [[ $(LC_ALL=C pactl get-sink-mute "$sink" 2>/dev/null) == *yes ]] || (( vol == 0 )); then
+    glyph=$''
+  elif (( vol >= 67 )); then
+    glyph=$''
+  elif (( vol >= 34 )); then
+    glyph=$''
+  else
+    glyph=$''
+  fi
+  emit audio "$glyph"
+}
+
+network() {
+  local type state signal
+  local wifi=($'\U000f092f' $'\U000f091f' $'\U000f0922' $'\U000f0925' $'\U000f0928')
+  while IFS=: read -r type state; do
+    [[ $state == "connected" ]] || continue
+    if [[ $type == "wifi" ]]; then
+      signal="$(nmcli -t -f IN-USE,SIGNAL dev wifi list --rescan no 2>/dev/null | sed -n 's/^\*://p' | head -1)"
+      signal=${signal:-0}
+      emit network "${wifi[$(( signal >= 80 ? 4 : signal / 20 ))]}"
+      return
+    elif [[ $type == "ethernet" ]]; then
+      emit network $'\U000f0200'
+      return
+    fi
+  done < <(nmcli -t -f TYPE,STATE dev 2>/dev/null)
+  emit network $'\U000f092e'
+}
+
+# Hidden on a machine without Bluetooth.
+bluetooth() {
+  local show
+  show="$(timeout 2 bluetoothctl show 2>/dev/null)"
+  if [[ $show != *Controller* ]]; then
+    emit bluetooth ""
+  elif [[ $show != *"Powered: yes"* ]]; then
+    emit bluetooth $'\U000f00b2'
+  elif [[ -n $(timeout 2 bluetoothctl devices Connected 2>/dev/null) ]]; then
+    emit bluetooth $'\U000f00b1'
+  else
+    emit bluetooth $'\U000f00af'
+  fi
+}
+
+# The display button: one screen, or two when another is connected.
+display() {
+  local n
+  if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+    n=$(grep -lx connected /sys/class/drm/card*-*/status 2>/dev/null | wc -l)
+  else
+    n=$(xrandr --listactivemonitors 2>/dev/null | sed -n 's/^Monitors: //p')
+  fi
+  if (( ${n:-1} > 1 )); then
+    emit display $'\U000f037a'
+  else
+    emit display $'\U000f0379'
+  fi
+}
+
+# Draining past each of warnlevels: a critical card (it waits to be dismissed
+# and shows even when notifications are silenced), once a level, each
+# replacing the last. Plugging in replaces it with a short "Charging" one.
+# At lowpercent or less the bar's battery turns urgent too.
+warnlevels=(20 10 5)
+lowpercent=10
+# One of these, picked at random under each warning's title, never the one
+# shown just before.
+lowphrases=(
+  "Running on fumes, plug in"
+  "Time to find an outlet"
+  "Find a charger, quick"
+  "Feed me electrons"
+  "Running low on juice"
+  "Charger, please"
+  "Running out of spark"
+  "Low on power, high on hope"
+  "Plug in before I nap"
+)
+lowwarned=""
+lowphrase=-1
+# A soft two-note chime with each warning (made with sox: E6 then B5, a
+# little reverb).
+lowsound=$(dirname "$(realpath "$0")")/sounds/battery-low.ogg
+lowbattery() {
+  local cap=$1 status=$2 level reached="" pick
+  local tag=string:x-canonical-private-synchronous:sxn-battery
+  if [[ $status != "Discharging" ]]; then
+    [[ -n $lowwarned ]] && notify-send -u low -h "$tag" "Charging" "Battery at $cap%" 2>/dev/null
+    lowwarned=""
+    return
+  fi
+  for level in "${warnlevels[@]}"; do
+    (( cap <= level )) && reached=$level
+  done
+  [[ -n $reached ]] || { lowwarned=""; return; }
+  [[ -n $lowwarned ]] && (( reached >= lowwarned )) && return
+  lowwarned=$reached
+  pick=$(( RANDOM % (${#lowphrases[@]} - 1) ))
+  (( lowphrase >= 0 && pick >= lowphrase )) && (( pick++ ))
+  (( lowphrase < 0 )) && pick=$(( RANDOM % ${#lowphrases[@]} ))
+  lowphrase=$pick
+  notify-send -u critical -h "$tag" --icon battery-caution \
+    "Battery low: $cap%" "${lowphrases[pick]}" 2>/dev/null
+  (paplay "$lowsound" >/dev/null 2>&1 &)
+}
+
+# The percentage shows beside it once the battery's right button turns it on,
+# and always while it's low.
+battery() {
+  local bat=/sys/class/power_supply/BAT0 cap status i label=""
+  local draining=($'\U000f007a' $'\U000f007b' $'\U000f007c' $'\U000f007d' $'\U000f007e'
+    $'\U000f007f' $'\U000f0080' $'\U000f0081' $'\U000f0082' $'\U000f0079')
+  local charging=($'\U000f089c' $'\U000f0086' $'\U000f0087' $'\U000f0088' $'\U000f089d'
+    $'\U000f0089' $'\U000f089e' $'\U000f008a' $'\U000f008b' $'\U000f0085')
+  if [[ ! -r $bat/capacity ]]; then
+    emit battery ""
+    return
+  fi
+  cap="$(<"$bat/capacity")"
+  status="$(<"$bat/status")"
+  i=$(( (cap - 1) / 10 ))
+  (( i < 0 )) && i=0
+  (( i > 9 )) && i=9
+  [[ -f $XDG_RUNTIME_DIR/sxn-bar-battery-percent ]] && label="$cap%"
+  lowbattery "$cap" "$status"
+  if [[ $status == "Full" ]]; then
+    emit battery $'\U000f0085' "$label"
+  elif [[ $status == "Discharging" ]] && (( cap <= lowpercent )); then
+    emit battery "${draining[i]}" "$cap%" urgent
+  elif [[ $status == "Discharging" ]]; then
+    emit battery "${draining[i]}" "$label"
+  else
+    emit battery "${charging[i]}" "$label"
+  fi
+}
+
+# sxn-dwm-toggle's toggles, shown beside the clock while on.
+toggles() {
+  if pgrep -u "$USER" -x gammastep >/dev/null; then
+    emit nightlight $'\U000f050e'
+  else
+    emit nightlight ""
+  fi
+  if [[ $(sxn-notify quiet 2>/dev/null) == on ]]; then
+    emit silence $'\U000f009b'
+  else
+    emit silence ""
+  fi
+  # What locks on idle: xss-lock on X, swayidle under dwl.
+  if pgrep -u "$USER" -x "$([[ -n ${WAYLAND_DISPLAY:-} ]] && echo swayidle || echo xss-lock)" >/dev/null; then
+    emit awake ""
+  else
+    emit awake $''
+  fi
+}
+
+# The agents panel's icon (agents/sxn-agents), always shown, urgent when a
+# limit the agents use is 90% gone: any record's
+# fullest window not yet reset, or a prepaid balance down to its last 10%.
+# The records are sxn-agent-usage's.
+agents() {
+  local usage=${XDG_STATE_HOME:-$HOME/.local/state}/scionux/agents/usage
+  if python3 -I - "$usage" 2>/dev/null <<'PY'; then
+import datetime, glob, json, os, sys
+now = datetime.datetime.now(datetime.timezone.utc)
+for path in glob.glob(os.path.join(sys.argv[1], "*.json")):
+    try:
+        record = json.load(open(path))
+    except (OSError, ValueError):
+        continue
+    balance = record.get("balance") or {}
+    try:
+        if float(balance.get("funded") or 0) > 0 and \
+                float(balance.get("remaining") or 0) / float(balance["funded"]) <= 0.1:
+            sys.exit(0)
+    except (TypeError, ValueError):
+        pass
+    for limit in record.get("limits") or []:
+        try:
+            percent = float(limit.get("percent", -1))
+            reset = limit.get("resetsAt") or ""
+            if reset and datetime.datetime.fromisoformat(reset) <= now:
+                continue
+        except (TypeError, ValueError):
+            continue
+        if percent >= 0.9:
+            sys.exit(0)
+sys.exit(1)
+PY
+    emit agents $'\U000f16a3' "" urgent
+  else
+    emit agents $'\U000f16a3'
+  fi
+}
+
+# Near a limit: an agent with several accounts whose active one is
+# within 15 points of its switch threshold (80% at most) has its limits
+# checked every 3 minutes instead of 15, so the switch is offered in time.
+nearlimit() {
+  python3 -I - "$1" 2>/dev/null <<'PY'
+import glob, json, os, sys
+for path in glob.glob(os.path.join(sys.argv[1], "*.json")):
+    try:
+        record = json.load(open(path))
+    except (OSError, ValueError):
+        continue
+    if len(record.get("accounts") or []) < 2:
+        continue
+    threshold = float((record.get("accountSwitch") or {}).get("threshold") or 95)
+    near = min(0.8, (threshold - 15) / 100)
+    if any(float(l.get("percent") or 0) >= near for l in record.get("limits") or []):
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
+# The usage records change when sxn-agent-usage writes them: as the panel
+# opens, and every 15 minutes here (no
+# provider says when a limit moves). Each run also offers an account switch
+# when the active one has crossed its threshold.
+agentsmonitor() {
+  local usage=${XDG_STATE_HOME:-$HOME/.local/state}/scionux/agents/usage
+  local here near=false
+  here=$(dirname "$(realpath "$0")")
+  mkdir -p "$usage"
+  gio monitor --dir "$usage" 2>/dev/null | sed -u 's/.*/agents/' &
+  if [[ -x $here/../agents/sxn-agent-usage ]]; then
+    while :; do
+      # Those runs reuse the transcript scans; only the limits are asked again.
+      if [[ $near == "true" ]]; then
+        nice -n 19 "$here/../agents/sxn-agent-usage" --limits-only >/dev/null 2>&1
+      else
+        nice -n 19 "$here/../agents/sxn-agent-usage" >/dev/null 2>&1
+      fi
+      if nearlimit "$usage"; then
+        near=true
+        sleep 180
+      else
+        near=false
+        sleep 900
+      fi
+    done
+  fi
+  wait
+}
+
+# Each monitor prints the module to look at again whenever it has news.
+monitors() {
+  echo all
+  pactl subscribe 2>/dev/null | grep --line-buffered -E "on (sink|server|card) " | sed -u 's/.*/audio/' &
+  nmcli monitor 2>/dev/null | sed -u 's/.*/network/' &
+  gdbus monitor --system --dest org.bluez 2>/dev/null | sed -u 's/.*/bluetooth/' &
+  upower --monitor 2>/dev/null | sed -u 's/.*/battery/' &
+  udevadm monitor --udev --subsystem-match=drm 2>/dev/null | grep --line-buffered change | sed -u 's/.*/display/' &
+  agentsmonitor &
+  wait
+}
+
+# The user's own modules (~/.config/scionux/bar/plugins/<name>/status, the
+# scionux-make-bar-plugin skill): each prints "<glyph>\t<label>[\turgent]"
+# when what it shows changes, straight to the bar with its name in front. They
+# run in this script's process group, so they end with it.
+plugins() {
+  local dir name
+  for dir in "${XDG_CONFIG_HOME:-$HOME/.config}"/scionux/bar/plugins/*/; do
+    name=$(basename "$dir")
+    [[ -x $dir/status && $name =~ ^[A-Za-z0-9._-]+$ ]] || continue
+    (cd "$dir" && exec ./status 2>/dev/null) | sed -u "s/^/$name\t/" &
+  done
+}
+plugins
+
+trap toggles USR1
+
+while :; do
+  read -r what
+  rc=$?
+  if (( rc > 128 )); then
+    continue # USR1 came in while waiting
+  elif (( rc != 0 )); then
+    break
+  fi
+  # Changes come in bursts: gather them for a moment, then look once each.
+  declare -A due=([$what]=1)
+  while read -r -t 0.1 what; do
+    due[$what]=1
+  done
+  if [[ -n ${due[all]-} ]]; then
+    emit elsewhen $'\U000f01e7' # the world clock (Elsewhen): always there
+    audio
+    network
+    bluetooth
+    display
+    battery
+    agents
+    toggles
+  else
+    for what in "${!due[@]}"; do
+      case $what in
+        audio | network | bluetooth | display | battery | agents) "$what" ;;
+      esac
+    done
+  fi
+  unset due
+done < <(monitors)

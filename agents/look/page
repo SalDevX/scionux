@@ -1,5 +1,5 @@
 #!/bin/bash
-# devos-agent look page <file.html|url> [--keys "Space ArrowLeft"] [--after ms] [--theme <name|dir>] [--size WxH] [--out file.png]
+# sxn-agent look page <file.html|url> [--keys "Space ArrowLeft"] [--after ms] [--theme <name|dir>] [--size WxH] [--out file.png]
 #
 # Adapted (MIT, see LICENSE).
 #
@@ -12,7 +12,7 @@
 # for a player: --keys presses each key once a page has loaded, a quarter of a
 # second apart, with +ms waiting longer between two and Key:ms holding one
 # down, and --after waits that long before the screenshot. --theme passes a theme's palette in
-# the URL fragment, as devos-game does, so a game from the devos-make-game
+# the URL fragment, as sxn-game does, so a game from the scionux-make-game
 # template shows in that theme. Prints the screenshot's path and exits 1 when
 # the page logged errors.
 
@@ -20,7 +20,7 @@ set -uo pipefail
 
 target=${1:-}
 if [[ -z $target || $target == -* ]]; then
-  echo "Usage: devos-agent look page <file.html|url> [--keys \"Space ArrowLeft\"] [--after ms] [--theme <name>] [--size WxH] [--out file.png]" >&2
+  echo "Usage: sxn-agent look page <file.html|url> [--keys \"Space ArrowLeft\"] [--after ms] [--theme <name>] [--size WxH] [--out file.png]" >&2
   exit 2
 fi
 shift

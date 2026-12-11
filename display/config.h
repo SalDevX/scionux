@@ -1,4 +1,4 @@
-/* devos-display: the display panel. */
+/* sxn-display: the display panel. */
 
 static const char *font      = "JetBrainsMono Nerd Font"; /* the bar's, as every panel uses */
 static const int width       = 380;  /* the card's whole width, as the other panels */

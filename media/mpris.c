@@ -1,13 +1,13 @@
-/* devos-media daemon: the media service, for the dwm and dwl sessions.
+/* sxn-media daemon: the media service, for the dwm and dwl sessions.
  *
  * It follows the MPRIS players on the session bus (their names coming and
  * going, and each one's PropertiesChanged), keeps the order they started
  * playing in, picks the active player, and writes the
- * root's _DEVOS_MEDIA when what it says changes (the format is lib/media.c's).
- * Requests come as lines in the root's _DEVOS_MEDIA_REQUEST: play, pause,
+ * root's _SXN_MEDIA when what it says changes (the format is lib/media.c's).
+ * Requests come as lines in the root's _SXN_MEDIA_REQUEST: play, pause,
  * playPause, next, previous, select, sourceNext, sourcePrevious,
  * sourceSwitch and sourceSwitchPrevious, each followed by the OSD
- * (devos-osd), a skip's OSD
+ * (sxn-osd), a skip's OSD
  * waiting until the track it lands on is known.
  *
  * Left out: preferring a player with a PipeWire stream of its own when
@@ -22,7 +22,7 @@
 #include <strings.h>
 #include <unistd.h>
 
-#include "devos.h"
+#include "scionux.h"
 #include "media.h"
 
 #define PREFIX     "org.mpris.MediaPlayer2."
@@ -324,7 +324,7 @@ static void
 osd(const char *label, const char *icon, Player *p)
 {
 	char msg[640];
-	char *argv[] = { "devos-osd", "-i", (char *)icon, "-m", msg, NULL };
+	char *argv[] = { "sxn-osd", "-i", (char *)icon, "-m", msg, NULL };
 
 	osdmessage(p ? p : activeplayer(), msg, sizeof msg, label);
 	g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
@@ -902,18 +902,18 @@ daemonmain(void)
 		/* one a display, held while it runs; requests through a FIFO */
 		runmode = 1;
 		if (dv_runlock("media") < 0) {
-			fputs("devos-media: a daemon is already running on this display\n", stderr);
+			fputs("sxn-media: a daemon is already running on this display\n", stderr);
 			return 1;
 		}
 		if ((fifo = dv_runfifo("media-request")) < 0) {
-			perror("devos-media: media-request");
+			perror("sxn-media: media-request");
 			return 1;
 		}
 		g_unix_fd_add(fifo, G_IO_IN, fiforead, NULL);
 		goto bus;
 	}
 	if (!(dpy = XOpenDisplay(NULL))) {
-		fputs("devos-media: can't open the display\n", stderr);
+		fputs("sxn-media: can't open the display\n", stderr);
 		return 1;
 	}
 	XSetErrorHandler(xerror);
@@ -921,7 +921,7 @@ daemonmain(void)
 	root = RootWindow(dpy, screen);
 	sel = dv_xselection(dpy, screen, OWNER_PREFIX);
 	if (dv_xowned(dpy, sel)) {
-		fputs("devos-media: a daemon is already running on this display\n", stderr);
+		fputs("sxn-media: a daemon is already running on this display\n", stderr);
 		return 1;
 	}
 	owner = XCreateSimpleWindow(dpy, root, -1, -1, 1, 1, 0, 0, 0);
@@ -934,7 +934,7 @@ daemonmain(void)
 
 bus:
 	if (!(bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &err))) {
-		fprintf(stderr, "devos-media: no session bus: %s\n", err->message);
+		fprintf(stderr, "sxn-media: no session bus: %s\n", err->message);
 		return 1;
 	}
 	g_dbus_connection_signal_subscribe(bus, "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",

@@ -1,0 +1,335 @@
+diff --git a/Makefile b/Makefile
+index 8304245..aad87ba 100644
+--- a/Makefile
++++ b/Makefile
+@@ -13,8 +13,8 @@ DWLDEVCFLAGS = -g -Wpedantic -Wall -Wextra -Wdeclaration-after-statement \
+ 
+ # CFLAGS / LDFLAGS
+ PKGS      = wayland-server xkbcommon libinput $(XLIBS)
+-DWLCFLAGS = `$(PKG_CONFIG) --cflags $(PKGS)` $(WLR_INCS) $(DWLCPPFLAGS) $(DWLDEVCFLAGS) $(CFLAGS)
+-LDLIBS    = `$(PKG_CONFIG) --libs $(PKGS)` $(WLR_LIBS) -lm $(LIBS)
++DWLCFLAGS = `$(PKG_CONFIG) --cflags $(PKGS)` $(WLR_INCS) $(FX_INCS) $(DWLCPPFLAGS) $(DWLDEVCFLAGS) $(CFLAGS)
++LDLIBS    = `$(PKG_CONFIG) --libs $(PKGS)` $(FX_LIBS) $(WLR_LIBS) -lm $(LIBS)
+ 
+ all: dwl
+ dwl: dwl.c client.h config.h ime.h util.h config.mk cursor-shape-v1-protocol.h \
+diff --git a/client.h b/client.h
+index dc0615e..7ed15cb 100644
+--- a/client.h
++++ b/client.h
+@@ -341,9 +341,7 @@ client_send_close(Client *c)
+ static inline void
+ client_set_border_color(Client *c, const float color[static 4])
+ {
+-	int i;
+-	for (i = 0; i < 4; i++)
+-		wlr_scene_rect_set_color(c->border[i], color);
++	wlr_scene_rect_set_color(c->border, color);
+ }
+ 
+ static inline void
+diff --git a/config.mk b/config.mk
+index ab5a3fd..5080c0a 100644
+--- a/config.mk
++++ b/config.mk
+@@ -24,11 +24,16 @@ WLR_LIBS = `$(PKG_CONFIG) --libs wlroots-0.20`
+ #	-I$(PWD)/wlroots/0.20/include/wlroots-0.20
+ #WLR_LIBS = -Wl,-rpath,$(PWD)/wlroots/0.20/lib64 -L$(PWD)/wlroots/0.20/lib64 -lwlroots-0.20
+ 
+-XWAYLAND =
+-XLIBS =
++# scenefx's headers are included with -isystem to hide their -Wpedantic warnings,
++# and after WLR_INCS so they don't override an alternative wlroots installation.
++FX_INCS = -isystem `$(PKG_CONFIG) --variable=includedir scenefx-0.5`/scenefx-0.5
++FX_LIBS = `$(PKG_CONFIG) --libs scenefx-0.5`
++
++
++
+ # Uncomment to build XWayland support
+-#XWAYLAND = -DXWAYLAND
+-#XLIBS = xcb xcb-icccm
++XWAYLAND = -DXWAYLAND
++XLIBS = xcb xcb-icccm
+ 
+ # dwl itself only uses C99 features, but wlroots' headers use anonymous unions (C11).
+ # To avoid warnings about them, we do not use -std=c99 and instead of using the
+diff --git a/dwl.c b/dwl.c
+index 4cfd0fd..a3804a7 100644
+--- a/dwl.c
++++ b/dwl.c
+@@ -2,6 +2,9 @@
+  * See LICENSE file for copyright and license details.
+  */
+ #include <getopt.h>
++#include <scenefx/render/fx_renderer/fx_renderer.h>
++#include <scenefx/types/fx/clipped_region.h>
++#include <scenefx/types/wlr_scene.h>
+ #include <libinput.h>
+ #include <limits.h>
+ #include <linux/input-event-codes.h>
+@@ -51,7 +54,6 @@
+ #include <wlr/types/wlr_primary_selection.h>
+ #include <wlr/types/wlr_primary_selection_v1.h>
+ #include <wlr/types/wlr_relative_pointer_v1.h>
+-#include <wlr/types/wlr_scene.h>
+ #include <wlr/types/wlr_screencopy_v1.h>
+ #include <wlr/types/wlr_seat.h>
+ #include <wlr/types/wlr_server_decoration.h>
+@@ -120,7 +122,9 @@ typedef struct {
+ 
+ 	Monitor *mon;
+ 	struct wlr_scene_tree *scene;
+-	struct wlr_scene_rect *border[4]; /* top, bottom, left, right */
++	struct wlr_scene_rect *border;
++	struct wlr_scene_shadow *shadow;
++	struct wlr_scene_blur *blur;
+ 	struct wlr_scene_tree *scene_surface;
+ 	struct wl_list link;
+ 	struct wl_list flink;
+@@ -208,6 +212,7 @@ struct Monitor {
+ 	struct wlr_output *wlr_output;
+ 	struct wlr_scene_output *scene_output;
+ 	struct wlr_scene_rect *fullscreen_bg; /* See createmon() for info */
++	struct wlr_scene_optimized_blur *blur;
+ 	struct wl_listener frame;
+ 	struct wl_listener destroy;
+ 	struct wl_listener request_state;
+@@ -278,6 +283,7 @@ static void closemon(Monitor *m);
+ static void commitlayersurfacenotify(struct wl_listener *listener, void *data);
+ static void commitnotify(struct wl_listener *listener, void *data);
+ static void commitpopup(struct wl_listener *listener, void *data);
++static int cornerradius(Client *c);
+ static void createdecoration(struct wl_listener *listener, void *data);
+ static void createidleinhibitor(struct wl_listener *listener, void *data);
+ static void createkeyboard(struct wlr_keyboard *keyboard);
+@@ -339,6 +345,7 @@ static void requestdecorationmode(struct wl_listener *listener, void *data);
+ static void requeststartdrag(struct wl_listener *listener, void *data);
+ static void requestmonstate(struct wl_listener *listener, void *data);
+ static void resize(Client *c, struct wlr_box geo, int interact);
++static void roundbuffer(struct wlr_scene_buffer *buffer, int sx, int sy, void *data);
+ static void run(char *startup_cmd);
+ static void setcursor(struct wl_listener *listener, void *data);
+ static void setcursorshape(struct wl_listener *listener, void *data);
+@@ -841,6 +848,7 @@ cleanupmon(struct wl_listener *listener, void *data)
+ 
+ 	closemon(m);
+ 	wlr_scene_node_destroy(&m->fullscreen_bg->node);
++	wlr_scene_node_destroy(&m->blur->node);
+ 	free(m);
+ }
+ 
+@@ -936,6 +944,10 @@ commitlayersurfacenotify(struct wl_listener *listener, void *data)
+ 				ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE)
+ 		exclusive_focus = NULL;
+ 
++	/* The cached blur of the background layer must be redrawn when it changes */
++	if (scene_layer == layers[LyrBg] || l->scene->node.parent == layers[LyrBg])
++		wlr_scene_optimized_blur_mark_dirty(l->mon->blur);
++
+ 	if (layer_surface->current.committed == 0 && l->mapped == layer_surface->surface->mapped)
+ 		return;
+ 	l->mapped = layer_surface->surface->mapped;
+@@ -981,6 +993,9 @@ commitnotify(struct wl_listener *listener, void *data)
+ 	}
+ 
+ 	resize(c, c->geom, (c->isfloating && !c->isfullscreen));
++	/* Subsurfaces may have been added or resized */
++	if (client_surface(c)->mapped)
++		wlr_scene_node_for_each_buffer(&c->scene_surface->node, roundbuffer, c);
+ }
+ 
+ void
+@@ -1013,6 +1028,15 @@ commitpopup(struct wl_listener *listener, void *data)
+ 	free(listener);
+ }
+ 
++int
++cornerradius(Client *c)
++{
++	if (c->isfullscreen || (corner_radius_only_floating && !c->isfloating
++			&& c->mon && c->mon->lt[c->mon->sellt]->arrange))
++		return 0;
++	return corner_radius;
++}
++
+ void
+ createdecoration(struct wl_listener *listener, void *data)
+ {
+@@ -1201,6 +1225,11 @@ createmon(struct wl_listener *listener, void *data)
+ 	m->fullscreen_bg = wlr_scene_rect_create(layers[LyrFS], 0, 0, fullscreen_bg);
+ 	wlr_scene_node_set_enabled(&m->fullscreen_bg->node, 0);
+ 
++	/* Caches the blur of everything below it, which tiled windows show */
++	m->blur = wlr_scene_optimized_blur_create(&scene->tree, 0, 0);
++	wlr_scene_node_place_above(&m->blur->node, &layers[LyrBg]->node);
++	wlr_scene_node_set_enabled(&m->blur->node, blur_data.num_passes > 0);
++
+ 	/* Adds this to the output layout in the order it was configured.
+ 	 *
+ 	 * The output layout utility automatically adds a wl_output global to the
+@@ -1651,7 +1680,7 @@ gpureset(struct wl_listener *listener, void *data)
+ 	struct wlr_renderer *old_drw = drw;
+ 	struct wlr_allocator *old_alloc = alloc;
+ 	struct Monitor *m;
+-	if (!(drw = wlr_renderer_autocreate(backend)))
++	if (!(drw = fx_renderer_create(backend)))
+ 		die("couldn't recreate renderer");
+ 
+ 	if (!(alloc = wlr_allocator_autocreate(backend, drw)))
+@@ -1664,6 +1693,7 @@ gpureset(struct wl_listener *listener, void *data)
+ 
+ 	wl_list_for_each(m, &mons, link) {
+ 		wlr_output_init_render(m->wlr_output, alloc, drw);
++		wlr_scene_optimized_blur_mark_dirty(m->blur);
+ 	}
+ 
+ 	wlr_allocator_destroy(old_alloc);
+@@ -1866,7 +1896,6 @@ mapnotify(struct wl_listener *listener, void *data)
+ 	Client *p = NULL;
+ 	Client *w, *c = wl_container_of(listener, c, map);
+ 	Monitor *m;
+-	int i;
+ 
+ 	struct wlr_ext_foreign_toplevel_handle_v1_state foreign_toplevel_state = {
+ 		.app_id = client_get_appid(c),
+@@ -1896,11 +1925,14 @@ mapnotify(struct wl_listener *listener, void *data)
+ 		goto unset_fullscreen;
+ 	}
+ 
+-	for (i = 0; i < 4; i++) {
+-		c->border[i] = wlr_scene_rect_create(c->scene, 0, 0,
+-				c->isurgent ? urgentcolor : bordercolor);
+-		c->border[i]->node.data = c;
+-	}
++	c->border = wlr_scene_rect_create(c->scene, 0, 0,
++			c->isurgent ? urgentcolor : bordercolor);
++	c->border->node.data = c;
++	c->shadow = wlr_scene_shadow_create(c->scene, 0, 0, 0, shadow_sigma, shadow_color);
++	wlr_scene_node_set_position(&c->shadow->node, -shadow_sigma, -shadow_sigma);
++	wlr_scene_node_lower_to_bottom(&c->shadow->node);
++	c->blur = wlr_scene_blur_create(c->scene, 0, 0);
++	wlr_scene_node_lower_to_bottom(&c->blur->node);
+ 
+ 	/* Initialize client geometry with room for border */
+ 	c->geom.width += 2 * c->bw;
+@@ -2366,9 +2398,13 @@ resize(Client *c, struct wlr_box geo, int interact)
+ {
+ 	struct wlr_box *bbox;
+ 	struct wlr_box clip;
++	int radius, outer, floating;
+ 
+ 	if (!c->mon || !client_surface(c)->mapped)
+ 		return;
++	radius = cornerradius(c);
++	outer = radius ? radius + (int)c->bw : 0;
++	floating = c->isfloating || !c->mon->lt[c->mon->sellt]->arrange;
+ 
+ 	bbox = interact ? &sgeom : &c->mon->w;
+ 
+@@ -2376,20 +2412,54 @@ resize(Client *c, struct wlr_box geo, int interact)
+ 	c->geom = geo;
+ 	applybounds(c, bbox);
+ 
+-	/* Update scene-graph, including borders */
++	/* Update scene-graph, including borders. The border is a rectangle with
++	 * a hole for the content, so their rounded corners stay concentric. */
+ 	wlr_scene_node_set_position(&c->scene->node, c->geom.x, c->geom.y);
+ 	wlr_scene_node_set_position(&c->scene_surface->node, c->bw, c->bw);
+-	wlr_scene_rect_set_size(c->border[0], c->geom.width, c->bw);
+-	wlr_scene_rect_set_size(c->border[1], c->geom.width, c->bw);
+-	wlr_scene_rect_set_size(c->border[2], c->bw, c->geom.height - 2 * c->bw);
+-	wlr_scene_rect_set_size(c->border[3], c->bw, c->geom.height - 2 * c->bw);
+-	wlr_scene_node_set_position(&c->border[1]->node, 0, c->geom.height - c->bw);
+-	wlr_scene_node_set_position(&c->border[2]->node, 0, c->bw);
+-	wlr_scene_node_set_position(&c->border[3]->node, c->geom.width - c->bw, c->bw);
++	wlr_scene_rect_set_size(c->border, c->geom.width, c->geom.height);
++	wlr_scene_rect_set_corner_radius(c->border, outer);
++	wlr_scene_rect_set_clipped_region(c->border, (struct clipped_region){
++			.area = { c->bw, c->bw, c->geom.width - 2 * c->bw, c->geom.height - 2 * c->bw },
++			.corners = corner_radii_all(radius) });
++
++	wlr_scene_node_set_enabled(&c->shadow->node, shadow_sigma && !c->isfullscreen);
++	wlr_scene_shadow_set_size(c->shadow, c->geom.width + 2 * shadow_sigma,
++			c->geom.height + 2 * shadow_sigma);
++	wlr_scene_shadow_set_corner_radius(c->shadow, outer);
++	/* Don't draw the shadow behind translucent windows */
++	wlr_scene_shadow_set_clipped_region(c->shadow, (struct clipped_region){
++			.area = { shadow_sigma, shadow_sigma, c->geom.width, c->geom.height },
++			.corners = corner_radii_all(outer) });
++
++	/* The fullscreen background hides what's behind fullscreen windows */
++	wlr_scene_node_set_enabled(&c->blur->node, blur_data.num_passes && !c->isfullscreen);
++	wlr_scene_node_set_position(&c->blur->node, c->bw, c->bw);
++	wlr_scene_blur_set_size(c->blur, c->geom.width - 2 * c->bw, c->geom.height - 2 * c->bw);
++	wlr_scene_blur_set_corner_radius(c->blur, radius);
++	/* Only floating windows can be above other windows, tiled ones can use
++	 * the cached blur of the background layer */
++	wlr_scene_blur_set_should_only_blur_bottom_layer(c->blur, !floating);
+ 
+ 	client_set_size(c, c->geom.width - 2 * c->bw, c->geom.height - 2 * c->bw);
+ 	client_get_clip(c, &clip);
+ 	wlr_scene_subsurface_tree_set_clip(&c->scene_surface->node, &clip);
++	wlr_scene_node_for_each_buffer(&c->scene_surface->node, roundbuffer, c);
++}
++
++void
++roundbuffer(struct wlr_scene_buffer *buffer, int sx, int sy, void *data)
++{
++	/* Round the corners of buffers which are at the corners of the window,
++	 * including subsurfaces covering it */
++	Client *c = data;
++	int radius = cornerradius(c);
++	int left = sx == (int)c->bw, top = sy == (int)c->bw;
++	int right = sx + buffer->dst_width == c->geom.width - (int)c->bw;
++	int bottom = sy + buffer->dst_height == c->geom.height - (int)c->bw;
++
++	wlr_scene_buffer_set_corner_radii(buffer, corner_radii_new(
++			top && left ? radius : 0, top && right ? radius : 0,
++			bottom && right ? radius : 0, bottom && left ? radius : 0));
+ }
+ 
+ void
+@@ -2615,6 +2685,7 @@ setup(void)
+ 	 * clients from the Unix socket, managing Wayland globals, and so on. */
+ 	dpy = wl_display_create();
+ 	event_loop = wl_display_get_event_loop(dpy);
++	setuptheme(event_loop); /* scionux: theme colours, see config.h */
+ 
+ 	/* The backend is a wlroots feature which abstracts the underlying input and
+ 	 * output hardware. The autocreate option will choose the most suitable
+@@ -2631,11 +2702,13 @@ setup(void)
+ 	drag_icon = wlr_scene_tree_create(&scene->tree);
+ 	wlr_scene_node_place_below(&drag_icon->node, &layers[LyrBlock]->node);
+ 
+-	/* Autocreates a renderer, either Pixman, GLES2 or Vulkan for us. The user
+-	 * can also specify a renderer using the WLR_RENDERER env var.
++	wlr_scene_set_blur_data(scene, blur_data.num_passes, (int)blur_data.radius, blur_data.noise,
++			blur_data.brightness, blur_data.contrast, blur_data.saturation);
++
++	/* Creates scenefx's GLES2 renderer, which is required to render its effects.
+ 	 * The renderer is responsible for defining the various pixel formats it
+ 	 * supports for shared memory, this configures that for clients. */
+-	if (!(drw = wlr_renderer_autocreate(backend)))
++	if (!(drw = fx_renderer_create(backend)))
+ 		die("couldn't create renderer");
+ 	wl_signal_add(&drw->events.lost, &gpu_reset);
+ 
+@@ -2975,6 +3048,8 @@ unmaplayersurfacenotify(struct wl_listener *listener, void *data)
+ 		exclusive_focus = NULL;
+ 	if (l->layer_surface->output && (l->mon = l->layer_surface->output->data))
+ 		arrangelayers(l->mon);
++	if (l->mon && l->scene->node.parent == layers[LyrBg])
++		wlr_scene_optimized_blur_mark_dirty(l->mon->blur);
+ 	if (l->layer_surface->surface == seat->keyboard_state.focused_surface)
+ 		focusclient(focustop(selmon), 1);
+ 	motionnotify(0, NULL, 0, 0, 0, 0);
+@@ -3083,6 +3158,9 @@ updatemons(struct wl_listener *listener, void *data)
+ 		wlr_scene_node_set_position(&m->fullscreen_bg->node, m->m.x, m->m.y);
+ 		wlr_scene_rect_set_size(m->fullscreen_bg, m->m.width, m->m.height);
+ 
++		wlr_scene_node_set_position(&m->blur->node, m->m.x, m->m.y);
++		wlr_scene_optimized_blur_set_size(m->blur, m->m.width, m->m.height);
++
+ 		if (m->lock_surface) {
+ 			struct wlr_scene_tree *scene_tree = m->lock_surface->surface->data;
+ 			wlr_scene_node_set_position(&scene_tree->node, m->m.x, m->m.y);

@@ -1,4 +1,4 @@
-/* devos-network: the network panel. */
+/* sxn-network: the network panel. */
 
 static const char *font      = "JetBrainsMono Nerd Font"; /* the bar's, as every panel uses */
 static const int width       = 380;  /* the card's whole width */

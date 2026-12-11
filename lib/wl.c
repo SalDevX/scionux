@@ -1,5 +1,5 @@
 /*
- * libdevos: the Wayland half, beside x11.c. The only part that knows about
+ * libscionux: the Wayland half, beside x11.c. The only part that knows about
  * Wayland; its header half has no Wayland types, so a program needs none of
  * Wayland's headers. What a program draws with cairo goes into shared-memory
  * buffers here, on layer-shell surfaces: the role an override-redirect
@@ -26,7 +26,7 @@
 #include "ext-image-copy-capture-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
-#include "devos.h"
+#include "scionux.h"
 
 struct DvWl {
 	struct wl_display *display;
@@ -580,7 +580,7 @@ dv_wopen(void)
 		dv_iconscale(k);
 	}
 	if (!wl->compositor || !wl->shm || (!wl->layershell && !wl->lockmanager)) {
-		fputs("libdevos: the compositor has no layer shell\n", stderr);
+		fputs("libscionux: the compositor has no layer shell\n", stderr);
 		dv_wclose(wl);
 		return NULL;
 	}
@@ -734,7 +734,7 @@ watchdispatch(GSource *source, GSourceFunc cb, gpointer data)
 		w->reading = 0;
 	}
 	if (wl_display_dispatch_pending(w->wl->display) < 0 || w->fd.revents & (G_IO_ERR | G_IO_HUP)) {
-		fputs("libdevos: lost the compositor\n", stderr);
+		fputs("libscionux: lost the compositor\n", stderr);
 		exit(1);
 	}
 	if (w->repeat.revents & G_IO_IN)
@@ -802,7 +802,7 @@ buffernewformat(DvWl *wl, Buffer *b, int w, int h, uint32_t format)
 	int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, w), fd;
 
 	b->size = (size_t)stride * h;
-	if ((fd = memfd_create("devos-buffer", MFD_CLOEXEC)) < 0)
+	if ((fd = memfd_create("sxn-buffer", MFD_CLOEXEC)) < 0)
 		return -1;
 	if (ftruncate(fd, b->size) < 0 ||
 	    (b->data = mmap(NULL, b->size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)) == MAP_FAILED) {

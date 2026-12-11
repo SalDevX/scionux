@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-# Prints the Claude Code usage record as JSON; devos-agent-usage runs it. (MIT, see LICENSE)
+# Prints the Claude Code usage record as JSON; sxn-agent-usage runs it. (MIT, see LICENSE)
 #   claude [--force] [--limits-only]
 """Collect Claude Code usage into one display-ready JSON record.
 
@@ -695,7 +695,7 @@ def current_account_email(home: Path) -> str:
 # is and the login itself are read under it together, never either side of a move.
 @contextmanager
 def accounts_locked():
-  root = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "devos" / "agents" / "accounts"
+  root = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "scionux" / "agents" / "accounts"
   if not root.is_dir():
     yield
     return

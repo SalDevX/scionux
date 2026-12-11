@@ -6,7 +6,7 @@
  *
  * The output's level and mute are the volume sink's: a DSP sink
  * (a speaker tuning, EasyEffects) chosen as the output is followed through
- * to the hardware it plays into (devos-audio-output-sink), so the slider
+ * to the hardware it plays into (sxn-audio-output-sink), so the slider
  * moves real loudness and the processing keeps a full-scale input. */
 #include <glib.h>
 #include <pulse/glib-mainloop.h>
@@ -97,7 +97,7 @@ unplugged(uint32_t n, void **ports, int sink)
 	return 1;
 }
 
-/* devos-audio-output-sink's: the hardware a DSP sink plays into, through the
+/* sxn-audio-output-sink's: the hardware a DSP sink plays into, through the
  * stream it feeds it with (an effect_input's effect_output, or a stream
  * named after it, or EasyEffects' own); for an idle EasyEffects, the device
  * it's set to feed. Itself when nothing is found, or when it's hardware. */
@@ -210,7 +210,7 @@ finish(void)
 			pa_sample_spec ss = { PA_SAMPLE_FLOAT32NE, 25, 1 };
 			pa_buffer_attr attr = { (uint32_t)-1, (uint32_t)-1, (uint32_t)-1, (uint32_t)-1, sizeof(float) };
 
-			peak = pa_stream_new(ctx, "devos-audio level", &ss, NULL);
+			peak = pa_stream_new(ctx, "sxn-audio level", &ss, NULL);
 			pa_stream_set_read_callback(peak, peakread, NULL);
 			if (pa_stream_connect_record(peak, peaksource, &attr,
 			                             PA_STREAM_DONT_MOVE | PA_STREAM_PEAK_DETECT | PA_STREAM_ADJUST_LATENCY) < 0) {
@@ -328,7 +328,7 @@ gotstream(pa_context *c, const pa_sink_input_info *i, int eol, void *data)
 	if (nstreams >= MAXSTREAMS || !i->has_volume)
 		return;
 	/* a filter-chain's output (a speaker tuning) is processing, not an app;
-	 * its stream is named effect_output.<name>, as devos-audio-output-sink
+	 * its stream is named effect_output.<name>, as sxn-audio-output-sink
 	 * follows it */
 	if (prop(i->proplist, "node.name") && !strncmp(prop(i->proplist, "node.name"), "effect_output.", 14))
 		return;
@@ -412,10 +412,10 @@ start(void)
 	pa_proplist *p = pa_proplist_new();
 
 	au.peak = -1;
-	pa_proplist_sets(p, PA_PROP_APPLICATION_NAME, "devos-audio");
-	pa_proplist_sets(p, PA_PROP_APPLICATION_ID, "org.devos.audio");
+	pa_proplist_sets(p, PA_PROP_APPLICATION_NAME, "sxn-audio");
+	pa_proplist_sets(p, PA_PROP_APPLICATION_ID, "org.scionux.audio");
 	ml = pa_glib_mainloop_new(NULL);
-	ctx = pa_context_new_with_proplist(pa_glib_mainloop_get_api(ml), "devos-audio", p);
+	ctx = pa_context_new_with_proplist(pa_glib_mainloop_get_api(ml), "sxn-audio", p);
 	pa_proplist_free(p);
 	pa_context_set_state_callback(ctx, state, NULL);
 	return pa_context_connect(ctx, NULL, PA_CONTEXT_NOFLAGS, NULL) >= 0;

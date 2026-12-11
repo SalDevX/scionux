@@ -29,9 +29,9 @@ while read -r dir url commit; do
   else
     echo "$dir: cloning $url at ${commit:0:12}"
     git clone --quiet --filter=blob:none --no-checkout "$url" "$dir"
-    git -C "$dir" checkout --quiet -b devos "$commit"
-    if [[ -f wm/$dir/devos.patch ]]; then
-      git -C "$dir" apply "$root/wm/$dir/devos.patch"
+    git -C "$dir" checkout --quiet -b scionux "$commit"
+    if [[ -f wm/$dir/scionux.patch ]]; then
+      git -C "$dir" apply "$root/wm/$dir/scionux.patch"
     fi
   fi
   if [[ -f wm/$dir/config.h && ! -L $dir/config.h ]]; then

@@ -1,4 +1,4 @@
-/* devos-menu: the session's menus */
+/* sxn-menu: the session's menus */
 
 static const char *font = "JetBrainsMono Nerd Font";
 

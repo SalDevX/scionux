@@ -1,0 +1,8 @@
+#!/bin/bash
+# The notifications (notify/sxn-notify), in place of dunst.
+# `sxn-notify daemon` serves them, and the session starts that; the rest
+# act on the cards on screen.
+#   sxn-notify daemon|dismiss|dismiss-all|invoke|history|keyboard|quiet [on|off|toggle]
+
+root="$(dirname "$(readlink -f "$0")")/.."
+exec "$root/notify/sxn-notify" "$@"

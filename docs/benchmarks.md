@@ -14,16 +14,16 @@ Idle, 120 s, on mains power, with Folio, Alacritty and a browser open (not count
 | picom | 23.8 | 0.77 |
 | libinput-gestures (python3) | 22.6 | 0.08 |
 | xdg-desktop-portal (two) | 18.0 | 0.00 |
-| devos-notify | 8.0 | 0.00 |
-| devos-bar | 5.2 | 0.03 |
-| devos-dock | 4.6 | 0.00 |
+| sxn-notify | 8.0 | 0.00 |
+| sxn-bar | 5.2 | 0.03 |
+| sxn-dock | 4.6 | 0.00 |
 | nmcli monitor | 3.2 | 0.00 |
 | dwm | 3.2 | 0.02 |
-| devos-polkit | 1.6 | 0.00 |
+| sxn-polkit | 1.6 | 0.00 |
 | pactl subscribe | 1.4 | 0.00 |
 | libinput debug-events | 1.2 | 0.13 |
-| devos-osd | 1.1 | 0.00 |
-| devos-bar-status, upower, xss-lock, gdbus, clipnotify, the session script | 4.7 | 0.00 |
+| sxn-osd | 1.1 | 0.00 |
+| sxn-bar-status, upower, xss-lock, gdbus, clipnotify, the session script | 4.7 | 0.00 |
 | **Desktop total** | **101.6** | **1.05** |
 
 Battery draw: not measured (plugged in, battery full). To do: unplug, let it settle, `tools/baseline idle 300`.
@@ -44,4 +44,4 @@ What it says:
 - Our C programs are under 10 MB each and do nothing when nothing happens. Most of the 102 MB is other people's: picom, libinput-gestures (Python, 23 MB for swipes) and xdg-desktop-portal.
 - picom is almost all of the idle CPU. Worth trying its config (vsync, fading, `unredir-if-possible`) before anything else.
 - The Python panels take 230 to 300 ms to open, ten times the C programs. Phase 2 should bring them under 40 ms.
-- Found on the way: a finished `devos-dwm-workspace` stays a zombie under libinput-gestures (it doesn't reap its children). Harmless, on the phase 3 list.
+- Found on the way: a finished `sxn-dwm-workspace` stays a zombie under libinput-gestures (it doesn't reap its children). Harmless, on the phase 3 list.

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# devos-agent look bar <plugin-dir> [--for seconds] [--theme <name|dir>] [--out file.png]
+# sxn-agent look bar <plugin-dir> [--for seconds] [--theme <name|dir>] [--out file.png]
 #
-# Runs a bar plugin's status (~/.config/devos/bar/plugins/<name>/status, the
-# devos-make-bar-plugin skill) for a few seconds without touching the running
+# Runs a bar plugin's status (~/.config/scionux/bar/plugins/<name>/status, the
+# scionux-make-bar-plugin skill) for a few seconds without touching the running
 # bar, checks every line it printed, and draws the bar's right end with the
 # plugin in place, once for each state it showed (the newest last), in the
 # bar's own font and sizes and the theme's colours. Prints the image's path,
@@ -24,7 +24,7 @@ gi.require_version("PangoCairo", "1.0")
 import cairo
 from gi.repository import Pango, PangoCairo
 
-USAGE = "Usage: devos-agent look bar <plugin-dir> [--for seconds] [--theme <name|dir>] [--out file.png]"
+USAGE = "Usage: sxn-agent look bar <plugin-dir> [--for seconds] [--theme <name|dir>] [--out file.png]"
 here = os.path.dirname(os.path.realpath(__file__))
 root = os.path.realpath(os.path.join(here, "..", ".."))
 
@@ -77,9 +77,9 @@ elif not os.access(click, os.X_OK):
 source = open(status, encoding="utf-8", errors="replace").read()
 if re.search(r"\bsleep\b|time\.sleep|setInterval|g_timeout", source):
     notes.append("status polls on a timer; if what it shows has an event to follow (inotify, D-Bus, "
-                 "a monitor command, X properties), follow that instead, as devos-bar-status does")
+                 "a monitor command, X properties), follow that instead, as sxn-bar-status does")
 
-# Run it as devos-bar-status does: in its folder, its stdout read line by line.
+# Run it as sxn-bar-status does: in its folder, its stdout read line by line.
 lines, err = [], b""
 started = time.monotonic()
 exited = None
@@ -119,7 +119,7 @@ if exited is not None:
         problems.append(f"status exited with {code} after {when:.1f}s")
     else:
         notes.append(f"status exited after {when:.1f}s; the bar keeps its last line until "
-                     "devos-dwm-bar reload or the next login, so it must stay running to change")
+                     "sxn-dwm-bar reload or the next login, so it must stay running to change")
 if err.strip():
     problems.append("status wrote to stderr (the bar discards it):\n      "
                     + "\n      ".join(err.decode("utf-8", "replace").strip().splitlines()[:5]))
@@ -152,7 +152,7 @@ if len(lines) > len(states) and len(lines) - len(states) >= 2:
 if lines and seconds >= 2 and len(lines) / seconds > 2:
     notes.append(f"about {len(lines) / seconds:.0f} lines a second; once a second is plenty for a bar")
 
-# The theme's colours, as libdevos reads them: a named key wins over its colorN.
+# The theme's colours, as libscionux reads them: a named key wins over its colorN.
 themedir = None
 if theme:
     found = subprocess.run([os.path.join(here, "themedir"), theme], capture_output=True, text=True)
@@ -160,8 +160,8 @@ if theme:
         sys.exit(found.stderr.strip())
     themedir = found.stdout.strip()
 else:
-    current = os.path.expanduser("~/.local/state/devos/current/theme")
-    themedir = current if os.path.isdir(current) else os.path.join(root, "themes", "devos")
+    current = os.path.expanduser("~/.local/state/scionux/current/theme")
+    themedir = current if os.path.isdir(current) else os.path.join(root, "themes", "scionux")
 colors = {}
 path = os.path.join(themedir, "colors.toml")
 if os.path.exists(path):
@@ -176,7 +176,7 @@ bg, fg = rgb("background", "1a1b26"), rgb("foreground", "c0caf5")
 urgentcolor = rgb("red", colors.get("color1", "f7768e"))
 
 # The bar's right end: the plugin, then the modules it sits before, as
-# bar/devos-bar lays them out (plugins go left of its own modules).
+# bar/sxn-bar lays them out (plugins go left of its own modules).
 fixed = ["\U000f06a9", "\U000f00af", "\U000f057e", "\U000f05a9", "\U000f0079"]
 WIDTH, SCALE = 520, 2
 rows = states[-4:] or [("", "", False)]

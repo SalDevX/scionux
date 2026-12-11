@@ -1,7 +1,7 @@
 /*
- * libdevos: the session's runtime folder, what the root window's properties
+ * libscionux: the session's runtime folder, what the root window's properties
  * are on X. A Wayland session has no root window, so its programs leave
- * each other small files in $XDG_RUNTIME_DIR/devos-<WAYLAND_DISPLAY>/,
+ * each other small files in $XDG_RUNTIME_DIR/sxn-<WAYLAND_DISPLAY>/,
  * replaced whole (written aside, then renamed), and follow them with
  * inotify. Knows nothing of X or Wayland.
  */
@@ -17,7 +17,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "devos.h"
+#include "scionux.h"
 
 const char *
 dv_rundir(void)
@@ -34,7 +34,7 @@ dv_rundir(void)
 	/* WAYLAND_DISPLAY may be a path to the socket. */
 	if ((slash = strrchr(display, '/')))
 		display = slash + 1;
-	snprintf(dir, sizeof dir, "%s/devos-%s", run, display);
+	snprintf(dir, sizeof dir, "%s/sxn-%s", run, display);
 	if (mkdir(dir, 0700) < 0 && errno != EEXIST) {
 		*dir = '\0';
 		return NULL;

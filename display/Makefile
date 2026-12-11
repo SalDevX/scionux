@@ -1,4 +1,4 @@
-# devos-display: the display panel
+# sxn-display: the display panel
 
 PKGS    = x11 xrandr cairo cairo-xlib pangocairo glib-2.0
 CFLAGS  ?= -O2
@@ -6,12 +6,12 @@ CFLAGS  += -std=c99 -D_DEFAULT_SOURCE -D_GNU_SOURCE -Wall -Wextra -Wno-unused-pa
 LDLIBS  = $(shell pkg-config --libs $(PKGS)) -lm
 include ../lib/lib.mk
 
-SRC = devos-display.c model.c xrr.c demo.c
+SRC = sxn-display.c model.c xrr.c demo.c
 
-devos-display: $(SRC) disp.h config.h $(DEVOS)
+sxn-display: $(SRC) disp.h config.h $(SXN)
 	$(CC) $(CFLAGS) -o $@ $(SRC) $(LDLIBS)
 
 clean:
-	rm -f devos-display
+	rm -f sxn-display
 
 .PHONY: clean

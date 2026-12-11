@@ -133,7 +133,7 @@ refresh(void)
 		lasthistory = now;
 		forcehistory = 0;
 	}
-	snprintf(path, sizeof path, "%s/devos/screen", g_get_user_state_dir());
+	snprintf(path, sizeof path, "%s/scionux/screen", g_get_user_state_dir());
 	{
 		FILE *f = fopen("/proc/stat", "r");
 		char line[256];

@@ -1,14 +1,14 @@
 #!/bin/bash
-# devos-agent skills
+# sxn-agent skills
 #
-# Links DevOS's agent skills (agents/skills/<name>/SKILL.md) into the folder
+# Links Scionux's agent skills (agents/skills/<name>/SKILL.md) into the folder
 # each agent harness reads skills from, so whichever agent is asked to make a
 # theme or an app finds the way it's done here. Adapted (MIT, see LICENSE):
 # each skill is linked into every
 # harness's folder from this one tree; a link of ours to a skill that's gone
-# is removed, and one into another DevOS tree is moved to this one; a folder
+# is removed, and one into another Scionux tree is moved to this one; a folder
 # or link of the user's own by the same name wins, and every other skill the
-# user has stays as it is. Run at login by devos-dwm-session.
+# user has stays as it is. Run at login by sxn-dwm-session.
 
 set -euo pipefail
 
@@ -18,9 +18,9 @@ if [[ ! -d $skills ]]; then
   exit 1
 fi
 
-# Ours: a link named devos* into some tree's agents/skills/devos*.
+# Ours: a link named scionux* into some tree's agents/skills/scionux*.
 ours() {
-  [[ -L $1 && ${1##*/} == devos* && $(readlink "$1") == */agents/skills/devos* ]]
+  [[ -L $1 && ${1##*/} == scionux* && $(readlink "$1") == */agents/skills/scionux* ]]
 }
 
 # ~/.agents/skills (read by several harnesses) and Claude Code's always; the
@@ -37,7 +37,7 @@ done
 
 for dir in "${dirs[@]}"; do
   mkdir -p "$dir"
-  for link in "$dir"/devos*; do
+  for link in "$dir"/scionux*; do
     if ours "$link" && [[ ! -d $skills/${link##*/} ]]; then
       rm "$link"
     fi

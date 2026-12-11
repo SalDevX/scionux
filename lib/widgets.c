@@ -1,11 +1,11 @@
-/* libdevos: the panels' controls, drawn with cairo. No X here:
+/* libscionux: the panels' controls, drawn with cairo. No X here:
  * each widget draws into a rectangle the program gives it, in the state the
  * program says, and the program does its own hit testing with dv_in. The
  * states and their alphas are DV_FILL* and DV_LINE*. */
 #include <math.h>
 #include <string.h>
 
-#include "devos.h"
+#include "scionux.h"
 
 int
 dv_in(DvRect r, double x, double y)

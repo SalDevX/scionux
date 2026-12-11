@@ -1,0 +1,7 @@
+#!/bin/bash
+# Locks the screen after 5 idle minutes, before the machine sleeps, and when
+# logind asks (loginctl lock-session).
+exec swayidle -w \
+  timeout 300 sxn-dwl-lock \
+  before-sleep sxn-dwl-lock \
+  lock sxn-dwl-lock

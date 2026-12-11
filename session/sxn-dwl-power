@@ -1,0 +1,13 @@
+#!/bin/bash
+# The dwl system menu (Super + Escape). Lock, leave the session, or change
+# the machine's power state.
+
+choice="$(printf '%s\n' Lock Suspend "Log out" Reboot "Shut down" | sxn-ui menu "System:")"
+
+case $choice in
+  Lock) sxn-dwl-lock ;;
+  Suspend) systemctl suspend ;;
+  "Log out") pkill -TERM -x dwl ;;
+  Reboot) systemctl reboot ;;
+  "Shut down") systemctl poweroff ;;
+esac

@@ -1,0 +1,60 @@
+#!/bin/bash
+# The dock (dock/sxn-dock), for both sessions: the apps
+# button, the pinned apps and whatever else is running, along the bottom.
+#   sxn-dock              start the dock
+#   sxn-dock apps         open its app grid, or close it (Super + Alt + Space)
+#   sxn-dock apps close   close it if it's open (the lock asks this)
+#
+# First it writes the desktop files for the Scionux apps it pins: the dock
+# finds a window's app by the desktop files in the usual folders, so they go
+# in yours, hidden from app menus. Each StartupWMClass is the window class
+# (the app id under Wayland) sxn-ui term gives that app. Pins live in ~/.config/scionux/dock/pins.
+
+root="$(dirname "$(readlink -f "$0")")/.."
+
+if [[ ${1:-} == apps ]]; then
+  exec "$root/dock/sxn-dock" "$@"
+fi
+apps="$HOME/.local/share/applications"
+
+mkdir -p "$apps"
+cat >"$apps/sxn-files.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Files
+Exec=sxn-files %U
+Icon=$root/dock/icons/files.svg
+StartupWMClass=folio
+NoDisplay=true
+DESKTOP
+cat >"$apps/sxn-terminal.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Exec=sxn-ui term
+Icon=utilities-terminal
+StartupWMClass=sxn-terminal
+X-Sxn-Dock-Click=new
+NoDisplay=true
+DESKTOP
+cat >"$apps/sxn-agent.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Agent
+Exec=sxn-agent launch
+Icon=applications-science
+StartupWMClass=sxn-agent
+X-Sxn-Dock-Click=new
+NoDisplay=true
+DESKTOP
+cat >"$apps/sxn-calc.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Calculator
+Exec=sxn-ui term sxn-calc qalc
+Icon=accessories-calculator
+StartupWMClass=sxn-calc
+NoDisplay=true
+DESKTOP
+
+exec "$root/dock/sxn-dock"

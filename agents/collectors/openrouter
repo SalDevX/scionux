@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-# Prints the OpenRouter usage record as JSON; devos-agent-usage runs it. (MIT, see LICENSE)
+# Prints the OpenRouter usage record as JSON; sxn-agent-usage runs it. (MIT, see LICENSE)
 #   openrouter [--force] [--limits-only]
 """Collect OpenRouter usage into one display-ready JSON record.
 
@@ -80,7 +80,7 @@ AGENT_ID = "openrouter"
 AGENT_NAME = "OpenRouter"
 PROVIDER = "openrouter"
 AUTH_HELP = "Set OPENROUTER_API_KEY, or sign in to OpenRouter in opencode, pi or omp. For the 30-day history, add a management key as OPENROUTER_MANAGEMENT_KEY (openrouter.ai/settings/management-keys)."
-MANAGEMENT_AUTH_HELP = "Replace OPENROUTER_MANAGEMENT_KEY (or managementKey in ~/.config/devos/agents/openrouter.json) with a working one from openrouter.ai/settings/management-keys."
+MANAGEMENT_AUTH_HELP = "Replace OPENROUTER_MANAGEMENT_KEY (or managementKey in ~/.config/scionux/agents/openrouter.json) with a working one from openrouter.ai/settings/management-keys."
 API_BASE = "https://openrouter.ai/api/v1"
 
 
@@ -96,7 +96,7 @@ def model_name(raw: Any) -> str:
 # ---------------------------------------------------------------- auth
 
 def read_config() -> dict[str, Any]:
-  return read_json(config_home() / "devos" / "agents" / "openrouter.json")
+  return read_json(config_home() / "scionux" / "agents" / "openrouter.json")
 
 
 def read_opencode_key(path: Path) -> str:

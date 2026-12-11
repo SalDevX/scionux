@@ -1,0 +1,46 @@
+#!/bin/bash
+# sxn-panel: the top bar's panels, dropping under the button that
+# opened them.
+#   sxn-panel audio|network|bluetooth|power|calendar|display|agents|media|elsewhen [x]
+#
+# x is where along the bar to open, which sxn-bar passes in SXN_BAR_X;
+# without either, the panel opens under the pointer. One panel is open at a
+# time: opening another closes it, and opening the same one again just
+# closes it.
+
+root=$(dirname "$(dirname "$(readlink -f "$0")")")
+declare -A panels=(
+  [audio]=audio/sxn-audio
+  [network]=network/sxn-network
+  [bluetooth]=bluetooth/sxn-bluetooth
+  [power]=power/sxn-power
+  [calendar]=calendar/sxn-calendar
+  [display]=display/sxn-display
+  [agents]=agents/sxn-agents
+  [media]=media/sxn-media
+  [elsewhen]=elsewhen/sxn-elsewhen
+)
+kind=${1:-}
+if [[ -z $kind || -z ${panels[$kind]:-} ]]; then
+  echo "usage: sxn-panel audio|network|bluetooth|power|calendar|display|agents|media|elsewhen [x]" >&2
+  exit 1
+fi
+# one a display under Wayland, so a nested or test compositor's panel never
+# closes the session's
+pidfile=${XDG_RUNTIME_DIR:-/tmp}/sxn-panel${WAYLAND_DISPLAY:+-$WAYLAND_DISPLAY}.pid
+
+# the one open, if it's still the panel the file names
+if read -r pid open 2>/dev/null <"$pidfile" && [[ -n ${panels[$open]:-} ]] \
+  && [[ $(tr '\0' '\n' 2>/dev/null <"/proc/$pid/cmdline" | head -n 1) == "$root/${panels[$open]}" ]]; then
+  kill "$pid"
+  [[ $open == "$kind" ]] && exit 0
+fi
+
+bin=$root/${panels[$kind]}
+if [[ ! -x $bin ]]; then
+  echo "sxn-panel: the $kind panel isn't built (make in ${panels[$kind]%/*})" >&2
+  exit 1
+fi
+echo "$$ $kind" >"$pidfile"
+x=${2:-${SXN_BAR_X:-}}
+exec "$bin" ${x:+"$x"}

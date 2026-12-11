@@ -1,10 +1,10 @@
-/* libdevos: the theme. No X here. */
+/* libscionux: the theme. No X here. */
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "devos.h"
+#include "scionux.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
@@ -15,7 +15,7 @@ dv_themedir(void)
 	const char *home = getenv("HOME");
 
 	if (!*dir)
-		snprintf(dir, sizeof dir, "%s/.local/state/devos/current/theme", home ? home : "");
+		snprintf(dir, sizeof dir, "%s/.local/state/scionux/current/theme", home ? home : "");
 	return dir;
 }
 

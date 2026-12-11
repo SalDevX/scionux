@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2026 the DevOS contributors
+Copyright (c) 2026 the Scionux contributors
 
 Permission is hereby granted, free of charge, to any person obtaining
 a copy of this software and associated documentation files (the
@@ -29,15 +29,15 @@ Parts that come from elsewhere keep their own licences:
   (https://codeberg.org/dwl/dwl), GPL-3.0-only, as dwl is.
 - wm/dwm/config.h: derived from dwm's config.def.h
   (https://dwm.suckless.org), MIT/X Consortium License.
-- themes/*/colors.toml and preview.png, except themes/devos/,
+- themes/*/colors.toml and preview.png, except themes/scionux/,
   menu/emojis.tsv, agents/collectors/ (their headers, comments, state
   paths and where they find collectors.py changed), agents/accounts/
   account-state (its paths, notifications and switch mode changed),
   agents/marks/, agents/look/theme and agents/look/page (adapted),
   agents/skills-link and agents/instructions (adapted),
-  session/devos-audio-output-sink (adapted),
-  agents/skills/devos-make-game/ (its SKILL.md and template.html adapted),
-  agents/skills/devos-diagnose-crash/SKILL.md (adapted), and Elsewhen
+  session/sxn-audio-output-sink (adapted),
+  agents/skills/scionux-make-game/ (its SKILL.md and template.html adapted),
+  agents/skills/scionux-diagnose-crash/SKILL.md (adapted), and Elsewhen
   (by Jason Fried): elsewhen/world.json, elsewhen/greetings.h (generated
   from its greetings) and the C in elsewhen/ ported from it: from Omarchy
   (https://github.com/basecamp/omarchy), MIT, see themes/NOTICE.
@@ -50,7 +50,7 @@ Parts that come from elsewhere keep their own licences:
   (https://gitlab.freedesktop.org/wlroots/wlr-protocols), copied from the
   copy a Rust crate (wayland-protocols-wlr 0.3.12) had already put on this
   machine; Copyright 2019 Josef Gajdusek, MIT (Expat), in the file.
-- agents/skills/devos-make-game/three.min.js: three.js 0.180
+- agents/skills/scionux-make-game/three.min.js: three.js 0.180
   (https://threejs.org) with its bloom passes, MIT.
 
 dwm, dwl, dwlb, Folio, llama.cpp and whisper.cpp are not part of this

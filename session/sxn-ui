@@ -1,0 +1,83 @@
+#!/bin/bash
+# The few things the shared scripts need from the desktop, done with the right
+# tool for the session they run in: dwm on X11, or dwl on Wayland.
+#   sxn-ui menu [prompt] [--plain] pick a line from stdin; prints it (--plain:
+#                                   lines may hold tabs, as the clipboard's)
+#   sxn-ui ask [prompt]           ask for a line of text; prints it
+#   sxn-ui run                    the command launcher
+#   sxn-ui term [class] [cmd...]  a terminal, its window class/app id set
+#   sxn-ui copy                   stdin to the clipboard
+#   sxn-ui selection              print the primary selection
+#   sxn-ui type <text>            type text into the focused window
+#   sxn-ui focused                print the focused window's class/app id
+
+wayland() { [[ -n ${WAYLAND_DISPLAY:-} ]]; }
+# Our menu on both sessions; fuzzel under dwl while menu/ isn't built.
+root="$(dirname "$(readlink -f "$0")")/.."
+ourmenu() { ! wayland || [[ -x $root/menu/sxn-menu ]]; }
+
+case $1 in
+  menu)
+    if ourmenu; then
+      sxn-menu -p "${2:-}" ${3:+"$3"}
+    else
+      fuzzel --dmenu -p "${2:-}"
+    fi
+    ;;
+  ask)
+    if ourmenu; then
+      sxn-menu -p "${2:-}" </dev/null
+    else
+      fuzzel --dmenu --lines 0 -p "${2:-}" </dev/null
+    fi
+    ;;
+  run)
+    if ! ourmenu; then
+      exec fuzzel
+    else
+      # dmenu_run's way: the commands on PATH, the pick run by the shell.
+      dmenu_path | sxn-menu -p "Run:" | "${SHELL:-/bin/sh}" &
+    fi
+    ;;
+  term)
+    class=${2:-}
+    shift 2 2>/dev/null || shift
+    if wayland; then
+      cmd=(foot)
+      [[ -n $class ]] && cmd+=(--app-id "$class")
+      exec "${cmd[@]}" "$@"
+    else
+      # Alacritty reads the session's config: the user's own, with the theme's
+      # colours over it.
+      cmd=(alacritty --config-file "$HOME/.local/state/scionux/alacritty.toml")
+      # The window's class and instance are both the name given, or
+      # sxn-terminal: dwm's rules match the instance, the dock finds the
+      # window's launcher by its class, and sxn-dwm-clipboard knows a sxn-*
+      # window is a terminal. Alacritty takes them as class,instance.
+      class=${class:-sxn-terminal}
+      cmd+=(--class "$class,$class")
+      (( $# )) && cmd+=(-e "$@")
+      exec "${cmd[@]}"
+    fi
+    ;;
+  copy)
+    if wayland; then wl-copy; else xsel --clipboard --input; fi
+    ;;
+  selection)
+    if wayland; then wl-paste --primary --no-newline 2>/dev/null; else xsel --primary --output 2>/dev/null; fi
+    ;;
+  type)
+    if wayland; then wtype -- "$2"; else xdotool type --clearmodifiers -- "$2"; fi
+    ;;
+  focused)
+    if wayland; then
+      cat "$XDG_RUNTIME_DIR/sxn-dwl-focused" 2>/dev/null
+    else
+      xdotool getactivewindow getwindowclassname 2>/dev/null
+    fi
+    ;;
+  *)
+    sed -n '2,13s/^# \{0,1\}//p' "$0" >&2
+    exit 2
+    ;;
+esac
