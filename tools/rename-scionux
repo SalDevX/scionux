@@ -8,10 +8,19 @@
 # are the plan itself and this script.
 #
 # The rules, in order (case-sensitive):
+#   devos-blueprint, devoslinux.org    -> kept (the blueprint stays as it is;
+#                                         the site moves in phase 4b)
 #   devos-calamary                     -> scionux-session (this folder)
 #   devos-make-, devos-diagnose-crash  -> scionux-... (the skills: the linker
 #                                         takes links named scionux*)
+#   devos-aurora                       -> scionux-aurora (the boot splash)
+#   The ISO profile's product names (phase 4): the ISO file and artifact
+#   (devos-*.iso, devos-iso), its volume label (iso_label="DEVOS_…"), the
+#   devos-firmware/ folder people make on a USB stick, the devos.dev
+#   address (-> scionux.org), and sddm.conf.d's devos-tty.conf (-> scionux-
+#   tty.conf, so it still sorts before scionux.conf)  -> scionux…, SCIONUX
 #   DevOS, devOS                       -> Scionux
+#   DEVOS on its own                   -> SCIONUX (the name in capitals)
 #   DEVOS                              -> SXN     (DEVOS_*, _DEVOS_*, DEVOSLIB)
 #   Devos                              -> Sxn     (C names such as DevosTheme)
 #   devos-                             -> sxn-    (commands, files, classes)
@@ -29,11 +38,16 @@ cd "$repo"
 rules='
   s/devos-calamary/scionux-session/g;
   s/devos-(make-|diagnose-crash)/scionux-$1/g;
+  s/devos-aurora/scionux-aurora/g;
+  s/devos-(\*\.iso|iso\b|firmware\b|tty\.conf)/scionux-$1/g;
+  s/iso_label="DEVOS_/iso_label="SCIONUX_/g;
+  s/devos\.dev\b/scionux.org/g;
   s/DevOS|devOS/Scionux/g;
+  s/\bDEVOS\b/SCIONUX/g;
   s/DEVOS/SXN/g;
   s/Devos/Sxn/g;
-  s/devos-/sxn-/g;
-  s/devos/scionux/g;
+  s/devos-(?!blueprint)/sxn-/g;
+  s/devos(?!-blueprint|linux\.org)/scionux/g;
 '
 keep='^(docs/RENAME\.md|tools/rename-scionux)$'
 
