@@ -79,9 +79,20 @@ void dv_roundrect(cairo_t *cr, double x, double y, double w, double h, double r)
 void dv_boxblur(unsigned char *data, int w, int h, int stride, int r);
 
 /* An image w by h in the units drawn in, k times that in pixels (cairo's
- * device scale): a program's own picture for a surface at scale k (dv_wscale)
- * stays as sharp as the surface. k 1 is a plain image. */
-cairo_surface_t *dv_scaledimage(cairo_format_t format, int w, int h, int k);
+ * device scale): a program's own picture for a surface at scale k (dv_wscale,
+ * or dv_xscale's fractional one) stays as sharp as the surface. k 1 is a
+ * plain image. */
+cairo_surface_t *dv_scaledimage(cairo_format_t format, int w, int h, double k);
+
+/* units at scale k in pixels, rounded up, so nothing drawn to the edge is
+ * cut: a window's or a buffer's size. */
+int dv_pixels(double units, double k);
+
+/* The point x, y (either may be NULL) moved onto the nearest pixel's corner
+ * of what cr draws into (its device scale included, which
+ * cairo_user_to_device leaves out), so an edge drawn there stays sharp at a
+ * fractional scale; with no scale or transform, round() itself. */
+void dv_snap(cairo_t *cr, double *x, double *y);
 
 /* A layout of text in font at px pixels and weight (PANGO_WEIGHT_*).
  * g_object_unref() it when done. If cr's font options turn metric hinting
@@ -224,10 +235,11 @@ cairo_surface_t *dv_iconfile(const char *path, int px, int crop);
 cairo_surface_t *dv_square(cairo_surface_t *src, int w, int h, int px, int crop);
 
 /* The scale icons are drawn at: dv_icon, dv_iconfile and dv_square make
- * pictures k times px in pixels, with cairo's device scale k, so they draw
- * at px as before. dv_wopen sets it to the largest output's; X keeps 1. */
-void dv_iconscale(int k);
-extern int dv_iconk;
+ * pictures k times px in pixels (rounded), with the device scale that draws
+ * them at px as before. dv_wopen sets it to the largest output's; on X a
+ * program sets it to dv_xscale's, else it stays 1. */
+void dv_iconscale(double k);
+extern double dv_iconk;
 
 /* Whether an icon is all one colour, like Gruvbox's silhouettes, so it can
  * be drawn in the theme's own. */
@@ -463,6 +475,22 @@ void dv_xpassthrough(Display *dpy, Window win);
  * display. dv_xowned says if some window holds it. */
 Atom dv_xselection(Display *dpy, int screen, const char *prefix);
 int dv_xowned(Display *dpy, Atom sel);
+
+/* The session's scale on X: the root's _SXN_SCALE, one CARDINAL, the scale
+ * in hundredths (150 for 1.5), which the login sets; 1 when it isn't set or
+ * is out of 1 to 4. X has no scale of its own, so a program does what
+ * Wayland's scaled buffers do: it lays out in units, makes its windows
+ * dv_pixels(units, k) in size, draws on them through dv_xsurface (cairo's
+ * device scale at k) and divides the pointer's coordinates by k. A program
+ * that runs all session follows the property's PropertyNotify on the root. */
+double dv_xscale(Display *dpy);
+
+/* A cairo surface for drawable, w by h units at scale k: dv_pixels in size,
+ * with device scale k, so it's drawn in units. dv_xresize gives it a new size
+ * in units at the device scale it has; a new scale is
+ * cairo_surface_set_device_scale, then dv_xresize. */
+cairo_surface_t *dv_xsurface(Display *dpy, Drawable d, Visual *visual, int w, int h, double k);
+void dv_xresize(cairo_surface_t *s, int w, int h);
 
 /* The monitor the pointer is on, or the whole screen without Xinerama. */
 void dv_xmonitor(Display *dpy, int screen, int *x, int *y, int *w, int *h);

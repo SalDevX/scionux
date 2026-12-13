@@ -112,22 +112,49 @@ dv_text(cairo_t *cr, const char *font, const char *text, int px, int weight)
 
 /* Here rather than in icons.c, which only programs with librsvg link:
  * dv_wopen sets it in every program. */
-int dv_iconk = 1;
+double dv_iconk = 1;
 
 void
-dv_iconscale(int k)
+dv_iconscale(double k)
 {
 	dv_iconk = k > 1 ? k : 1;
 }
 
+int
+dv_pixels(double units, double k)
+{
+	/* the slack keeps 2 * 1.5 at 3, not 4 */
+	return (int)ceil(units * k - 1e-6);
+}
+
+void
+dv_snap(cairo_t *cr, double *x, double *y)
+{
+	cairo_surface_t *t = cairo_get_group_target(cr);
+	double dx = x ? *x : 0, dy = y ? *y : 0, sx, sy, ox, oy;
+
+	/* cairo's "device" here is the matrix alone: the surface's device
+	 * scale and offset (a group's) come after it, so they're done here */
+	cairo_surface_get_device_scale(t, &sx, &sy);
+	cairo_surface_get_device_offset(t, &ox, &oy);
+	cairo_user_to_device(cr, &dx, &dy);
+	dx = (round(dx * sx + ox) - ox) / sx;
+	dy = (round(dy * sy + oy) - oy) / sy;
+	cairo_device_to_user(cr, &dx, &dy);
+	if (x)
+		*x = dx;
+	if (y)
+		*y = dy;
+}
+
 cairo_surface_t *
-dv_scaledimage(cairo_format_t format, int w, int h, int k)
+dv_scaledimage(cairo_format_t format, int w, int h, double k)
 {
 	cairo_surface_t *s;
 
 	if (k < 1)
 		k = 1;
-	s = cairo_image_surface_create(format, w * k, h * k);
+	s = cairo_image_surface_create(format, dv_pixels(w, k), dv_pixels(h, k));
 	if (k > 1)
 		cairo_surface_set_device_scale(s, k, k);
 	return s;

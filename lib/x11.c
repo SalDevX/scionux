@@ -9,8 +9,46 @@
 #include <X11/Xutil.h>
 #include <X11/extensions/Xinerama.h>
 #include <X11/extensions/shape.h>
+#include <cairo/cairo-xlib.h>
 
 #include "scionux.h"
+
+double
+dv_xscale(Display *dpy)
+{
+	Atom type;
+	int format;
+	unsigned long n, after;
+	unsigned char *data = NULL;
+	double k = 1;
+
+	if (XGetWindowProperty(dpy, DefaultRootWindow(dpy), XInternAtom(dpy, "_SXN_SCALE", False), 0, 1, False,
+	                       XA_CARDINAL, &type, &format, &n, &after, &data) == Success && data) {
+		if (format == 32 && n == 1 && *(long *)data >= 100 && *(long *)data <= 400)
+			k = *(long *)data / 100.0;
+		XFree(data);
+	}
+	return k;
+}
+
+cairo_surface_t *
+dv_xsurface(Display *dpy, Drawable d, Visual *visual, int w, int h, double k)
+{
+	cairo_surface_t *s = cairo_xlib_surface_create(dpy, d, visual, dv_pixels(w, k), dv_pixels(h, k));
+
+	if (k != 1)
+		cairo_surface_set_device_scale(s, k, k);
+	return s;
+}
+
+void
+dv_xresize(cairo_surface_t *s, int w, int h)
+{
+	double k, ky;
+
+	cairo_surface_get_device_scale(s, &k, &ky);
+	cairo_xlib_surface_set_size(s, dv_pixels(w, k), dv_pixels(h, k));
+}
 
 void
 dv_xvisual(Display *dpy, int screen, DvVisual *v)

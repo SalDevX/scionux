@@ -1,6 +1,7 @@
 /* libscionux: icons by name from the icon theme, as the freedesktop spec
  * looks them up. No X here. */
 #include <limits.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -338,28 +339,34 @@ iconat(const char *name, int want, int px)
 }
 
 /* The public three draw at the icon scale: px times it in pixels, with
- * cairo's device scale, so a program draws one as before and a 2x output
- * gets it sharp. */
+ * the device scale that draws that at px (the scale itself when it's whole),
+ * so a program draws one as before and a 2x output gets it sharp. */
 #define iconk dv_iconk
 
-static cairo_surface_t *
-atscale(cairo_surface_t *s)
+static int
+scaled(int px)
 {
-	if (s && iconk > 1)
-		cairo_surface_set_device_scale(s, iconk, iconk);
+	return iconk > 1 ? (int)lround(px * iconk) : px;
+}
+
+static cairo_surface_t *
+atscale(cairo_surface_t *s, int px)
+{
+	if (s && iconk > 1 && px > 0)
+		cairo_surface_set_device_scale(s, (double)scaled(px) / px, (double)scaled(px) / px);
 	return s;
 }
 
 cairo_surface_t *
 dv_square(cairo_surface_t *src, int w, int h, int px, int crop)
 {
-	return atscale(squareat(src, w, h, px * iconk, crop));
+	return atscale(squareat(src, w, h, scaled(px), crop), px);
 }
 
 cairo_surface_t *
 dv_iconfile(const char *path, int px, int crop)
 {
-	return atscale(fileat(path, px * iconk, crop));
+	return atscale(fileat(path, scaled(px), crop), px);
 }
 
 cairo_surface_t *
@@ -368,7 +375,7 @@ dv_icon(const char *name, int want, int px)
 	/* picked for want as at 1x: a theme's sets differ (Gruvbox's 24 is
 	 * silhouettes, its 48 colour), and the same icon is wanted sharper,
 	 * not another one */
-	return atscale(iconat(name, want, px * iconk));
+	return atscale(iconat(name, want, scaled(px)), px);
 }
 
 /* Whether an icon is all one colour, like Gruvbox's silhouettes, so it can

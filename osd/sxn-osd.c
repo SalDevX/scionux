@@ -40,9 +40,10 @@ static Display *dpy;
 static int screen;
 static Window root, win;
 static DvVisual vis;
-static Atom osdatom, utf8;
+static Atom osdatom, scaleatom, utf8;
 static cairo_surface_t *surface;
-static int shown, winw, winh;
+static int shown, winw, winh;          /* the card's size in units */
+static double scale = 1;               /* on X: dv_xscale's, pixels to a unit */
 
 /* On Wayland: the compositor and the card's surface while it's up. */
 static DvWl *wl;
@@ -180,23 +181,32 @@ paint(cairo_surface_t *out)
 
 	/* The glyph, its ink centred in its column. */
 	if (*glyph) {
+		double gx = x + (iconw - iconink) / 2.0 - iconinkx;
+
 		l = layout(cr, glyph, iconsize, 0);
 		pango_layout_get_pixel_size(l, &tw, &th);
 		cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
-		cairo_move_to(cr, round(x + (iconw - iconink) / 2.0 - iconinkx), y + (iconsize - th) / 2.0);
+		dv_snap(cr, &gx, NULL);
+		cairo_move_to(cr, gx, y + (iconsize - th) / 2.0);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
 		x += iconw + (hasprogress ? gap : messagegap);
 	}
 
 	if (hasprogress) {
-		double by = round(y + (iconsize - barheight) / 2.0);
+		/* its edges on whole pixels, whatever the scale */
+		double bx = x, by = y + (iconsize - barheight) / 2.0, bx2 = x + barwidth, by2;
+		double fx2 = x + barwidth * value;
 
+		dv_snap(cr, &bx, &by);
+		by2 = by + barheight;
+		dv_snap(cr, &bx2, &by2);
+		dv_snap(cr, &fx2, NULL);
 		cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], trackalpha);
-		cairo_rectangle(cr, x, by, barwidth, barheight);
+		cairo_rectangle(cr, bx, by, bx2 - bx, by2 - by);
 		cairo_fill(cr);
 		cairo_set_source_rgb(cr, theme.accent[0], theme.accent[1], theme.accent[2]);
-		cairo_rectangle(cr, x, by, round(barwidth * value), barheight);
+		cairo_rectangle(cr, bx, by, fx2 - bx, by2 - by);
 		cairo_fill(cr);
 		x += barwidth + gap;
 	}
@@ -281,6 +291,49 @@ whide(void)
 	wsurf = NULL;
 }
 
+/* ------------------------------------------------------------------- X11 */
+
+/* The card at the bottom of the pointer's monitor, in pixels: its units at
+ * the session's scale. */
+static void
+xplace(void)
+{
+	int mx, my, mw, mh, pw, ph;
+
+	dv_xmonitor(dpy, screen, &mx, &my, &mw, &mh);
+	if (cardw != winw || cardh != winh) {
+		winw = cardw;
+		winh = cardh;
+		dv_xresize(surface, winw, winh);
+	}
+	pw = dv_pixels(cardw, scale);
+	ph = dv_pixels(cardh, scale);
+	XMoveResizeWindow(dpy, win, mx + (mw - pw) / 2, my + mh - dv_pixels(bottommargin, scale) - ph, pw, ph);
+	if (!shown) {
+		XMapRaised(dpy, win);
+		shown = 1;
+	} else {
+		XRaiseWindow(dpy, win);
+	}
+	draw();
+}
+
+/* The session's scale changed (the root's _SXN_SCALE): a card that's up is
+ * placed again at the new one. */
+static void
+rescale(void)
+{
+	double k = dv_xscale(dpy);
+
+	if (k == scale)
+		return;
+	scale = k;
+	cairo_surface_set_device_scale(surface, k, k);
+	winw = winh = 0;
+	if (shown)
+		xplace();
+}
+
 /* ------------------------------------------------------------ the request */
 
 /* Shows a request: icon, message, progress and duration, a line each. */
@@ -288,7 +341,7 @@ static void
 show(char *request)
 {
 	char *field[4] = { "", "", "", "" }, *line;
-	int i = 0, percent = -1, ms = duration, mx, my, mw, mh;
+	int i = 0, percent = -1, ms = duration;
 	char *end;
 
 	for (line = request; i < 4 && line; i++) {
@@ -342,20 +395,7 @@ show(char *request)
 		return;
 	}
 
-	dv_xmonitor(dpy, screen, &mx, &my, &mw, &mh);
-	if (cardw != winw || cardh != winh) {
-		winw = cardw;
-		winh = cardh;
-		cairo_xlib_surface_set_size(surface, winw, winh);
-	}
-	XMoveResizeWindow(dpy, win, mx + (mw - cardw) / 2, my + mh - bottommargin - cardh, cardw, cardh);
-	if (!shown) {
-		XMapRaised(dpy, win);
-		shown = 1;
-	} else {
-		XRaiseWindow(dpy, win);
-	}
-	draw();
+	xplace();
 }
 
 static void
@@ -439,11 +479,12 @@ daemonmain(void)
 
 	dv_themedefaults(&theme);
 	dv_xvisual(dpy, screen, &vis);
+	scale = dv_xscale(dpy);
 	winw = winh = 1;
 	win = dv_xpopup(dpy, screen, &vis, 0, 0, winw, winh, "sxn-osd", "NOTIFICATION");
 	/* No input: clicks go to what's below. */
 	dv_xpassthrough(dpy, win);
-	surface = cairo_xlib_surface_create(dpy, win, vis.visual, winw, winh);
+	surface = dv_xsurface(dpy, win, vis.visual, winw, winh, scale);
 
 	XSetSelectionOwner(dpy, sel, win, CurrentTime);
 	XSelectInput(dpy, root, PropertyChangeMask);
@@ -456,6 +497,8 @@ daemonmain(void)
 			XNextEvent(dpy, &ev);
 			if (ev.type == PropertyNotify && ev.xproperty.atom == osdatom && ev.xproperty.state == PropertyNewValue)
 				readrequest();
+			else if (ev.type == PropertyNotify && ev.xproperty.atom == scaleatom)
+				rescale();
 			else if (ev.type == SelectionClear)
 				return 0;    /* another daemon took over */
 		}
@@ -513,6 +556,7 @@ main(int argc, char *argv[])
 		screen = DefaultScreen(dpy);
 		root = RootWindow(dpy, screen);
 		osdatom = XInternAtom(dpy, "_SXN_OSD", False);
+		scaleatom = XInternAtom(dpy, "_SXN_SCALE", False);
 		utf8 = XInternAtom(dpy, "UTF8_STRING", False);
 		return daemonmain();
 	}
