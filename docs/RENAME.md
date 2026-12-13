@@ -1,6 +1,6 @@
 # Rename: DevOS → Scionux
 
-**Status (2026-12-11):** phases 1 and 2 done, and the switch: the dwm session runs from `~/dev/scionux-session`, the user's state has moved (checked on the real home), and this folder is public on GitHub as `SalDevX/scionux`. Phase 3 surveyed, not started. Phase 4 is next, from its own agent session in `~/dev/devos-blueprint`. Phases 4b and 5 not started. The goal is one repository for the whole project, this one (decision 6).
+**Status (2026-12-13):** phases 1 and 2 done, and the switch: the dwm session runs from `~/dev/scionux-session`, the user's state has moved (checked on the real home), and this folder is public on GitHub as `SalDevX/scionux`. Phase 3 surveyed; its first step (the DNS drop-ins) done 2026-12-13, the rest waits on the user's choice below. Phase 4 under way from its own agent session in `~/dev/devos-blueprint`: the profile renamed on its own `rename-scionux` branch and the machine's files brought in (2026-12-12), its check in a VM going on. Phases 4b and 5 not started. The goal is one repository for the whole project, this one (decision 6).
 
 ## Why
 
@@ -89,12 +89,12 @@ Surveyed 2026-12-11, read only:
 - **Drift:** the machine differs from the profile in SDDM's `Main.qml` (edited here, two backups beside it), the `devos` Plymouth theme's script and logo, `xprofile`, `lid.handler.sh`, `os-release`, and two extra wallpapers. Phase 4 decides which side wins, file by file.
 - **Read under the old names by Xfce** (the user's files, left alone): `/usr/share/backgrounds/devos` (`xfce4-desktop.xml`, `~/.config/scionux/display.sh`) and the `devos-sddm-*-sync` commands (`~/.config/autostart`). They keep links until Xfce's own rename.
 - **No fallback boot:** one kernel (`linux-lts`), and its preset builds only the default initramfs.
-- **Wrong since the switch:** the DNS drop-ins are still `20-devos-dns.conf` (Cloudflare). The network panel reads `20-sxn-dns.conf`, so it shows DHCP, and its DHCP pill wouldn't remove them. Step 1 fixes it.
+- **Wrong since the switch:** the DNS drop-ins were still `20-devos-dns.conf` (Cloudflare). The network panel reads `20-sxn-dns.conf`, so it showed DHCP, and its DHCP pill wouldn't have removed them. Step 1 fixed it.
 
 The order: rename in place, leave a link at the old name wherever something may still read it, and touch nothing the initramfs reads until the last step. A kernel update rebuilds the initramfs by itself and would pick up a half-done rename.
 
 0. Back up every file below and `/boot/loader` in one archive outside `/etc`. Read the boot entries and `loader.conf`'s default.
-1. DNS: both drop-ins renamed `20-sxn-dns.conf`. The same content, so no reload.
+1. DNS: both drop-ins renamed `20-sxn-dns.conf`. The same content, so no reload. **Done 2026-12-13**, backed up first (a tar of the two files); `resolved.conf.d` reads them before `dot.conf` as before, and `resolvectl dns` still shows Cloudflare. The old session's `devos-dns`, if used from the fallback login, would write the old name again.
 2. Names, with links back and no restarts: `/var/lib/devos` and `/usr/share/backgrounds/devos` become `scionux`. The 9 commands become `sxn-*` with `devos-*` links, since Xfce's autostart, the `install brcmfmac` line and the old units still call them. Also the recovery entry; the font, logind and pacman hook files (the Wayland hook removes only Xfce's Wayland entry, never dwl's, but its comment says X11-only, which is no longer true); and `os-release` (`NAME="Scionux"`, `ID=scionux`, `IMAGE_ID=scionux`, keeping `ID_LIKE=arch`).
 3. Units: the 7 written as `sxn-*`, running the new commands. The old ones are disabled and the new ones enabled without `--now`, so the running wifi isn't touched. `sxn-wifi-driver` writes `sxn-wifi.conf`, and the old `devos-wifi.conf` goes. Then reboot and check wifi, the chime and the greeter's exit to a terminal.
 4. SDDM: the theme, `Current=`, the two conf files (their order stays the same), and `/run/devos-greeter` in `Main.qml`, `tmpfiles.d` and the path unit, together. Try it first with `sddm-greeter-qt6 --test-mode --theme …`; it shows at the next logout. If it breaks, SDDM falls back to its built-in theme.

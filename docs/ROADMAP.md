@@ -130,6 +130,5 @@ Start when phase 0 is done, not when everything is finished.
 
 ## Open decisions
 
-- **The name.** The folder is Scionux's "calamary" session. "Suckless" is the name of the suckless.org project and community; a name that leans on it may confuse people or step on theirs. Pick one before going public.
-- **The library's name** and whether it is ever installed as a shared library for others, or stays inside this repository.
+- **The name: settled, Scionux** (2026-12-11, `docs/RENAME.md`), the library libscionux. Still open: whether the library is ever installed as a shared library for others, or stays inside this repository.
 - **The visual identity: settled, its own.** Scionux no longer follows another distribution's design (2026-12-10); the library's style header is where the look is changed.

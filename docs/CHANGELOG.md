@@ -2,6 +2,10 @@
 
 Decisions and milestones, newest first, with the reason when it isn't obvious. Add an entry when something lands or a direction changes.
 
+## 2026-12-13
+
+- **The DNS drop-ins carry the new name.** Since the switch they were still `20-devos-dns.conf`, so the network panel, reading `20-sxn-dns.conf`, showed DHCP while Cloudflare was set, and its DHCP pill wouldn't have removed them. Both renamed with sudo (the rename's phase 3, step 1; the user's approval), the same content, so nothing reloaded; `resolvectl dns` still shows Cloudflare. A tar of the two old files was kept in the session's scratch folder.
+
 ## 2026-12-11
 
 - **The switch, the session published, and one repository.** The dwm session runs from `~/dev/scionux-session` since the first login to "dwm (Scionux)"; the migration moved the real state and was checked (`docs/RENAME.md`, the switch). The old "dwm (devos)" entry stays as the fallback. This folder is public on GitHub as `SalDevX/scionux` (`rename-scionux` pushed as `main`); first, its history's address became GitHub's noreply one, since nothing personal goes in it. The user's direction: one repository for the whole project, this one. The ISO profile, the boot splash and devos-rain are renamed and rebranded where they are (the profile from its own agent session in the blueprint), then move in here as `iso/`, `splash/` and `rain/`, and `SalDevX/devos` is archived. The blueprint stays private. The rebrand needs a Scionux logo, which doesn't exist yet: the boot splash draws DevOS's.
