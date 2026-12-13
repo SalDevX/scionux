@@ -31,6 +31,7 @@ A tiling session for Scionux on the MacBook, with its own hotkeys, themes and lo
 | `session/` | The session launchers and every `sxn-*` helper; the sessions put this folder on `PATH`. `sxn-dwm-*` belong to dwm, `sxn-dwl-*` to dwl, the rest serve both |
 | `tools/wl-test`, `tools/wl-pointer` | A headless dwl and a test pointer for it, to try a program on Wayland without a login |
 | `tools/hotkeys-pdf` | Draws `docs/hotkeys.pdf`, the keyboard map, from `dwm/config.h` (`tools/hotkeys-pdf dwl` for dwl's) |
+| `brand/`, `tools/logo` | The logo as SVG: the mark (SXN with the orange wedge), the wordmark, the two side by side, and the icon (SXN on a dark tile). `tools/logo` draws them from exact geometry |
 | `themes/`, `themed/` | Palettes as `colors.toml` files, and the templates rendered from them |
 | `models/catalog` | The local models that fit this machine |
 | `llama.cpp/`, `whisper.cpp/` | The local model runtimes, built from source (cloned) |

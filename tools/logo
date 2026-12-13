@@ -1,0 +1,173 @@
+#!/usr/bin/python3 -I
+"""Draws Scionux's logo from exact geometry and writes it as SVG.
+
+    tools/logo [dir]        dir defaults to brand/
+
+    mark.svg            SXN with the orange wedge, light letters for a dark ground
+    mark-on-light.svg   the same with dark letters
+    wordmark.svg        SCIONUX
+    lockup.svg          the mark, a rule and the wordmark
+    icon.svg            SXN on a dark tile with its top left corner cut
+
+The mark's cap height is 100: bars of 20, every slanted edge at 45 degrees,
+diagonals 28 across (20 measured square to the stroke, the bars' weight),
+and one gap, 12 across, wherever two strokes part. A slanted line is
+x - y = c (a "\\") or x + y = c (a "/"), and every corner is where two such
+lines, or one and a bar's edge, cross: nothing is placed by eye. The wedge
+is the scion, set into the cleft of the X.
+
+PNGs at any size: rsvg-convert -w <width> brand/<name>.svg -o <name>.png
+"""
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "brand")
+
+LIGHT = "#f4f2ee"   # the letters on a dark ground
+DARK = "#0a0a0b"    # the letters on a light ground
+ORANGE = "#ee5d22"  # the wedge
+TILE = "#131315"    # the icon's ground
+
+# --- the mark ---------------------------------------------------------------
+
+H = 100.0   # cap height
+T = 20.0    # a bar's height
+D = 28.0    # a diagonal's width along x
+G = 12.0    # the gap, along x
+
+
+def cross(back, fwd):
+    """Where x - y = back meets x + y = fwd."""
+    return ((back + fwd) / 2, (fwd - back) / 2)
+
+
+def back_at(c, y):
+    return (c + y, y)
+
+
+def fwd_at(c, y):
+    return (c - y, y)
+
+
+def mark():
+    """The mark's outlines, its wedge and its width."""
+    half = 56.0                 # the S's centre, which sets its width
+    p = 46.0                    # the S's top left corner, on x + y = p
+    q = p - 92                  # the S's left point, at y = 46
+    u = 100.0                   # the bottom bar's left end, x + y = u
+    r = 2 * half + 100 - p      # the S's right side, turned half round
+    s = 2 * half - 100 - q      # the right point's top edge
+    a = s + G                   # the X's "\": x - y from a to a + D
+    b = r + G                   # the X's "/": x + y from b to b + D
+    n = b - D                   # the N's "\", its peak on the cap line at x = b
+    v = n + D + H - T           # the N's upright, where its "\" lands
+    # The S, its top bar running on into the X's "\".
+    s_outline = [fwd_at(p, 0), back_at(a + D, 0), back_at(a + D, H), back_at(a, H),
+                 back_at(a, T), fwd_at(p + D, T), fwd_at(p + D, 40), back_at(s, 40),
+                 cross(s, r), fwd_at(r, H), fwd_at(u, H), fwd_at(u, 80),
+                 fwd_at(r - D, 80), fwd_at(r - D, 60), back_at(q, 60), cross(q, p)]
+    # The X's "/" passes under the "\": a gap of G either side.
+    lo, hi = a - G, a + D + G
+    x_foot = [fwd_at(b, H), fwd_at(b + D, H), cross(lo, b + D), cross(lo, b)]
+    # Above the gap the "/" is the N's first stroke.
+    n_outline = [cross(hi, b), fwd_at(b, 0), (v, v - b), (v, 0), (v + T, 0), (v + T, H),
+                 back_at(n, H), cross(n, b + D), cross(hi, b + D)]
+    # The wedge fills the X's top notch, G in from both sides, flush with the cap line.
+    wedge = [(a + D + G, 0), (b - G, 0), cross(a + D + G, b - G)]
+    return [s_outline, x_foot, n_outline], wedge, v + T
+
+# --- the wordmark ------------------------------------------------------------
+
+W_T = 24.0   # its strokes
+W_K = 14.0   # its outer corners, cut at 45 degrees
+
+
+def letters(h=100.0, t=W_T, k=W_K):
+    """Each letter's width and outlines; an outline inside another is a hole."""
+    mid0, mid1 = (h - t) / 2, (h + t) / 2
+    shapes = {}
+    w = 150
+    shapes["S"] = (w, [[(k, 0), (w, 0), (w, t), (t, t), (t, mid0), (w - k, mid0), (w, mid0 + k),
+                        (w, h - k), (w - k, h), (0, h), (0, h - t), (w - t, h - t), (w - t, mid1),
+                        (k, mid1), (0, mid1 - k), (0, k)]])
+    w = 140
+    shapes["C"] = (w, [[(k, 0), (w, 0), (w, t), (t, t), (t, h - t), (w, h - t), (w, h), (k, h),
+                        (0, h - k), (0, k)]])
+    shapes["I"] = (t + 4, [[(0, 0), (t + 4, 0), (t + 4, h), (0, h)]])
+    w = 150
+    shapes["O"] = (w, [[(k, 0), (w - k, 0), (w, k), (w, h - k), (w - k, h), (k, h), (0, h - k), (0, k)],
+                       [(t, t), (w - t, t), (w - t, h - t), (t, h - t)]])
+    w, dx, dy = 150, 22, 30
+    shapes["N"] = (w, [[(0, 0), (t + dx, 0), (w - t, h - dy), (w - t, 0), (w, 0), (w, h),
+                        (w - t - dx, h), (t, dy), (t, h), (0, h)]])
+    w = 146
+    shapes["U"] = (w, [[(0, 0), (t, 0), (t, h - t), (w - t, h - t), (w - t, 0), (w, 0), (w, h - k),
+                        (w - k, h), (k, h), (0, h - k)]])
+    w, e = 156, 34   # e: each stroke's width along x
+    top = (w - 2 * e) / (2 * (w - e))
+    bottom = w / (2 * (w - e))
+    shapes["X"] = (w, [[(0, 0), (e, 0), (w / 2, h * top), (w - e, 0), (w, 0), ((w + e) / 2, h / 2),
+                        (w, h), (w - e, h), (w / 2, h * bottom), (e, h), (0, h), ((w - e) / 2, h / 2)]])
+    return shapes
+
+
+def word(text, gap):
+    """A word's outlines, each letter after the last with gap between, and its width."""
+    shapes = letters()
+    x, outlines = 0.0, []
+    for ch in text:
+        w, polys = shapes[ch]
+        outlines += [[(px + x, py) for px, py in poly] for poly in polys]
+        x += w + gap
+    return outlines, x - gap
+
+# --- SVG ---------------------------------------------------------------------
+
+
+def num(v):
+    return f"{v:.2f}".rstrip("0").rstrip(".")
+
+
+def path(outlines, fill):
+    d = "".join("M" + " L".join(f"{num(x)},{num(y)}" for x, y in o) + " Z" for o in outlines)
+    return f'<path fill="{fill}" fill-rule="evenodd" d="{d}"/>'
+
+
+def svg(width, height, body, label):
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {num(width)} {num(height)}" '
+            f'role="img" aria-label="{label}">\n{body}\n</svg>\n')
+
+
+def group(x, y, scale, body):
+    return f'<g transform="translate({num(x)},{num(y)}) scale({scale:.6f})">{body}</g>'
+
+
+def files():
+    strokes, wedge, mark_w = mark()
+    letters_wm, word_w = word("SCIONUX", 30.0)
+    letters_icon, icon_w = word("SXN", 16.0)
+    out = {}
+    out["mark.svg"] = svg(mark_w, H, path(strokes, LIGHT) + path([wedge], ORANGE), "Scionux")
+    out["mark-on-light.svg"] = svg(mark_w, H, path(strokes, DARK) + path([wedge], ORANGE), "Scionux")
+    out["wordmark.svg"] = svg(word_w, 100, path(letters_wm, LIGHT), "Scionux")
+    # The lockup: the wordmark at 40% of the mark's height, centred on it.
+    gap, cap = 36.0, 0.4
+    rule = mark_w + gap
+    body = (path(strokes, LIGHT) + path([wedge], ORANGE)
+            + f'<rect x="{num(rule)}" y="0" width="1" height="{num(H)}" fill="#3a3a3f"/>'
+            + group(rule + 1 + gap, (H - 100 * cap) / 2, cap, path(letters_wm, LIGHT)))
+    out["lockup.svg"] = svg(rule + 1 + gap + word_w * cap, H, body, "Scionux")
+    # The icon: a 100 square, its top left corner cut by 16, SXN 84 wide in its middle.
+    scale = 84 / icon_w
+    tile = '<path fill="%s" d="M16,0 L100,0 L100,100 L0,100 L0,16 Z"/>' % TILE
+    body = tile + group(8, (100 - 100 * scale) / 2, scale, path(letters_icon, LIGHT))
+    out["icon.svg"] = svg(100, 100, body, "Scionux")
+    return out
+
+
+os.makedirs(OUT, exist_ok=True)
+for name, text in files().items():
+    with open(os.path.join(OUT, name), "w") as f:
+        f.write(text)
+    print(os.path.join(OUT, name))
