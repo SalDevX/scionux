@@ -3,7 +3,7 @@
 
     tools/logo [dir]        dir defaults to brand/
 
-    mark.svg            SXN with the orange wedge, light letters for a dark ground
+    mark.svg            SXN with the blue wedge, light letters for a dark ground
     mark-on-light.svg   the same with dark letters
     wordmark.svg        SCIONUX
     lockup.svg          the mark, a rule and the wordmark
@@ -26,7 +26,7 @@ OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "brand")
 
 LIGHT = "#f4f2ee"   # the letters on a dark ground
 DARK = "#0a0a0b"    # the letters on a light ground
-ORANGE = "#ee5d22"  # the wedge
+ACCENT = "#1793d1"  # the wedge
 TILE = "#131315"    # the icon's ground
 
 # --- the mark ---------------------------------------------------------------
@@ -148,13 +148,13 @@ def files():
     letters_wm, word_w = word("SCIONUX", 30.0)
     letters_icon, icon_w = word("SXN", 16.0)
     out = {}
-    out["mark.svg"] = svg(mark_w, H, path(strokes, LIGHT) + path([wedge], ORANGE), "Scionux")
-    out["mark-on-light.svg"] = svg(mark_w, H, path(strokes, DARK) + path([wedge], ORANGE), "Scionux")
+    out["mark.svg"] = svg(mark_w, H, path(strokes, LIGHT) + path([wedge], ACCENT), "Scionux")
+    out["mark-on-light.svg"] = svg(mark_w, H, path(strokes, DARK) + path([wedge], ACCENT), "Scionux")
     out["wordmark.svg"] = svg(word_w, 100, path(letters_wm, LIGHT), "Scionux")
     # The lockup: the wordmark at 40% of the mark's height, centred on it.
     gap, cap = 36.0, 0.4
     rule = mark_w + gap
-    body = (path(strokes, LIGHT) + path([wedge], ORANGE)
+    body = (path(strokes, LIGHT) + path([wedge], ACCENT)
             + f'<rect x="{num(rule)}" y="0" width="1" height="{num(H)}" fill="#3a3a3f"/>'
             + group(rule + 1 + gap, (H - 100 * cap) / 2, cap, path(letters_wm, LIGHT)))
     out["lockup.svg"] = svg(rule + 1 + gap + word_w * cap, H, body, "Scionux")
