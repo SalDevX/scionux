@@ -2,6 +2,10 @@
 
 Decisions and milestones, newest first, with the reason when it isn't obvious. Add an entry when something lands or a direction changes.
 
+## 2026-12-14
+
+- **The ISO is published on Cloudflare R2, behind the project's own domain** (the user's call; the user is buying the domain). GitHub caps a release file under 2 GiB and the ISO is about 5 GB; R2 charges nothing for downloads and its free tier holds two ISOs. Each version's GitHub release carries the notes, `SHA256SUMS` and its signature by a project key ("Scionux releases", no personal address), and links the ISO. `docs/RELEASES.md` has the one-time setup and the steps for each release. A slim ISO with extras downloaded while installing (Calamares' checklist) stays a later improvement, no longer needed to fit GitHub.
+
 ## 2026-12-13
 
 - **The logo's wedge is blue,** `#1793d1` (`tools/logo`'s `ACCENT`), the user's call the same day; it was orange, `#ee5d22`. In the ISO profile, the splash, the boot menus and the installer follow, and the installer runs dark (its launcher sets the dark twin of the live session's GTK theme), since its sidebar and pictures are drawn for a dark window: on the light theme its drop-downs were white on white.
