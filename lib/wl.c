@@ -1608,6 +1608,9 @@ fready(void *data, struct ext_image_copy_capture_frame_v1 *f)
 		c->pic = cairo_image_surface_create(cf, c->buf.w, c->buf.h);
 	}
 	cairo_surface_mark_dirty(c->buf.cairo);
+	/* pixel for pixel: the program may have given the last picture its
+	 * output's scale, which would draw this one that much too large */
+	cairo_surface_set_device_scale(c->pic, 1, 1);
 	cr = cairo_create(c->pic);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
 	cairo_set_source_surface(cr, c->buf.cairo, 0, 0);
