@@ -1736,18 +1736,13 @@ static const char *powercmd[]   = { "sxn-dwm-menu", "system", NULL }; /* the sys
 static const char *dashcmd[]    = { "sxn-dashboard", NULL }; /* Mission Control */
 static const char *calccmd[]    = { "sxn-ui", "term", "sxn-calc", "qalc", NULL };
 
-/* wifi toggle – shows current network and toggles the connection */
-static const char *wificmd[] = { "sh", "-c",
-    "nmcli -t -f active,ssid dev wifi 2>/dev/null | head -n1 | "
-    "awk -F' ' '{print $2}' | "
-    "xargs -I{} sh -c 'nmcli dev wifi connect \"{}\" password $(xdotool getwindowname --classname \"Alacritty\" 2>/dev/null || echo \"off\")'",
-    NULL };
+/* dwm's own status text, when our bar isn't built: what a click on each part opens */
+static const char *wificmd[] = { "sxn-panel", "network", NULL };
 
 /* volume up */
 static const char *volupcmd[] = { "wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%+", NULL };
 
-/* battery status (read-only query) */
-static const char *batterycmd[] = { "cat", "/sys/class/power_supply/BAT0/capacity", NULL };
+static const char *batterycmd[] = { "sxn-panel", "power", NULL };
 
 /* Each shows the new level on the OSD (osd/sxn-osd). */
 #define KBD_LIGHT "sxn-brightness keyboard "
@@ -1792,6 +1787,8 @@ static const Key keys[] = {
 	{ MODKEY|CTRL,               XK_o,                     spawn,            SHCMD("sxn-dwm-toggle menu") },
 	{ MODKEY|CTRL,               XK_e,                     spawn,            SHCMD("sxn-emoji") },      /* the emoji picker */
 	{ MODKEY|CTRL,               XK_d,                     spawn,            SHCMD("sxn-panel display") }, /* the display panel */
+	{ MODKEY,                    XK_b,                     spawn,            {.v = batterycmd} },       /* the power panel */
+	{ MODKEY,                    XK_slash,                 spawn,            SHCMD("sxn-keys") },       /* these keys, as a map */
 	{ MODKEY|CTRL,               XK_i,                     spawn,            SHCMD("sxn-dwm-toggle idle") },
 	{ MODKEY|CTRL,               XK_space,                 spawn,            SHCMD("sxn-background menu") },
 	{ MODKEY|CTRL,               XK_t,                     spawn,            SHCMD("sxn-theme menu") },
@@ -1873,9 +1870,6 @@ static const Key keys[] = {
 	{ ALT,                       XF86XK_AudioRaiseVolume,  spawn, SHCMD(VOLUME "+1") },
 	{ ALT,                       XF86XK_AudioLowerVolume,  spawn, SHCMD(VOLUME "-1") },
 
-	/* Status segments: Super+W toggles Wi‑Fi, Super+B shows battery level */
-	{ MODKEY,                    XK_w,                     spawn,            {.v = wificmd} },
-	{ MODKEY,                    XK_b,                     spawn,            {.v = batterycmd} },
 	{ 0,                         XF86XK_AudioMute,         spawn, SHCMD(VOLUME "mute-toggle") },
 	{ 0,                         XF86XK_AudioMicMute,      spawn, SHCMD("sxn-mic-mute") },
 	{ 0,                         XF86XK_MonBrightnessUp,   spawn, SHCMD(SCREEN "5%+") },
@@ -1905,9 +1899,9 @@ static const Key keys[] = {
  * Click on a status-text segment. sxn-dwm-status builds the bar text as
  *   " <wifi>  ·  <volume>  ·  <battery>  ·  <date> "
  * segments separated by the middle dot. Map each segment to a command:
- *   wifi    -> wificmd   (toggle Wi‑Fi)
+ *   wifi    -> wificmd   (the network panel)
  *   volume  -> volupcmd  (raise volume)
- *   battery -> batterycmd (show level)
+ *   battery -> batterycmd (the power panel)
  *   date    -> powercmd  (open system menu / log out)
  */
 static void

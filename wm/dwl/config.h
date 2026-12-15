@@ -806,6 +806,7 @@ static const Key keys[] = {
 	/* Panels and system menus */
 	{ MODKEY|CTRL,               XKB_KEY_c,                spawn,            SHCMD("sxn-dwl-capture menu") },
 	{ MODKEY|CTRL,               XKB_KEY_o,                spawn,            SHCMD("sxn-dwl-toggle menu") },
+	{ MODKEY,                    XKB_KEY_slash,            spawn,            SHCMD("sxn-keys dwl") }, /* these keys, as a map */
 	{ MODKEY|CTRL,               XKB_KEY_i,                spawn,            SHCMD("sxn-dwl-toggle idle") },
 	{ MODKEY|CTRL,               XKB_KEY_space,            spawn,            SHCMD("sxn-background menu") },
 	{ MODKEY|CTRL,               XKB_KEY_t,                spawn,            SHCMD("sxn-theme menu") },

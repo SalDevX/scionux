@@ -36,7 +36,7 @@ def keysym(match_text, name):
 # --- what each binding does, in a few words ---------------------------------
 
 COMMANDS = [  # (substring of the argument, label); first match wins
-    ("menucmd", "App launcher"), ("appscmd", "App grid"), ("powercmd", "System menu"), ("termcmd", "Terminal"),
+    ("menucmd", "App launcher"), ("appscmd", "App grid"), ("sxn-dock apps", "App grid"), ("powercmd", "System menu"), ("termcmd", "Terminal"),
     ("privatecmd", "Browser, private"), ("browsercmd", "Browser"), ("filescmd", "Files"),
     ("editorcmd", "Editor"), ("calccmd", "Calculator"),
     ("sxn-agent launch", "AI agent"), ("sxn-ask", "Ask local AI"), ("sxn-dictate", "Dictate"),
@@ -47,6 +47,13 @@ COMMANDS = [  # (substring of the argument, label); first match wins
     ("capture color", "Colour picker"), ("capture text", "Copy text (OCR)"),
     ("toggle menu", "Toggle menu"), ("toggle idle", "Idle lock on/off"), ("toggle silence", "Silence notices"),
     ("background menu", "Wallpaper"), ("theme menu", "Theme"),
+    ("panel display", "Display panel"), ("batterycmd", "Power panel"), ("dashcmd", "Mission Control"),
+    ("sxn-dashboard", "Mission Control"), ("sxn-emoji", "Emoji"), ("sxn-keys", "This key map"),
+    ("notify invoke", "Act on notice"), ("notify dismiss-all", "Dismiss all"), ("notify dismiss", "Dismiss notice"),
+    ("notify history", "Notice history"), ("notify keyboard", "Notices by key"),
+    ('VOLUME "+5"', "Volume up"), ('VOLUME("+5")', "Volume up"), ('VOLUME "-5"', "Volume down"), ('VOLUME("-5")', "Volume down"), ('VOLUME "+1"', "Up a bit"), ('VOLUME("+1")', "Up a bit"),
+    ('VOLUME "-1"', "Down a bit"), ('VOLUME("-1")', "Down a bit"), ("mute-toggle", "Mute"), ("sxn-mic-mute", "Mic mute"),
+    ("sxn-media next", "Next track"), ("sxn-media previous", "Previous track"),
     ("makoctl invoke", "Act on notice"), ("dismiss --all", "Dismiss all"),
     ("makoctl dismiss", "Dismiss notice"), ("makoctl restore", "Notice history"),
     ("dunstctl action", "Act on notice"), ("close-all", "Dismiss all"),
@@ -66,8 +73,8 @@ FUNCTIONS = {
     "togglegaps": "Gaps on/off", "focusstack+": "Next window", "focusstack-": "Previous window",
     "setmfact+": "Main area wider", "setmfact-": "Main area narrower",
     "incnmaster+": "More main windows", "incnmaster-": "Fewer main windows",
-    "shiftview+": "Next tag", "shiftview-": "Previous tag", "view0": "Last tag", "view~0": "All tags",
-    "tag~0": "Window on all tags", "focusmon": "Other monitor", "tagmon": "Window to monitor",
+    "shiftview+": "Next workspace", "shiftview-": "Previous workspace", "view0": "Last workspace",
+    "view~0": "All work- spaces", "tag~0": "Move to all", "focusmon": "Other monitor", "tagmon": "Window to monitor",
     "quit": "Quit " + SESSION, "toggleconsole": "Agent console", "togglebar": "Bar on/off",
 }
 
@@ -79,7 +86,7 @@ def describe(func, arg):
                 return label
         return "Run: " + arg
     sign = "+" if re.search(r"=\s*\+", arg) else "-" if re.search(r"=\s*-", arg) else ""
-    if func == "view":
+    if func in ("view", "viewtag"):
         return FUNCTIONS["view~0" if "~0" in arg else "view0"]
     if func == "tag":
         return FUNCTIONS["tag~0"]
@@ -103,9 +110,9 @@ def parse():
         m = re.match(r"\s*TAGKEYS\(\s*" + KEYSYM + r"\s*,\s*(\d+)\)", line)
         if m:
             key, n = m.group(1), int(m.group(2)) + 1
-            for mods, label in (({SUPER}, f"Tag {n}"), ({SUPER, SHIFT}, f"Move to tag {n}"),
-                                ({SUPER, SHIFT, ALT}, f"Send to tag {n}"), ({SUPER, CTRL}, f"Show tag {n} too"),
-                                ({SUPER, CTRL, SHIFT}, f"Also on tag {n}")):
+            for mods, label in (({SUPER}, f"Workspace {n}"), ({SUPER, SHIFT}, f"Move to {n}"),
+                                ({SUPER, SHIFT, ALT}, f"Send to {n}"), ({SUPER, CTRL}, f"Show {n} too"),
+                                ({SUPER, CTRL, SHIFT}, f"Also on {n}")):
                 bindings.append((frozenset(mods), key, label))
     if "CHVT(" in body:
         for n in range(1, 13):
@@ -131,7 +138,7 @@ ROWS = [
      ("space", "", 5.0), ("Super_R", "command", 1.25), ("Alt_R", "option", 1), ("ARROWS", "", 3.0)],
 ]
 # What the Mac's top row sends, printed small on each key.
-FKEY_MEDIA = {"F1": "XF86MonBrightnessDown", "F2": "XF86MonBrightnessUp", "F5": "XF86KbdBrightnessDown",
+FKEY_MEDIA = {"F1": "XF86MonBrightnessDown", "F2": "XF86MonBrightnessUp", "F3": "XF86LaunchA", "F5": "XF86KbdBrightnessDown",
               "F6": "XF86KbdBrightnessUp", "F7": "XF86AudioPrev", "F8": "XF86AudioPlay",
               "F9": "XF86AudioNext", "F10": "XF86AudioMute", "F11": "XF86AudioLowerVolume",
               "F12": "XF86AudioRaiseVolume"}
@@ -153,11 +160,11 @@ def combo(mods):
 # --- pages ---------------------------------------------------------------------
 
 PAGES = [  # (title, what lives there, base mods, variant mods or None)
-    ("⌘  Command", "The system: windows, tags, layouts and menus. Hold ⌥ as well for the small print on a key.",
+    ("⌘  Command", "The system: windows, workspaces, layouts and menus. Hold ⌥ as well for the small print on a key.",
      {SUPER}, {SUPER, ALT}),
-    ("⌘ ⇧  Command + Shift", "Apps, and moving the window. Hold ⌥ as well for the small print.",
+    ("⌘ ⇧  Command + Shift", "Apps, and moving the window to a workspace (the numbers; with ⌥ you stay where you are, as the small print says).",
      {SUPER, SHIFT}, {SUPER, SHIFT, ALT}),
-    ("⌃ ⌘  Control + Command", "Panels and system menus. Add ⇧ for the small print.",
+    ("⌃ ⌘  Control + Command", "Panels and system menus; the numbers are workspaces. Add ⇧ for the small print.",
      {SUPER, CTRL}, {SUPER, CTRL, SHIFT}),
     ("⌃ ⌥ ⌘  Control + Option + Command", "Quick actions and AI. Add ⇧ for the small print.",
      {SUPER, CTRL, ALT}, {SUPER, CTRL, ALT, SHIFT}),
@@ -245,7 +252,7 @@ def page(ctx, W, H, title, blurb, base, variant_mods, bindings, used):
     margin = 30
     text(ctx, title, margin, 44, 20, INK, bold=True)
     text(ctx, blurb, margin, 62, 9.5, MUTED)
-    text(ctx, f"scionux {SESSION} session · hotkeys", W - margin, 44, 8.5, MUTED, align="right")
+    text(ctx, f"Scionux {SESSION} session · hotkeys", W - margin, 44, 8.5, MUTED, align="right")
 
     def lookup(mods, key):
         for i, (bm, bk, label) in enumerate(bindings):

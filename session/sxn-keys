@@ -1,0 +1,23 @@
+#!/bin/bash
+# The keys on a drawn MacBook keyboard, a page per modifier (docs/hotkeys.pdf,
+# drawn from the session's bindings by tools/hotkeys-pdf). Super + / opens it.
+#   sxn-keys [dwm|dwl]    open the map
+#   sxn-keys copy         put a copy in Documents, as "Scionux keys.pdf", if
+#                         there's none (the intro does, at the first login);
+#                         prints where it is
+
+root="$(dirname "$(readlink -f "$0")")/.."
+
+if [[ ${1:-} == copy ]]; then
+  documents=$(xdg-user-dir DOCUMENTS 2>/dev/null)
+  # with no Documents folder set, xdg-user-dir answers with the home itself
+  [[ -n $documents && $documents != "$HOME" ]] || documents="$HOME/Documents"
+  mkdir -p "$documents" || exit 1
+  copy="$documents/Scionux keys.pdf"
+  [[ -e $copy ]] || cp "$root/docs/hotkeys.pdf" "$copy" || exit 1
+  printf '%s\n' "$copy"
+  exit
+fi
+map="$root/docs/hotkeys.pdf"
+[[ ${1:-} == dwl || -n ${WAYLAND_DISPLAY:-} ]] && map="$root/docs/hotkeys-dwl.pdf"
+exec xdg-open "$map"
