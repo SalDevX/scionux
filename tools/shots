@@ -1,0 +1,287 @@
+#!/bin/bash
+# Takes the pictures of Scionux's own programs that the tour (intro/) and the
+# theme picker show: the real programs, on invented data, at twice the size,
+# in a headless dwl with a home, a runtime folder and a bus of its own, so
+# nothing of this machine's session is in them or touched.
+#   tools/shots panels     the bar's panels, one card each     intro/shots/*.webp
+#   tools/shots scenes     the desktop, the app grid, Mission Control...
+#   tools/shots menus      the menus, the emoji grid
+#   tools/shots keys       the key map's pages (docs/hotkeys.pdf)
+#   tools/shots themes [name...]   each theme's preview       themes/*/preview.png
+#   tools/shots            all but the themes
+# SXN_SHARE names another system's /usr/share for the apps, icons and
+# wallpaper (the ISO's tree, when it has been built), else this one's.
+
+root="$(dirname "$(readlink -f "$0")")/.."
+root="$(readlink -f "$root")"
+share=${SXN_SHARE:-/usr/share}
+out="$root/intro/shots"
+
+if [[ ${1:-} != --inside ]]; then
+  work=$(mktemp -d "${TMPDIR:-/tmp}/sxn-shots.XXXXXX")
+  # dwl as it is, but with a screen of 2560x1600 at scale 2
+  cp -rL "$root/dwl" "$work/dwl"
+  sed -i 's/wlr_output_state_set_mode(&state, wlr_output_preferred_mode(wlr_output));/wlr_output_state_set_custom_mode(\&state, 2560, 1600, 60000);/' "$work/dwl/dwl.c"
+  sed -i -E 's/^(\t\{ NULL, +0\.5f, +1, +)1,/\12,/' "$work/dwl/config.h"
+  make -C "$work/dwl" >"$work/build.log" 2>&1 || { tail -5 "$work/build.log"; exit 1; }
+  mkdir -p "$out" "$work/home" && mkdir -m 700 "$work/run"
+  [[ $# -gt 0 ]] || set -- panels scenes menus keys
+  env -i PATH="$root/session:/usr/local/bin:/usr/bin" LANG=en_US.UTF-8 TZ=Europe/Lisbon USER=ada LOGNAME=ada \
+    HOME="$work/home" XDG_RUNTIME_DIR="$work/run" GIO_USE_VFS=local SXN_SHARE="$share" SXN_WORK="$work" X11DISPLAY="${DISPLAY:-}" X11AUTHORITY="${XAUTHORITY:-}" \
+    setsid -w dbus-run-session "$0" --inside "$@" </dev/null
+  for p in $(pgrep -u "$(id -u)"); do
+    tr '\0' '\n' 2>/dev/null <"/proc/$p/environ" | grep -qx "XDG_RUNTIME_DIR=$work/run" && kill "$p" 2>/dev/null
+  done
+  sleep 0.5
+  [[ -n ${SXN_KEEP:-} ]] && echo "$work" || rm -rf "$work"
+  exit
+fi
+shift
+
+work=$SXN_WORK
+state="$HOME/.local/state/scionux"
+wallpaper=$(find "$share/backgrounds/scionux" -name 'ameer-basheer*' 2>/dev/null | head -1)
+mkdir -p "$state/current" "$HOME/.config/gtk-3.0" "$HOME"/{Documents,Pictures,Projects}
+printf '[Settings]\ngtk-icon-theme-name=Gruvbox-Plus-Dark\n' >"$HOME/.config/gtk-3.0/settings.ini"
+export XDG_DATA_DIRS="$share:/usr/share"
+
+theme() { ln -sfn "$root/themes/$1" "$state/current/theme"; echo "$1" >"$state/theme.name"; }
+theme scionux
+
+up() {
+  local s
+  rm -f "$XDG_RUNTIME_DIR"/wayland-*
+  WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 \
+    "$work/dwl/dwl" -s "cat >/dev/null" >"$work/dwl.log" 2>&1 &
+  dwl=$!
+  for _ in {1..50}; do
+    for s in "$XDG_RUNTIME_DIR"/wayland-?; do
+      if [[ -S $s ]]; then
+        export WAYLAND_DISPLAY=${s##*/}
+        mkdir -p -m 700 "$XDG_RUNTIME_DIR/sxn-$WAYLAND_DISPLAY"
+        wtype -k Shift_L   # makes the seat's keyboard, or the first key is lost
+        return
+      fi
+    done
+    sleep 0.1
+  done
+  echo "shots: dwl didn't start" >&2
+  exit 1
+}
+down() { kill "$dwl"; wait "$dwl" 2>/dev/null; sleep 0.5; }
+ground() { swaybg "$@" >/dev/null 2>&1 & ground=$!; sleep 0.8; }
+# what dwl's startup script would tell the bar: occupied and viewed workspaces
+bar() { printf '1 %s 0 %s 0\n[@]\n' "$1" "$2" >"$XDG_RUNTIME_DIR/sxn-$WAYLAND_DISPLAY/bar"; }
+
+save() { # png name lossless|photo
+  if [[ $3 == lossless ]]; then
+    magick "$1" -define webp:lossless=true -define webp:method=6 "$out/$2.webp"
+  else
+    magick "$1" -resize 1600x -quality 93 -define webp:method=6 "$out/$2.webp"
+  fi
+  identify -format '%f %wx%h %b\n' "$out/$2.webp"
+}
+card() { # name seconds command...: a card, cut out of a plain ground
+  local name=$1 wait=$2 p
+  shift 2
+  "$@" >"$work/$name.log" 2>&1 &
+  p=$!
+  sleep "$wait"
+  grim "$work/shot.png"
+  kill "$p" 2>/dev/null
+  wait "$p" 2>/dev/null
+  menusoff
+  cut_ "$name"
+}
+menusoff() { # what a script that opened one leaves
+  local m
+  for m in $(pgrep -u "$(id -u)" -x sxn-menu); do
+    tr '\0' '\n' 2>/dev/null <"/proc/$m/environ" | grep -qx "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" && kill "$m"
+  done
+}
+cut_() { # the corners stay the ground's: the tour rounds them
+  local ground
+  ground=$(magick "$work/shot.png" -format '%[pixel:p{2,2}]' info:)   # a menu dims it
+  magick "$work/shot.png" -bordercolor "$ground" -border 1 -fuzz 9% -trim +repage "$work/cut.png"
+  save "$work/cut.png" "$1" lossless
+}
+scene() { grim "$work/shot.png" && save "$work/shot.png" "$1" photo; }
+
+value() { sed -n "s/^$2 *= *\"#\(.*\)\"/\1/p" "$root/themes/$1/colors.toml" | head -1; }
+term() { # theme command...
+  local t=$1 bg fg
+  shift
+  bg=$(value "$t" background) fg=$(value "$t" foreground)
+  foot -c /dev/null -o font='JetBrainsMono Nerd Font:size=9' -o pad=14x12 \
+    -o colors-dark.background="${bg:-1a1b26}" -o colors-dark.foreground="${fg:-e0e0e0}" \
+    "${colors[@]}" "$@" >>"$work/foot.log" 2>&1 &
+}
+# the theme's sixteen colours as foot's, and a vim that uses them
+palette() {
+  local i=0 key c
+  colors=()
+  for key in black red green yellow blue magenta cyan white; do
+    c=$(value "$1" "$key"); [[ -n $c ]] || c=$(value "$1" "color$i")
+    [[ -n $c ]] && colors+=(-o "colors-dark.regular$i=$c")
+    c=$(value "$1" "bright_$key"); [[ -n $c ]] || c=$(value "$1" "color$((i + 8))")
+    [[ -n $c ]] && colors+=(-o "colors-dark.bright$i=$c")
+    i=$((i + 1))
+  done
+}
+edit() { term "$1" nvim -u NONE -c 'set notermguicolors nu noshowmode laststatus=0 | syntax on' "$2"; }
+windows() { # theme: three, as dwl tiles them
+  palette "$1"
+  edit "$1" "$root/lib/draw.c"; sleep 0.8
+  term "$1" bash --norc -c "cd '$root' && git log --color --format='%C(cyan)%h%Creset %s' -14 | cut -c1-84; sleep 300"; sleep 0.8
+  edit "$1" "$root/tools/logo"; sleep 0.8
+}
+
+panels() {
+  up; ground -c '#ff00ff'
+  card network 1.6 "$root/network/sxn-network" --demo 900
+  card bluetooth 1.6 "$root/bluetooth/sxn-bluetooth" --demo 900
+  card audio 1.6 "$root/audio/sxn-audio" --demo 900
+  card power 1.6 "$root/power/sxn-power" --demo 900
+  card calendar 1.2 "$root/calendar/sxn-calendar" 640
+  # the agents panel, without the updater beside it, so invented records stay
+  mkdir -p "$work/agents"; cp -r "$root/agents/sxn-agents" "$root/agents/marks" "$work/agents/"
+  for when in before after; do
+    records "$when"
+    card "agents-$when" 1.8 "$work/agents/sxn-agents" 900
+  done
+  card elsewhen 20 "$root/elsewhen/sxn-elsewhen" 900
+  "$root/notify/sxn-notify" daemon >/dev/null 2>&1 &
+  local n=$!
+  sleep 0.8
+  notify-send -a Files -i folder-download "Download finished" "wallpapers.zip is in Downloads"
+  notify-send -a Calendar -i x-office-calendar "Design review in 10 minutes" "Then lunch"
+  sleep 1.2; grim "$work/shot.png"; kill "$n"; cut_ notify
+  down
+  display
+}
+
+# The display panel is X only: a scratch copy drawn at twice the size.
+display() {
+  [[ -n $X11DISPLAY ]] || return
+  mkdir -p "$work/x"; cp -r "$root/display" "$root/lib" "$work/x/"
+  sed -i -e 's/win = dv_xpopup(dpy, screen, &vis, winx, winy, width, winh,/win = dv_xpopup(dpy, screen, \&vis, 40, 40, 2 * width, 2 * winh,/' \
+    -e 's/surface = cairo_xlib_surface_create(dpy, win, vis.visual, width, winh);/surface = cairo_xlib_surface_create(dpy, win, vis.visual, 2 * width, 2 * winh); cairo_surface_set_device_scale(surface, 2, 2);/' \
+    -e 's/XResizeWindow(dpy, win, width, winh)/XResizeWindow(dpy, win, 2 * width, 2 * winh)/' \
+    -e 's/cairo_xlib_surface_set_size(surface, width, winh)/cairo_xlib_surface_set_size(surface, 2 * width, 2 * winh)/' \
+    "$work/x/display/sxn-display.c"
+  rm -f "$work/x/display/sxn-display"
+  make -C "$work/x/display" >"$work/display.log" 2>&1 || { tail -3 "$work/display.log"; return; }
+  DISPLAY=$X11DISPLAY XAUTHORITY=$X11AUTHORITY Xephyr :7 -screen 900x1500 -ac -br -noreset >/dev/null 2>&1 &
+  local x=$! p
+  sleep 1.5
+  (
+    unset WAYLAND_DISPLAY
+    export DISPLAY=:7
+    xsetroot -solid '#ff00ff'
+    "$work/x/display/sxn-display" --demo 400 >>"$work/display.log" 2>&1 &
+    p=$!
+    sleep 2
+    import -window root "$work/shot.png"
+    kill "$p"
+  )
+  kill "$x"
+  cut_ display
+}
+
+records() { # before|after the switch to the second account
+  python3 -I - "$state/agents" "$1" <<'PY'
+import datetime as dt, json, os, sys, time
+base, when = sys.argv[1:]
+now, ms = dt.datetime.now(dt.timezone.utc), int(time.time() * 1000)
+at = lambda h: (now + dt.timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+def limits(session, week, h=2.3):
+    return [{"title": "Session", "percent": session, "resetsAt": at(h)}, {"title": "Weekly", "percent": week, "resetsAt": at(74)}]
+def account(i, label, plan, active, lim):
+    return {"id": i, "label": label, "plan": plan, "active": active, "fetchedAt": ms, "limits": lim}
+days = [{"date": (now - dt.timedelta(days=6 - i)).strftime("%Y-%m-%d"), "messageCount": n}
+        for i, n in enumerate([3.1e6, 5.2e6, 4.4e6, 8.9e6, 6.1e6, 1.2e6, 4e6])]
+first, full = when == "before", limits(0.95, 0.61)
+records = [
+    {"id": "claude", "name": "Claude", "ready": True, "tierLabel": "Max", "limits": full, "limitsFetchedAt": ms, "recentDays": days,
+     "accounts": [account("a", "Studio", "Max", first, full), account("b", "Personal", "Pro", not first, limits(0.12, 0.23, 4.1))]},
+    {"id": "codex", "name": "Codex", "ready": True, "tierLabel": "Plus", "limits": limits(0.34, 0.48, 3.2), "limitsFetchedAt": ms},
+    {"id": "openrouter", "name": "OpenRouter", "ready": True, "balance": {"remaining": 18.4, "funded": 25, "currency": "USD"}}]
+for d in ("usage", "accounts"):
+    os.makedirs(f"{base}/{d}", exist_ok=True)
+for r in records:
+    json.dump(r, open(f"{base}/usage/{r['id']}.json", "w"))
+json.dump({"switch": "auto", "threshold": 95, "active": "a" if first else "b"}, open(f"{base}/accounts/claude.json", "w"))
+PY
+}
+
+menus() {
+  up; ground -c '#ff00ff'
+  card menu-system 2 sxn-dwm-menu system
+  printf '%s\n' "Screenshot region" "Screenshot screen" "Screenshot and edit" "Record region" \
+    "Record region without audio" "Pick a colour" "Copy text from region" >"$work/capture"
+  printf '%s\n' "https://github.com/SalDevX/scionux" "The wedge is the scion." "#1793d1" "make -C intro" \
+    "Meet at the lighthouse, 18:00" >"$work/clips"
+  # a program in the background is given no input unless it's named
+  card menu-capture 1.5 bash -c "exec sxn-menu -p Capture: <'$work/capture'"
+  card menu-clipboard 1.5 bash -c "exec sxn-menu -p Clipboard: --plain <'$work/clips'"
+  card emoji 1.8 bash -c "exec sxn-menu --grid -p 'Search emojis' <'$root/menu/emojis.tsv'"
+  down
+}
+
+keys() {
+  local i
+  pdftoppm -r 150 -f 1 -l 4 -png "$root/docs/hotkeys.pdf" "$work/key"
+  for i in 1 2 3 4; do save "$work/key-$i.png" "keys-$i" lossless; done
+}
+
+scenes() {
+  up; ground -i "$wallpaper" -m fill
+  bar 0 1
+  "$root/bar/sxn-bar" >"$work/bar.log" 2>&1 &
+  sxn-dock >"$work/dock.log" 2>&1 &
+  sleep 3.5; scene desktop
+  sxn-dock apps; sleep 1.5; scene grid
+  sxn-dock apps close; sleep 1
+  windows scionux; bar 1 1; sleep 2.5; scene tiled
+  sxn-dwl-request "view 1"; sleep 0.5; bar 3 2
+  term scionux bash --norc -c "cal -3; sleep 300"; edit scionux "$root/docs/RELEASES.md"; sleep 1.2
+  sxn-dwl-request "view 0"; sleep 0.5; bar 3 1; sleep 0.8
+  "$root/mission/sxn-mission" >"$work/mission.log" 2>&1 &
+  sleep 4; scene mission; wtype -k Escape; sleep 1
+  sxn-ui run >"$work/run.log" 2>&1 &
+  sleep 2; wtype bra; sleep 0.8; scene launcher; wtype -k Escape; sleep 0.3; wtype -k Escape; sleep 0.8
+  (cd "$root" && sxn-theme menu >"$work/picker.log" 2>&1) &
+  sleep 4; scene picker; wtype -k Escape; sleep 0.8
+  sxn-background menu >"$work/wallpapers.log" 2>&1 &
+  sleep 4; for _ in {1..9}; do wtype -k Right; sleep 0.4; done; sleep 1; scene wallpapers; wtype -k Escape
+  down
+}
+
+themes() {
+  local t
+  [[ $# -gt 0 ]] || set -- $(command ls "$root/themes" | grep -v NOTICE)
+  for t in "$@"; do
+    theme "$t"
+    up
+    # a light theme's bar text is dark: on the dark wallpaper it couldn't be read
+    if grep -q '^mode = "light"' "$root/themes/$t/colors.toml"; then
+      ground -c "#$(value "$t" background)"
+    else
+      ground -i "$wallpaper" -m fill
+    fi
+    bar 1 1
+    "$root/bar/sxn-bar" >/dev/null 2>&1 &
+    windows "$t"; sleep 1.6
+    grim "$work/shot.png" && magick "$work/shot.png" -resize 1280x -colors 256 -strip "$root/themes/$t/preview.png"
+    identify -format "$t %wx%h %b\n" "$root/themes/$t/preview.png"
+    down
+  done
+}
+
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    panels | scenes | menus | keys) "$1"; shift ;;
+    themes) shift; themes "$@"; break ;;
+    *) echo "usage: tools/shots [panels] [scenes] [menus] [keys] [themes [name...]]" >&2; exit 2 ;;
+  esac
+done

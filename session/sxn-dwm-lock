@@ -17,7 +17,7 @@ ondisplay() {
 release() {
   local pid
   "$root/dock/sxn-dock" apps close 2>/dev/null
-  for pid in $(pgrep -u "$USER" -x 'sxn-menu|sxn-picker|sxn-mission|sxn-network|sxn-agents|sxn-power|sxn-audio|sxn-bluetooth|sxn-calendar|sxn-display|sxn-elsewhen|dmenu|slop|xcolor'); do
+  for pid in $(pgrep -u "$USER" -x 'sxn-intro|sxn-menu|sxn-picker|sxn-mission|sxn-network|sxn-agents|sxn-power|sxn-audio|sxn-bluetooth|sxn-calendar|sxn-display|sxn-elsewhen|dmenu|slop|xcolor'); do
     ondisplay "$pid" && kill "$pid"
   done
   # The media card, not the media daemon that shares its name.

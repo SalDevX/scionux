@@ -30,6 +30,7 @@
 /elsewhen/sxn-elsewhen
 /display/sxn-display
 /media/sxn-media
+/intro/sxn-intro
 /agents/collectors/__pycache__/
 *.o
 __pycache__/

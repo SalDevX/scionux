@@ -86,6 +86,10 @@ xrdb -merge <<<"Xcursor.theme: $cursor_theme
 Xcursor.size: $cursor_size"
 xsetroot -cursor_name left_ptr
 
+# The animated welcome, at a user's first login only: up before anything else,
+# so the session starts behind it (intro/; sxn-intro dwm plays it again).
+[[ -x $root/intro/sxn-intro ]] && "$root/intro/sxn-intro" --first dwm &
+
 # Keyboard repeat and the trackpad, as in the dwl session. Xfce sets these
 # from its own settings, which don't apply here.
 xset r rate 250 40

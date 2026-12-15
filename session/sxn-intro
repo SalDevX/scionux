@@ -1,0 +1,8 @@
+#!/bin/bash
+# The animated welcome (intro/sxn-intro), which plays by itself at a user's
+# first login. To see it again:
+#   sxn-intro dwm       the logo, then the keys to try
+#   sxn-intro xfce      the logo, the greeting, the desktop
+
+root="$(dirname "$(readlink -f "$0")")/.."
+exec "$root/intro/sxn-intro" "$@"
