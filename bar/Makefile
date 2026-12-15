@@ -2,11 +2,11 @@
 
 PKGS    = x11 cairo cairo-xlib pangocairo gio-2.0 gio-unix-2.0 librsvg-2.0
 CFLAGS  ?= -O2
-CFLAGS  += -std=c99 -Wall -Wextra -Wno-unused-parameter $(shell pkg-config --cflags $(PKGS))
+CFLAGS  += -I../brand -std=c99 -Wall -Wextra -Wno-unused-parameter $(shell pkg-config --cflags $(PKGS))
 LDLIBS  = $(shell pkg-config --libs $(PKGS))
 include ../lib/lib.mk
 
-sxn-bar: sxn-bar.c sni.c sni.h config.h $(SXN)
+sxn-bar: sxn-bar.c sni.c sni.h config.h ../brand/mark.h $(SXN)
 	$(CC) $(CFLAGS) -o $@ sxn-bar.c sni.c $(LDLIBS)
 
 clean:

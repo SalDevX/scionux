@@ -55,6 +55,7 @@
 #include <pango/pangocairo.h>
 
 #include "scionux.h"
+#include "mark.h"
 #include "config.h"
 #include "sni.h"
 
@@ -830,6 +831,40 @@ tickscroll(void)
 	return MAX(1.0, passms() / (mediaclipw + medialabelpx));
 }
 
+/* The menu button's width: the mark and room round it. */
+static int
+markslot(void)
+{
+	return (int)ceil(MARKW * markheight * dv_textsize() / 12 / 100) + dv_px(12);
+}
+
+/* Scionux's mark, its top left at x, y. */
+static void
+drawmark(cairo_t *cr, double x, double y)
+{
+	double k = markheight * dv_textsize() / 12 / 100;   /* the session's text size, as dv_px */
+	int i, j;
+
+	cairo_save(cr);
+	cairo_translate(cr, x, y);
+	cairo_scale(cr, k, k);
+	for (i = 0; i < (int)LENGTH(mark); i++) {
+		cairo_move_to(cr, mark[i].p[0][0], mark[i].p[0][1]);
+		for (j = 1; j < mark[i].n; j++)
+			cairo_line_to(cr, mark[i].p[j][0], mark[i].p[j][1]);
+		cairo_close_path(cr);
+	}
+	cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
+	cairo_fill(cr);
+	cairo_move_to(cr, wedge.p[0][0], wedge.p[0][1]);
+	for (j = 1; j < wedge.n; j++)
+		cairo_line_to(cr, wedge.p[j][0], wedge.p[j][1]);
+	cairo_close_path(cr);
+	cairo_set_source_rgb(cr, markwedge[0], markwedge[1], markwedge[2]);
+	cairo_fill(cr);
+	cairo_restore(cr);
+}
+
 static void
 draw(void)
 {
@@ -850,9 +885,9 @@ draw(void)
 
 	/* Left: the menu button and the workspaces. */
 	x = sidemargin;
-	text(cr, x, iconslot, menuglyph, glyphfont, theme.fg, 1);
-	addregion(0, x + iconslot, RegMenu, 0);
-	x += iconslot;
+	drawmark(cr, x + dv_px(4), (barheight - markheight * dv_textsize() / 12) / 2);
+	addregion(0, x + markslot(), RegMenu, 0);
+	x += markslot();
 	for (i = 0; i < ntags; i++) {
 		long bit = 1L << i;
 		const double *rgb = state[BarUrgent] & bit ? theme.accent : theme.fg;

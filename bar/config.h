@@ -20,8 +20,10 @@ static int tagspacing = 1;
 static const int mintags    = 5;     /* workspaces always shown (more if Mission Control added them: _SXN_WORKSPACES); others appear once they have windows */
 static const double emptyalpha = 0.5;  /* a workspace without windows */
 
-/* The menu button, at the far left: the Arch logo. */
-static const char *menuglyph = "";
+/* The menu button, at the far left: Scionux's mark (brand/mark.h), its
+ * letters in the theme's text colour and its wedge in the logo's blue. */
+static const double markheight = 10;           /* px, the letters' height */
+static const double markwedge[3] = { 0.090, 0.576, 0.820 };   /* #1793d1 */
 
 /* The layout in view, shown on the active workspace, by dwm's symbol. */
 static const struct { const char *symbol, *glyph; } layoutglyphs[] = {
