@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=dwl
-Comment=Scionux tiling session (dwm for Wayland)
+Name=Scionux DWL
+Comment=DWL: dwm-style tiling, on Wayland
 Exec=@ROOT@/session/sxn-dwl-session
 Type=Application
 DesktopNames=dwl

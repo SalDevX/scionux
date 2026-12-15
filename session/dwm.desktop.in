@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=dwm (Scionux)
-Comment=Scionux tiling session: dwm on X11
+Name=Scionux DWM
+Comment=dwm tiling on X11: lean, fast, AI-centric
 Exec=@ROOT@/session/sxn-dwm-session
 Type=XSession
 DesktopNames=dwm

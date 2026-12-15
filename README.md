@@ -63,7 +63,7 @@ meson setup build --native-file ~/dev/xfdashboard-build-tools/native.ini \
 meson compile -C build && meson install -C build
 cd -
 
-# Add "dwm (Scionux)" and "dwl" to the login screen, once (and again if this folder moves)
+# Add "Scionux DWM" and "Scionux DWL" to the login screen, once (and again if this folder moves)
 make install
 ```
 

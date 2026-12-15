@@ -4,6 +4,7 @@ Decisions and milestones, newest first, with the reason when it isn't obvious. A
 
 ## 2026-12-15
 
+- **Editions** (the user's table): the ISO's installer asks which to keep, Scionux XFCE (no AI tools), Scionux DWM (the potato pick), Scionux DWL (Wayland) or all three, and removes the rest. The login entries now carry those names: "Scionux DWM" and "Scionux DWL" (they were "dwm (Scionux)" and "dwl"). The ISO's session package is split for it: the programs, each login entry, and the AI tools (llama.cpp, whisper.cpp) as `scionux-ai`. Xfce's first-login welcome stays in the programs, so the XFCE edition keeps it.
 - **dwl starts without a GPU.** In a virtual machine's plain display Mesa renders in software, which wlroots refuses unless allowed, and SceneFX draws only with GL, so dwl stopped at once: a black screen, and the login screen never came back (SDDM doesn't restart its greeter after a session that ends that fast). `sxn-dwl-session` now starts dwl again when its log says so, with software rendering allowed and the whole screen drawn each frame (`WLR_SCENE_DEBUG_DAMAGE=rerender`): in software only the changed parts were repainted wrong, and the pointer left trails. A Mac's GPU never takes that path. Checked in the VM from the login screen, logging out back to it.
 
 ## 2026-12-14
