@@ -2,6 +2,10 @@
 
 Decisions and milestones, newest first, with the reason when it isn't obvious. Add an entry when something lands or a direction changes.
 
+## 2026-12-15
+
+- **dwl starts without a GPU.** In a virtual machine's plain display Mesa renders in software, which wlroots refuses unless allowed, and SceneFX draws only with GL, so dwl stopped at once: a black screen, and the login screen never came back (SDDM doesn't restart its greeter after a session that ends that fast). `sxn-dwl-session` now starts dwl again when its log says so, with software rendering allowed and the whole screen drawn each frame (`WLR_SCENE_DEBUG_DAMAGE=rerender`): in software only the changed parts were repainted wrong, and the pointer left trails. A Mac's GPU never takes that path. Checked in the VM from the login screen, logging out back to it.
+
 ## 2026-12-14
 
 - **The tour** (`intro/tour.c`, the user's idea): after the dwm welcome's first keys, eight chapters, each laid out as a workspace and slid in like one: windows, workspaces, apps and the dock, the bar's panels, the AI agents (with Autoswitch acted out), themes, everyday keys, and the key map. The arrows turn and choose, a row's own keys pick it, Escape starts the session. The pictures are the real programs on invented data, taken by `tools/shots` in a headless dwl at twice the size, so they can be retaken when a program changes. `sxn-intro tour` or Learn > Tour plays it again.

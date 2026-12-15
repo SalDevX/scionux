@@ -20,8 +20,21 @@ export PATH="$root/session:$root/dwlb:$PATH"
 # folders from before Scionux kept its own, moved once
 sxn-migrate-state
 
-"$root/dwl/dwl" -s "$root/session/sxn-dwl-startup" >"$HOME/.local/state/scionux/dwl.log" 2>&1
+log="$HOME/.local/state/scionux/dwl.log"
+"$root/dwl/dwl" -s "$root/session/sxn-dwl-startup" >"$log" 2>&1
 status=$?
+
+# Without a GPU (a virtual machine's plain display) Mesa renders in software,
+# which wlroots refuses unless allowed, and SceneFX draws only with GL, so
+# there is no pixman to fall back on: dwl stopped before starting anything,
+# leaving a black screen. Start it again, allowed, and drawing the whole
+# screen each frame: in software the frames lose track of what changed, and
+# the pointer left trails.
+if (( status != 0 )) && grep -q 'Software rendering detected' "$log"; then
+  WLR_RENDERER_ALLOW_SOFTWARE=1 WLR_SCENE_DEBUG_DAMAGE=rerender \
+    "$root/dwl/dwl" -s "$root/session/sxn-dwl-startup" >>"$log" 2>&1
+  status=$?
+fi
 
 # The systemd user manager outlives this session and is shared with Xfce. Left
 # behind, dwl's display would be handed to services started later, such as
