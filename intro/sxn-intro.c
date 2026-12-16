@@ -14,6 +14,9 @@
  *   sxn-intro --frame xfce|dwm|[xfce:]<chapter>[.<row>] <ms> <w>x<h> <out.png> [<ms the exit began>]
  *                               one frame, without a display; a chapter's ms
  *                               count from when its row began
+ *   sxn-intro --splash <dir> [<fps>]   the boot splash's pictures: the logo's
+ *                               opening as frames, at 1x and 2x, and their
+ *                               numbers for the Plymouth theme's script
  *
  * Before its greeting any key or click skips the Xfce one. A frame is drawn from the time alone,
  * in units of a 1280x800 stage scaled to the monitor, into an image of which
@@ -66,6 +69,10 @@ static const struct {
 	{ 0, XK_F3,     "F3",      "See it all",      NULL,                                     MNONE },
 	{ 1, XK_q,      "Q",       "Close",           NULL,                                     MNONE },
 };
+
+/* The boot splash's: the mark alone, sooner (see splash()). */
+static const Times splashtimes = { 0.15, 1.15, 1.70, 2.10, 0, 0, 0, 3.90 };
+static int nolight;                /* the light behind the mark left out: the splash draws it */
 
 static int which;
 static char name[64];
@@ -156,8 +163,9 @@ drawmark(cairo_t *cr, double t, const Times *k, double letters, int withwedge)
 	int i;
 
 	/* the light behind it: faint while it's traced, a burst when the wedge is set */
-	shine(cr, MARKW / 2.0, 50, 270, 0.13 * part(t, k->trace, 1.2) * letters);
-	if (after > 0)
+	if (!nolight)
+		shine(cr, MARKW / 2.0, 50, 270, 0.13 * part(t, k->trace, 1.2) * letters);
+	if (after > 0 && !nolight)
 		shine(cr, WEDGEX, WEDGEY, lerp(60, 330, dv_outcubic(clamp(after / 0.9))),
 		      0.75 * pow(1 - clamp(after / 1.5), 2) * letters);
 
@@ -1135,8 +1143,136 @@ usage(void)
 {
 	fprintf(stderr, "usage: sxn-intro [--first] xfce|dwm\n"
 	                "       sxn-intro tour [xfce] [<chapter>]\n"
-	                "       sxn-intro --frame xfce|dwm|[xfce:]<chapter>[.<row>] <ms> <w>x<h> <out.png> [<exit ms>]\n");
+	                "       sxn-intro --frame xfce|dwm|[xfce:]<chapter>[.<row>] <ms> <w>x<h> <out.png> [<exit ms>]\n"
+	                "       sxn-intro --splash <dir> [<fps>]\n");
 	exit(2);
+}
+
+/* ---------------------------------------------------------------- splash */
+
+/* The mark at t into a surface, its origin at -x, -y pixels, k to a unit. */
+static void
+splashframe(cairo_surface_t *s, double t, double x, double y, double k)
+{
+	cairo_t *cr = cairo_create(s);
+
+	cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+	cairo_paint(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+	cairo_translate(cr, -x, -y);
+	cairo_scale(cr, k, k);
+	drawmark(cr, t, &splashtimes, 1, 1);
+	cairo_destroy(cr);
+	cairo_surface_flush(s);
+}
+
+/* Writes a picture, saying so when it can't. */
+static int
+writepng(cairo_surface_t *s, const char *dir, const char *name)
+{
+	char path[4096 + 64];
+
+	snprintf(path, sizeof path, "%s/%s", dir, name);
+	if (cairo_surface_write_to_png(s, path) == CAIRO_STATUS_SUCCESS)
+		return 0;
+	fprintf(stderr, "sxn-intro: can't write %s\n", path);
+	return 1;
+}
+
+/* One set of the splash's pictures, k pixels to a unit of the mark, into dir:
+ * the frames, and the light. A frame is cut to what it draws, then widened to
+ * have the mark's middle at its own, so the theme places it by its size. */
+static int
+splashset(const char *dir, double k, int fps, int n)
+{
+	/* room for all it draws, round the mark's own box: in its units, then pixels */
+	const double L = -150, T = -340, R = MARKW + 150, B = 220;
+	int ox = (int)floor(L * k), oy = (int)floor(T * k), w = (int)ceil(R * k) - ox, h = (int)ceil(B * k) - oy;
+	int cx = (int)lround(MARKW / 2.0 * k) - ox, cy = (int)lround(50 * k) - oy;   /* the middle, in the room */
+	int halo = (int)ceil(270 * k), i, x, y, mx, my, stride, bad = 0, b[4];
+	cairo_surface_t *f, *c;
+	char name[64];
+	cairo_t *cr;
+
+	if (mkdir(dir, 0755) && errno != EEXIST) {
+		fprintf(stderr, "sxn-intro: can't make %s: %s\n", dir, strerror(errno));
+		return 1;
+	}
+	f = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+	stride = cairo_image_surface_get_stride(f);
+	for (i = 0; i < n && !bad; i++) {
+		cairo_surface_t *cut;
+		unsigned char *d;
+
+		splashframe(f, (double)i / fps, ox, oy, k);
+		d = cairo_image_surface_get_data(f);
+		b[0] = w, b[1] = h, b[2] = b[3] = -1;
+		for (y = 0; y < h; y++)
+			for (x = 0; x < w; x++)
+				if (((uint32_t *)(void *)(d + y * stride))[x] >> 24) {
+					b[0] = MIN(b[0], x), b[2] = MAX(b[2], x);
+					b[1] = MIN(b[1], y), b[3] = MAX(b[3], y);
+				}
+		if (b[2] >= 0 && (!b[0] || !b[1] || b[2] == w - 1 || b[3] == h - 1)) {
+			fprintf(stderr, "sxn-intro: the mark's frame %d doesn't fit its room\n", i);
+			bad = 1;
+		}
+		/* nothing yet: two clear pixels each way */
+		mx = b[2] < 0 ? 1 : MAX(cx - b[0], b[2] + 1 - cx);
+		my = b[2] < 0 ? 1 : MAX(cy - b[1], b[3] + 1 - cy);
+		cut = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 2 * mx, 2 * my);
+		splashframe(cut, (double)i / fps, ox + cx - mx, oy + cy - my, k);
+		snprintf(name, sizeof name, "frame-%03d.png", i);
+		bad |= writepng(cut, dir, name);
+		cairo_surface_destroy(cut);
+	}
+	cairo_surface_destroy(f);
+
+	c = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 2 * halo, 2 * halo);
+	cr = cairo_create(c);
+	shine(cr, halo, halo, halo, 1);
+	cairo_destroy(cr);
+	bad |= writepng(c, dir, "halo.png");
+	cairo_surface_destroy(c);
+	return bad;
+}
+
+/* The boot splash's pictures, for Plymouth's script theme, which plays
+ * pictures and can't draw: the mark's opening as transparent frames, each cut
+ * to what it draws (Plymouth draws in software, and what it redraws is what
+ * costs) and centred on the mark's middle, and the light behind the mark once,
+ * at its size (halo.png), which the theme lays under the frames, faint, and
+ * scales for the burst when the wedge is set. Two sets, 1x and 2x (a pixel to
+ * a unit of the mark, and two), in folders of those names. opening.script is
+ * the numbers the theme's script needs, in 1x's pixels from the mark's top
+ * left (2x's are twice them), and seconds. */
+static int
+splash(const char *dir, int fps)
+{
+	const Times *s = &splashtimes;
+	int n = (int)ceil(s->end * fps) + 1, k, bad = 0;
+	char path[4096];
+	FILE *out;
+
+	makeglow();
+	nolight = 1;
+	for (k = 1; k <= 2 && !bad; k++) {
+		snprintf(path, sizeof path, "%s/%dx", dir, k);
+		bad = splashset(path, k, fps, n);
+	}
+	snprintf(path, sizeof path, "%s/opening.script", dir);
+	if (bad || !(out = fopen(path, "w")))
+		return 1;
+	fprintf(out, "// The opening's numbers, from `sxn-intro --splash <dir> %d`: made, not\n"
+	             "// written. Pixels at 1x, from the mark's top left; seconds.\n"
+	             "OPENING_FPS = %d;\nOPENING_FRAMES = %d;\n"
+	             "MARK_W = %d; MARK_H = 100;                // the frames' middle is the box's\n"
+	             "HALO_X = %g; HALO_Y = 50; HALO_R = 270;    // the light behind: middle, radius\n"
+	             "BURST_X = %g; BURST_Y = %g;              // the burst: round the wedge's middle,\n"
+	             "BURST_R0 = 60; BURST_R1 = 330;            // growing from R0 to R1\n"
+	             "TRACE = %g; LAND = %g; END = %g;          // the light starts; the wedge is set; all still\n",
+	        fps, fps, n, MARKW, MARKW / 2.0, WEDGEX, WEDGEY, s->trace, s->land, s->end);
+	return fclose(out) != 0;
 }
 
 int
@@ -1145,6 +1281,8 @@ main(int argc, char **argv)
 	int first = argc > 1 && !strcmp(argv[1], "--first"), frame = argc > 1 && !strcmp(argv[1], "--frame"), w, h, chapter = 0;
 	const char *kind = argc > 1 + (first || frame) ? argv[1 + (first || frame)] : "";
 
+	if (argc > 2 && !strcmp(argv[1], "--splash"))
+		return splash(argv[2], argc > 3 ? atoi(argv[3]) : 30);
 	if (!strcmp(kind, "tour") && !frame && !first) {
 		int x = argc > 2 && !strcmp(argv[2], "xfce");
 
