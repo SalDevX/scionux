@@ -17,7 +17,7 @@ A tiling session for Scionux on the MacBook, with its own hotkeys, themes and lo
 | `picker/` | The dwm session's theme and background pickers, an image carousel in C; its sizes are in `picker/config.h` |
 | `polkit/` | The dwm session's password dialog for administrator actions, in C, in place of polkit-gnome's; its sizes and text are in `polkit/config.h` |
 | `osd/` | The on-screen display for volume and brightness, in C, for both sessions; its sizes and glyphs are in `osd/config.h` |
-| `intro/` | The animated welcome at a user's first login: the logo drawn, then the desktop (Xfce) or the keys to try and a tour of everything here (dwm); `sxn-intro tour` plays it again |
+| `intro/` | The animated welcome at a user's first login: the logo drawn, then a tour of the desktop (Xfce), or the keys to try and a tour of everything here (dwm); `sxn-intro tour [xfce]` plays one again |
 | `tools/shots` | Takes the tour's pictures and the themes' previews: the real programs on invented data, in a headless session of their own |
 | `network/` | The bar's network panel, in C on NetworkManager (libnm); the bar's network button opens it through `sxn-panel network`. `sxn-network --demo` shows it with invented networks. Its sizes are in `network/config.h` |
 | `agents/` | The bar's agents panel, in C: each subscription's limits (several accounts per agent, with Use and Autoswitch), pay-as-you-go balances and spend, the week's tokens, the default agent, signing in (subscriptions through the browser, API keys saved in OpenCode), and starter tasks. `sxn-agent-usage` runs its usage collectors (`agents/collectors/`, MIT) into `~/.local/state/scionux/agents/usage/`; `accounts/account-state` is the account registry, behind `session/sxn-agent-account` |

@@ -30,8 +30,10 @@ double text(cairo_t *cr, const char *font, const char *s, double px, int weight,
             double x, double y, double maxw, int centred, const double c[3], double alpha);
 double keycap(cairo_t *cr, const char *s, double x, double y, double px, int down, double lit, double alpha, int draw);
 
-/* The tour (tour.c): chapters 1 to TOURPAGES, after the keys' tiles (0). */
-#define TOURPAGES 8
+/* The tour (tour.c): chapters 1 to tourpages(), after the welcome (0): dwm's
+ * keys' tiles or Xfce's greeting. */
+void tourbook(int xfce);                              /* which book: dwm's (0, the first) or Xfce's */
+int tourpages(void);
 extern int page;
 void turn(int to, double t);
 int touring(void);                                    /* a chapter shows, or one is sliding away */

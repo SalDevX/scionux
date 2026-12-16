@@ -2,18 +2,20 @@
  * sxn-intro: the animated welcome at a user's first login.
  *
  *   sxn-intro [--first] xfce    the logo is drawn, its wedge set, a greeting;
- *                               then the wedge opens onto the desktop
+ *                               Return goes on to Xfce's tour (tour.c), and
+ *                               any other key, or a while, opens the wedge
+ *                               onto the desktop
  *   sxn-intro [--first] dwm     the same logo, then the screen splits into
  *                               tiles as dwm's dwindle does, each with a key
- *                               to try; Return goes on to the tour (tour.c)
- *   sxn-intro tour [<chapter>]  the tour alone
+ *                               to try; Return goes on to the tour
+ *   sxn-intro tour [xfce] [<chapter>]   a tour alone, dwm's unless named
  *   --first                     once a user (a stamp in ~/.local/state/scionux),
  *                               and never in the live session
- *   sxn-intro --frame xfce|dwm|<chapter>[.<row>] <ms> <w>x<h> <out.png> [<ms the exit began>]
+ *   sxn-intro --frame xfce|dwm|[xfce:]<chapter>[.<row>] <ms> <w>x<h> <out.png> [<ms the exit began>]
  *                               one frame, without a display; a chapter's ms
  *                               count from when its row began
  *
- * Any key or click skips the Xfce one. A frame is drawn from the time alone,
+ * Before its greeting any key or click skips the Xfce one. A frame is drawn from the time alone,
  * in units of a 1280x800 stage scaled to the monitor, into an image of which
  * only the part that moves is drawn again and sent to the window.
  */
@@ -35,7 +37,7 @@
 #include "mark.h"
 
 
-enum { XFCE, DWM };       /* the tour is dwm's */
+enum { XFCE, DWM };
 
 /* When things happen, in seconds. */
 typedef struct {
@@ -43,7 +45,7 @@ typedef struct {
 	double word, tag, greet, end;     /* the name, the line under it, the greeting, the way out */
 } Times;
 static const Times times[] = {
-	[XFCE] = { 0.45, 1.95, 2.75, 3.20, 3.75, 4.75, 6.60, 9.20 },
+	[XFCE] = { 0.45, 1.95, 2.75, 3.20, 3.75, 4.75, 6.60, 26.0 },     /* it waits a while for the tour */
 	[DWM]  = { 0.60, 1.60, 2.15, 2.55, 0, 0, 4.60, 1e9 },
 };
 #define TILES    6
@@ -327,6 +329,25 @@ drawxfce(cairo_t *cr, double t, double out)
 
 		snprintf(hello, sizeof hello, name[0] ? "Welcome, %s" : "Welcome", name);
 		text(cr, sans, hello, 46, PANGO_WEIGHT_LIGHT, 0.005, 0, 72 + 18 * (1 - a), 0, 1, light, a);
+	}
+	/* what next: a tour, or the desktop */
+	a = dv_easeout(part(t, k->greet + 1.3, 0.9)) * letters;
+	if (a > 0) {
+		static const char *const caps[] = { "⏎", "Esc" }, *const says[] = { "A short tour", "The desktop" };
+		double w = 0, ty = 166 + 10 * (1 - a);
+		int tw;
+
+		for (i = 0; i < 2; i++) {
+			PangoLayout *l = dv_text(cr, sans, says[i], 64, PANGO_WEIGHT_NORMAL);
+
+			pango_layout_get_pixel_size(l, &tw, NULL);
+			g_object_unref(l);
+			w += keycap(cr, caps[i], 0, 0, 13, 0, 0, 1, 0) + 10 + tw * 16 / 64.0 + (i ? 0 : 44);
+		}
+		for (i = 0, x = -w / 2; i < 2; i++) {
+			x += keycap(cr, caps[i], x, ty, 13, 0, !i, a, 1) + 10;
+			x += text(cr, sans, says[i], 16, PANGO_WEIGHT_NORMAL, 0, x, ty + 4, 0, 0, light, (i ? 0.5 : 0.8) * a) + 44;
+		}
 	}
 }
 
@@ -634,11 +655,23 @@ drawopening(cairo_t *cr, double out)
 
 /* ---------------------------------------------------------------- frames */
 
+/* What comes before the tour: Xfce's greeting or dwm's tiles. */
+static void
+drawfirst(cairo_t *cr, double t, double out)
+{
+	if (which == XFCE)
+		drawxfce(cr, t, out);
+	else
+		drawdwm(cr, t);
+}
+
 /* The whole stage at t; out is how long ago the way out began, 0 before. */
 static void
 draw(cairo_t *cr, double t, double out)
 {
 	cairo_font_options_t *fo = cairo_font_options_create();
+	double p;
+	int from;
 
 	cairo_save(cr);
 	/* text is set large and scaled down: hinted, its edges were cut off */
@@ -653,26 +686,19 @@ draw(cairo_t *cr, double t, double out)
 	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 	cairo_translate(cr, W / 2.0, H / 2.0);
 	cairo_scale(cr, S, S);
-	if (which == XFCE) {
-		drawxfce(cr, t, out);
-		if (out > 0)
-			drawaperture(cr, out);
-	} else {
-		int from;
-		double p = turning(t, &from), w = W / S;
-
-		/* a chapter slides in from its side, as a workspace does */
-		if (p < 1) {
-			cairo_save(cr);
-			cairo_translate(cr, (page > from ? -1 : 1) * w * p, 0);
-			from ? drawpage(cr, from, t) : drawdwm(cr, t);
-			cairo_restore(cr);
-			cairo_translate(cr, (page > from ? 1 : -1) * w * (1 - p), 0);
-		}
-		page ? drawpage(cr, page, t) : drawdwm(cr, t);
-		if (out > 0)
-			drawopening(cr, out);
+	/* a chapter slides in from its side, as a workspace does */
+	if ((p = turning(t, &from)) < 1) {
+		cairo_save(cr);
+		cairo_translate(cr, (page > from ? -1 : 1) * W / S * p, 0);
+		from ? drawpage(cr, from, t) : drawfirst(cr, t, out);
+		cairo_restore(cr);
+		cairo_translate(cr, (page > from ? 1 : -1) * W / S * (1 - p), 0);
 	}
+	page ? drawpage(cr, page, t) : drawfirst(cr, t, out);
+	if (out > 0 && (page || which == DWM))
+		drawopening(cr, out);
+	else if (out > 0)
+		drawaperture(cr, out);
 	cairo_restore(cr);
 }
 
@@ -686,16 +712,16 @@ moving(double t, double out)
 
 	if (out > 0 || (which == DWM && t < times[DWM].greet + 2.5) || superdown || keydown >= 0)
 		return (cairo_rectangle_int_t){ 0, 0, W, H };
-	if (which == DWM && (turning(t, &i) < 1 || (touring() && !resting)))
+	if (turning(t, &i) < 1 || (touring() && !resting))
 		return (cairo_rectangle_int_t){ 0, 0, W, H };
 	for (i = 0; i < LEN(tried); i++)
 		if (tried[i] && t - tried[i] < 1)
 			return (cairo_rectangle_int_t){ 0, 0, W, H };
-	if (which == XFCE)
-		u = t < times[XFCE].land + 1.9 ? (DvRect){ -530, -400, 1060, 800 }   /* the light's reach */
-		                               : (DvRect){ -420, 55, 840, 130 };     /* the words */
-	else if (touring())
+	if (touring())
 		u = tourline();
+	else if (which == XFCE)
+		u = t < times[XFCE].land + 1.9 ? (DvRect){ -530, -400, 1060, 800 }   /* the light's reach */
+		                               : (DvRect){ -420, 55, 840, 160 };     /* the words */
 	else {
 		/* what the first three tiles act out, from the prompt down */
 		u = tileat(1, t);
@@ -846,8 +872,15 @@ onkey(XKeyEvent *e, int press, double t)
 
 	if (press && dv_xlevelkey(e))         /* the volume and the screen still listen */
 		return STAY;
-	if (which == XFCE)
-		return press && !IsModifierKey(sym) ? LEAVE : STAY;
+	if (which == XFCE && !touring()) {
+		if (!press || IsModifierKey(sym))
+			return STAY;
+		if (t > times[XFCE].greet && (sym == XK_Return || sym == XK_KP_Enter || sym == XK_Right)) {
+			turn(1, t);
+			return STAY;
+		}
+		return LEAVE;
+	}
 	if (touring())
 		return tourkey(e, sym, press, t);
 	if (sym == XK_Super_L || sym == XK_Super_R) {
@@ -908,9 +941,9 @@ static void
 run(int chapter)
 {
 	struct timespec start;
-	double t = 0, out = 0, began = 0, raised = 0, drawn = 0, next, now;
+	double t = 0, out = 0, began = 0, raised = 0, drawn = 0, next, now, touched = 0;
 	double cost, worst = 0, sum = 0, wait;
-	int all = 1, done = 0, frames = 0, restacked = 1, leave;
+	int all = 1, done = 0, frames = 0, restacked = 1, leave, toured = 0;
 	Pixmap none;
 	XColor black = { 0 };
 	XEvent ev;
@@ -937,9 +970,9 @@ run(int chapter)
 	clock_gettime(CLOCK_MONOTONIC, &start);
 	if (chapter)
 		turn(chapter, 0);
-	/* the Xfce one ends by itself, whatever happens; the other waits for a key */
-	if (which == XFCE)
-		alarm(30);
+	/* the Xfce one ends by itself unless the tour is taken; the other waits for a key */
+	if (which == XFCE && !chapter)
+		alarm(40);
 
 	while (!done) {
 		struct pollfd fd = { ConnectionNumber(dpy), POLLIN, 0 };
@@ -966,11 +999,12 @@ run(int chapter)
 			} else if (ev.type == KeyRelease)
 				onkey(&ev.xkey, 0, now);
 			else if (ev.type == KeyPress || (ev.type == ButtonPress && ev.xbutton.button <= 3)) {
+				touched = now;
 				if (ev.type == KeyPress)
 					leave = onkey(&ev.xkey, 1, now);
-				else if (which == DWM && page < TOURPAGES && !began) {
+				else if (page < tourpages() && !began && (which == DWM || page || now > times[XFCE].greet)) {
 					/* a click goes on too, the right button back */
-					if (now > splitat(TILES - 1))
+					if (which == XFCE || now > splitat(TILES - 1))
 						turn(page + (ev.xbutton.button == 3 ? -1 : 1), now);
 					leave = STAY;
 				} else
@@ -993,7 +1027,16 @@ run(int chapter)
 		}
 		if (grabbed != (DV_GRABKEYBOARD | DV_GRABPOINTER) && !began)
 			grab();
-		if (!began && now >= times[which].end)
+		if (touring() && !toured) {
+			toured = 1;
+			alarm(0);                        /* the tour is taken: it waits now */
+		}
+		if (!began && !toured && now >= times[which].end)
+			began = now;
+		/* Xfce's lock doesn't close it, as dwm's does, and can't take the
+		 * keyboard from it: a tour left alone gives way to the desktop
+		 * before the screensaver's five minutes */
+		if (!began && toured && which == XFCE && now - touched > 240)
 			began = now;
 		t = began ? began : now;
 		out = began ? now - began : 0;
@@ -1091,21 +1134,33 @@ static void
 usage(void)
 {
 	fprintf(stderr, "usage: sxn-intro [--first] xfce|dwm\n"
-	                "       sxn-intro tour [1-%d]\n"
-	                "       sxn-intro --frame xfce|dwm|<chapter>[.<row>] <ms> <w>x<h> <out.png> [<exit ms>]\n", TOURPAGES);
+	                "       sxn-intro tour [xfce] [<chapter>]\n"
+	                "       sxn-intro --frame xfce|dwm|[xfce:]<chapter>[.<row>] <ms> <w>x<h> <out.png> [<exit ms>]\n");
 	exit(2);
 }
 
 int
 main(int argc, char **argv)
 {
-	int first = argc > 1 && !strcmp(argv[1], "--first"), frame = argc > 1 && !strcmp(argv[1], "--frame"), w, h;
+	int first = argc > 1 && !strcmp(argv[1], "--first"), frame = argc > 1 && !strcmp(argv[1], "--frame"), w, h, chapter = 0;
 	const char *kind = argc > 1 + (first || frame) ? argv[1 + (first || frame)] : "";
 
-	if (!strcmp(kind, "dwm") || !strcmp(kind, "tour") || (frame && *kind >= '1' && *kind <= '9'))
+	if (!strcmp(kind, "tour") && !frame && !first) {
+		int x = argc > 2 && !strcmp(argv[2], "xfce");
+
+		which = x ? XFCE : DWM;
+		chapter = argc > 2 + x ? atoi(argv[2 + x]) : 1;
+	} else if (frame && !strncmp(kind, "xfce:", 5)) {     /* a chapter of Xfce's */
+		which = XFCE;
+		if (*(kind += 5) < '1' || *kind > '9')
+			usage();
+	} else if (!strcmp(kind, "dwm") || (frame && *kind >= '1' && *kind <= '9'))
 		which = DWM;
-	else if (strcmp(kind, "xfce"))
+	else if (!strcmp(kind, "xfce"))
+		which = XFCE;
+	else
 		usage();
+	tourbook(which == XFCE);
 	whoami();
 	if (frame) {
 		cairo_surface_t *s;
@@ -1142,7 +1197,7 @@ main(int argc, char **argv)
 		return 0;
 	if (which == DWM)
 		keys("copy");
-	run(strcmp(kind, "tour") ? 0 : argc > 2 ? atoi(argv[2]) : 1);
+	run(chapter);
 	if (openmap)
 		keys(NULL);
 	return 0;

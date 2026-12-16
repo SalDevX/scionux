@@ -1,8 +1,9 @@
 #!/bin/bash
 # The animated welcome (intro/sxn-intro), which plays by itself at a user's
 # first login. To see it again:
-#   sxn-intro dwm       the logo, then the keys to try
-#   sxn-intro xfce      the logo, the greeting, the desktop
+#   sxn-intro dwm       the logo, then the keys to try, and Return for the tour
+#   sxn-intro xfce      the logo, the greeting, and Return for Xfce's tour
+#   sxn-intro tour [xfce] [chapter]   a tour alone, dwm's unless named
 
 root="$(dirname "$(readlink -f "$0")")/.."
 exec "$root/intro/sxn-intro" "$@"

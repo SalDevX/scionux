@@ -1,12 +1,14 @@
 /*
- * sxn-intro's tour: chapters after the first keys, each a workspace of two
+ * sxn-intro's tour: chapters after the welcome, each a workspace of two
  * tiles: on the left what there is and its keys, on the right the thing
  * itself. A row at a time is acted out; the arrows turn the chapters and pick
- * rows, and a row's own keys pick it too.
+ * rows, and a row's own keys pick it too. There are two books of them: dwm's,
+ * after the first keys, and Xfce's, after its greeting.
  *
- * The pictures are the real programs on invented data (tools/shots): cards
- * at twice their size, whole screens 1600 wide for a desktop of 1280. The
- * windows chapter is drawn here.
+ * dwm's pictures are the real programs on invented data (tools/shots): cards
+ * at twice their size, whole screens 1600 wide for a desktop of 1280. Xfce's
+ * (xfce-*) are the installed system's desktop, 1680 by 1050, in a virtual
+ * machine with an invented user. The windows chapters are drawn here.
  */
 #include <math.h>
 #include <stdio.h>
@@ -27,7 +29,8 @@ enum { FOCUS, SWAP, RESIZE, LAYOUT, FLOAT, FULL,            /* windows */
        WHOLE, DOCK,                                         /* a whole screen; the dock up close */
        PANEL,                                               /* a panel under the bar */
        SWITCH, CONSOLE, ASK, DICTATE,                       /* agents */
-       THEMES, CARD, MAP };
+       THEMES, CARD, MAP,
+       SNAP, DOTS, DESK };                                  /* Xfce's windows */
 
 typedef struct {
 	int mods;
@@ -45,7 +48,7 @@ typedef struct {
 	Row rows[7];
 } Page;
 
-static const Page pages[TOURPAGES] = {
+static const Page dwmpages[] = {
 	{ "Windows", "Every window has a place, and the others make room. You never drag one to fit.", {
 		{ SUPER, XK_Right, XK_Left, "← →", NULL, "Move between them", "The bright edge is the window you're in",
 		  "Pointing at a window moves you there too.", FOCUS, NULL, 3.0 },
@@ -108,6 +111,127 @@ static const Page pages[TOURPAGES] = {
 	} },
 };
 
+/* Xfce's keys are the ones its settings bind (the ISO's skel); a Mac's F keys
+ * are its media keys unless Fn is held, so none are taught but F3, which is
+ * the Mission Control key there. */
+static const Page xfcepages[] = {
+	{ "The panel", "Everything starts at the top: the menu, the app you're in, and the time.", {
+		{ 0, 0, 0, NULL, "\U000f003b", "The Scionux menu", "Every app, a click away", "Click the mark at the top left.", WHOLE, "xfce-menu", 3.4 },
+		{ 0, 0, 0, NULL, "\U000f0349", "Search", "Type a few letters", "The menu searches as you type, and Return opens the first.", WHOLE, "xfce-search", 3.2 },
+		{ 0, 0, 0, NULL, "\U000f035c", "The app's own menu", "File, Edit and View, up top",
+		  "The window in front keeps its menu in the panel, beside the mark.", WHOLE, "xfce-appmenu", 4.2 },
+		{ 0, 0, 0, NULL, "\U000f00ed", "Calendar", "Click the clock for the month", NULL, WHOLE, "xfce-calendar", 3.8 },
+		{ CTRL | ALT, XK_l, 0, "L", NULL, "Lock, sleep, leave", "The button at the far right",
+		  "Lock, suspend, restart or log out. These keys lock the screen at once.", WHOLE, "xfce-actions", 4.0 },
+	} },
+	{ "Windows", "They stay where you put them. Drag one to an edge and it takes half the screen.", {
+		{ ALT, XK_Tab, 0, "Tab", NULL, "Switch windows", "Hold the first key and tap Tab", "Each tap goes one window further; let go to land there.", WHOLE, "xfce-switch", 3.4 },
+		{ 0, 0, 0, NULL, "\U000f01be", "Drag to an edge", "Half the screen, or a quarter", "Drag a window by its title to a side, or into a corner.", SNAP, NULL, 5.2 },
+		{ 0, 0, 0, NULL, "\U000f01d8", "The three dots", "Fill the screen, hide, close",
+		  "At the right of every title. A double click on the title fills the screen too.", DOTS, NULL, 5.6 },
+		{ CTRL | ALT, XK_d, 0, "D", NULL, "Show the desktop", "Every window out of the way", "The same keys bring them back.", DESK, NULL, 3.4 },
+	} },
+	{ "Workspaces", "Four desks. Keep the browser on one and your work on another.", {
+		{ CTRL | ALT, XK_Right, XK_Left, "← →", NULL, "Next and previous", "A desk for each thing you're doing", "A note says which one you're on.", GO, NULL, 3.2 },
+		{ 0, 0, 0, NULL, "\U000f07f8", "On the trackpad", "Or use your fingers",
+		  "Four sideways change desk, four up open Mission Control, four down show the desktop.", SWIPE, NULL, 4.4 },
+	} },
+	{ "Mission Control", "Every window and every desk at once, and any app a few letters away.", {
+		{ 0, XK_F3, XF86XK_LaunchA, "F3", NULL, "Open it", "Every window, side by side",
+		  "Or four fingers up. Click a window to go to it; Escape goes back.", MISSION, "xfce-mc", 3.6 },
+		{ 0, 0, 0, NULL, "\U000f0208", "Rest on a window", "It comes forward, the rest blurs",
+		  "Click it to go there, or swipe two fingers sideways to the next one.", MISSION, "xfce-mc-preview", 3.8 },
+		{ 0, 0, 0, NULL, "\U000f005d", "The top edge", "Your desks slide in",
+		  "Rest on one to go to it, or drag a window onto one to move it there.", MISSION, "xfce-mc-top", 3.8 },
+		{ 0, 0, 0, NULL, "\U000f0045", "The bottom edge", "Your favourite apps", "Click one to open it.", MISSION, "xfce-mc-bottom", 3.4 },
+		{ 0, 0, 0, NULL, "\U000f0349", "Type to find", "Any app, a few letters away", "Return opens the one that's lit.", MISSION, "xfce-mc-search", 3.4 },
+		{ CTRL, XK_a, 0, "A", NULL, "All the apps", "Every app, by kind", "Control and W go back to the windows.", MISSION, "xfce-mc-apps", 3.4 },
+	} },
+	{ "Apps and the dock", "Three ways to open something, whichever your hands are nearest to.", {
+		{ 0, 0, 0, NULL, "\U000f10a9", "The dock", "Your apps, at the bottom edge",
+		  "It steps aside when a window needs the room, and comes back when you point at it.", DOCK, "xfce-desktop", 4.4 },
+		{ SUPER, XK_r, 0, "R", NULL, "The app finder", "Type a few letters, press Return", "The quickest way to anything that's installed.", WHOLE, "xfce-finder", 3.8 },
+		{ CTRL | ALT, XK_t, 0, "T", NULL, "A terminal", "Ready when you are", NULL, CONSOLE, "shell", 3.6 },
+	} },
+	{ "Make it yours", "The look, the panel, the keys: everything is in one window.", {
+		{ 0, 0, 0, NULL, "\U000f0493", "Settings", "Everything in one place",
+		  "Appearance, the panel, the keyboard and the displays, from the menu or its gear.", WHOLE, "xfce-settings", 3.8 },
+		{ 0, 0, 0, NULL, "\U000f0342", "Two more desktops", "Scionux DWM and DWL",
+		  "Pick one from the menu at the top right of the login screen. This one stays as it is.", WHOLE, "xfce-sessions", 4.2 },
+	} },
+};
+
+/* Whole screens shown closer about a point (its share of the width and the
+ * height), so what's small in them can be read. */
+static const struct { const char *pic; double x, y, k; } zooms[] = {
+	{ "xfce-appmenu", 0, 0, 2.4 }, { "xfce-calendar", 1, 0, 2.6 }, { "xfce-actions", 1, 0, 2.6 },
+	{ "xfce-finder", 0.518, 0.57, 2.5 }, { "xfce-settings", 0.5, 0.45, 1.5 }, { "xfce-sessions", 1, 0, 2.4 },
+};
+
+/* Pictures that come in over another than the desktop in use: Mission
+ * Control's, over its windows. */
+static const struct { const char *pic, *over; } overs[] = {
+	{ "xfce-mc-preview", "xfce-mc" }, { "xfce-mc-top", "xfce-mc" }, { "xfce-mc-bottom", "xfce-mc" },
+	{ "xfce-mc-search", "xfce-mc" }, { "xfce-mc-apps", "xfce-mc" },
+};
+
+/* Rows left out where a file isn't: the other desktops, when they aren't installed. */
+static const struct { const char *pic, *needs; } needs[] = {
+	{ "xfce-sessions", "/usr/share/xsessions/sxn-dwm.desktop" },
+};
+
+/* whether the row can be done here */
+static int
+possible(const Row *w)
+{
+	int i;
+
+	for (i = 0; i < LEN(needs); i++)
+		if (w->pic && !strcmp(w->pic, needs[i].pic) && access(needs[i].needs, F_OK))
+			return 0;
+	return 1;
+}
+
+/* A book of chapters, and what its acts are drawn on. */
+typedef struct {
+	const Page *pages;
+	int n;
+	const char *desk, *busy, *overview;  /* the desktop bare, in use, and all of it at once */
+	double deskw, bar;                    /* the desktop's width in its pictures' pixels, and its bar's height */
+	int fingers;                          /* how many fingers change workspace */
+	double dock;                          /* how much closer the dock is shown */
+} Book;
+
+static Page xfce[LEN(xfcepages)];         /* Xfce's, without the rows this system can't do */
+static const Book books[] = {
+	{ dwmpages, LEN(dwmpages), "desktop", "tiled", "mission", 1280, 28, 3, 2.5 },
+	{ xfce, LEN(xfcepages), "xfce-desktop", "xfce-busy", "xfce-mc", 1680, 27, 4, 1.5 },
+};
+static const Book *book = &books[0];
+
+void
+tourbook(int isxfce)
+{
+	int i, j, k;
+
+	book = &books[!!isxfce];
+	if (!isxfce)
+		return;
+	for (i = 0; i < LEN(xfcepages); i++) {
+		xfce[i] = xfcepages[i];
+		memset(xfce[i].rows, 0, sizeof xfce[i].rows);
+		for (j = k = 0; j < LEN(xfcepages[i].rows) && xfcepages[i].rows[j].label; j++)
+			if (possible(&xfcepages[i].rows[j]))
+				xfce[i].rows[k++] = xfcepages[i].rows[j];
+	}
+}
+
+int
+tourpages(void)
+{
+	return book->n;
+}
+
 int page;
 static int from, row;
 static double turned = -10, rowat, held = -10;     /* when the page turned, the row began, a row was picked */
@@ -118,7 +242,7 @@ nrows(int n)
 {
 	int i;
 
-	for (i = 0; i < LEN(pages[0].rows) && pages[n - 1].rows[i].label; i++)
+	for (i = 0; i < LEN(book->pages[0].rows) && book->pages[n - 1].rows[i].label; i++)
 		;
 	return i;
 }
@@ -238,13 +362,19 @@ readone(int n)
 {
 	int i, before = npics;
 
-	if (n < 1 || n > TOURPAGES)
+	if (n < 1 || n > book->n)
 		return 0;
-	pic("desktop");
-	if (npics == before && n == 2)
-		pic("tiled");
+	pic(book->desk);
 	for (i = 0; i < nrows(n) && npics == before; i++) {
-		const Row *r = &pages[n - 1].rows[i];
+		int a = book->pages[n - 1].rows[i].act;
+
+		if (a == GO || a == CARRY || a == SWIPE || a == MISSION)
+			pic(book->busy);
+		if (npics == before && a == SWIPE)
+			pic(book->overview);
+	}
+	for (i = 0; i < nrows(n) && npics == before; i++) {
+		const Row *r = &book->pages[n - 1].rows[i];
 
 		if (r->act == THEMES) {
 			int j;
@@ -269,7 +399,7 @@ readone(int n)
 void
 tourahead(void)
 {
-	if (!readone(page) && page < TOURPAGES)
+	if (!readone(page) && page < book->n)
 		readone(page + 1);
 }
 
@@ -345,6 +475,24 @@ desk3(DvRect d, double m, Box *b)
 	b[2] = (Box){ x + mw + g, y + hh + g, w - mw - g, hh, 0 };
 }
 
+/* the pointer, its tip at x, y */
+static void
+pointer(cairo_t *cr, double x, double y, double alpha)
+{
+	if (alpha <= 0)
+		return;
+	cairo_move_to(cr, x, y);
+	cairo_line_to(cr, x, y + 17);
+	cairo_line_to(cr, x + 4.4, y + 13);
+	cairo_line_to(cr, x + 12, y + 12.4);
+	cairo_close_path(cr);
+	dv_rgba(cr, light, alpha);
+	cairo_fill_preserve(cr);
+	cairo_set_source_rgba(cr, 0, 0, 0, alpha);
+	cairo_set_line_width(cr, 1);
+	cairo_stroke(cr);
+}
+
 /* how far a move begun at `at` has come */
 static double
 moved(double t, double at)
@@ -363,7 +511,7 @@ desktop(cairo_t *cr, DvRect d, int act, double t)
 	cairo_save(cr);
 	dv_roundrect(cr, d.x, d.y, d.w, d.h, 10);
 	cairo_clip(cr);
-	drawpic(cr, pic("desktop"), d.x, d.y, d.w, d.h, 0, 1);
+	drawpic(cr, pic(book->desk), d.x, d.y, d.w, d.h, 0, 1);
 	if (act == RESIZE)
 		for (i = 0; i < 3; i++)
 			m += 0.055 * moved(t, 0.5 + i * 0.3) - 0.055 * moved(t, 2.1 + i * 0.25);
@@ -416,20 +564,225 @@ desktop(cairo_t *cr, DvRect d, int act, double t)
 			}
 	for (i = 0; i < 3; i++)
 		window(cr, order[i], b[order[i]], order[i] == focus);
-	if (act == FLOAT && t > 1.3 && t < 2.6) {         /* the pointer that drags it */
-		double x = b[2].x + b[2].w * 0.5, y = b[2].y + 20;
+	if (act == FLOAT && t > 1.3 && t < 2.6)           /* the pointer that drags it */
+		pointer(cr, b[2].x + b[2].w * 0.5, b[2].y + 20, 1);
+	cairo_restore(cr);
+}
 
-		cairo_move_to(cr, x, y);
-		cairo_line_to(cr, x, y + 17);
-		cairo_line_to(cr, x + 4.4, y + 13);
-		cairo_line_to(cr, x + 12, y + 12.4);
-		cairo_close_path(cr);
-		dv_rgba(cr, light, 1);
-		cairo_fill_preserve(cr);
-		cairo_set_source_rgb(cr, 0, 0, 0);
-		cairo_set_line_width(cr, 1);
-		cairo_stroke(cr);
+/* ---------------------------------------------------- Xfce's small desktop */
+
+/* An Xfce window: a light title with its three dots at the right (hide,
+ * fill, close), bar units tall, 0 for none; 0 files, 1 a terminal, 2 a picture. */
+static void
+xwindow(cairo_t *cr, int kind, Box b, int focused, double bar, double alpha)
+{
+	static const double dots[3][3] = { { 0.97, 0.77, 0.25 }, { 0.24, 0.76, 0.32 }, { 1.00, 0.37, 0.34 } };
+	double r = bar ? 7 : 0, side, x, y;
+	cairo_pattern_t *p;
+	int i, j;
+
+	if (b.w < 8 || b.h < 8 || alpha <= 0)
+		return;
+	for (i = 4; i > 0 && bar; i--) {
+		dv_roundrect(cr, b.x - i * 2, b.y - i * 2 + 5, b.w + i * 4, b.h + i * 4, r + i * 2);
+		cairo_set_source_rgba(cr, 0, 0, 0, 0.06 * alpha);
+		cairo_fill(cr);
 	}
+	cairo_save(cr);
+	dv_roundrect(cr, b.x, b.y, b.w, b.h, r);
+	cairo_clip(cr);
+	cairo_push_group(cr);
+	if (kind == 1)
+		cairo_set_source_rgb(cr, 0.102, 0.106, 0.149);
+	else
+		cairo_set_source_rgb(cr, 0.975, 0.975, 0.978);
+	cairo_paint(cr);
+	y = b.y + bar;
+	if (kind == 0) {
+		/* the places down the side, the files as a grid */
+		side = MIN(110, b.w * 0.26);
+		cairo_rectangle(cr, b.x, y, side, b.h);
+		cairo_set_source_rgb(cr, 0.935, 0.937, 0.945);
+		cairo_fill(cr);
+		for (i = 0; i < 9 && y + 16 + i * 15 < b.y + b.h - 8; i++) {
+			if (i == 4) {
+				cairo_rectangle(cr, b.x, y + 10 + i * 15, side, 13);
+				dv_rgba(cr, blue, 1);
+				cairo_fill(cr);
+			}
+			dv_box(cr, (DvRect){ b.x + 12, y + 14 + i * 15, 6, 6 }, 1.5, i == 4 ? light : ground, i == 4 ? 1 : 0.45, 0);
+			dv_box(cr, (DvRect){ b.x + 24, y + 15 + i * 15, side * (0.35 + 0.3 * noise(i + 500)), 4 }, 2,
+			       i == 4 ? light : ground, i == 4 ? 0.95 : 0.35, 0);
+		}
+		for (j = 0; b.y + bar + 14 + j * 40 < b.y + b.h - 8; j++)
+			for (i = 0, x = b.x + side + 14; x + 30 < b.x + b.w - 8; i++, x += 92) {
+				static const double tints[][3] = { { 0.55, 0.20, 0.35 }, { 0.20, 0.32, 0.55 }, { 0.85, 0.48, 0.30 }, { 0.18, 0.45, 0.52 }, { 0.40, 0.30, 0.62 } };
+				const double *c = tints[(int)(4.99 * noise(i * 7 + j * 13 + 41))];
+
+				dv_box(cr, (DvRect){ x, b.y + bar + 14 + j * 40, 30, 22 }, 2, c, 1, 0);
+				dv_box(cr, (DvRect){ x + 36, b.y + bar + 17 + j * 40, 34 + 16 * noise(i + j * 5 + 600), 4 }, 2, ground, 0.55, 0);
+				dv_box(cr, (DvRect){ x + 36, b.y + bar + 26 + j * 40, 22 + 20 * noise(i + j * 5 + 700), 4 }, 2, ground, 0.3, 0);
+			}
+	} else if (kind == 1) {
+		for (i = 0, y = b.y + bar + 14; y < b.y + b.h - 10 && i < 30; y += 15, i++) {
+			dv_box(cr, (DvRect){ b.x + 14, y, 18, 6 }, 3, blue, 0.9, 0);
+			dv_box(cr, (DvRect){ b.x + 40, y, 50 + 150 * noise(i + 70), 6 }, 3, light, 0.45, 0);
+		}
+	} else {
+		/* a canyon's light, as the picture in the viewer */
+		double top = y + 22, h = b.y + b.h - 16 - top;
+
+		cairo_rectangle(cr, b.x, y, b.w, 22);
+		cairo_set_source_rgb(cr, 0.95, 0.95, 0.955);
+		cairo_fill(cr);
+		p = cairo_pattern_create_linear(b.x, top, b.x + b.w * 0.6, top + h);
+		cairo_pattern_add_color_stop_rgb(p, 0, 0.30, 0.18, 0.30);
+		cairo_pattern_add_color_stop_rgb(p, 0.45, 0.82, 0.45, 0.28);
+		cairo_pattern_add_color_stop_rgb(p, 0.6, 0.40, 0.72, 0.80);
+		cairo_pattern_add_color_stop_rgb(p, 1, 0.42, 0.22, 0.30);
+		cairo_rectangle(cr, b.x + 10, top, b.w - 20, MAX(0, h));
+		cairo_set_source(cr, p);
+		cairo_fill(cr);
+		cairo_pattern_destroy(p);
+	}
+	if (bar) {
+		cairo_rectangle(cr, b.x, b.y, b.w, bar);
+		cairo_set_source_rgb(cr, focused ? 0.925 : 0.955, focused ? 0.925 : 0.955, focused ? 0.93 : 0.96);
+		cairo_fill(cr);
+		for (i = 0; i < 3; i++) {
+			cairo_arc(cr, b.x + b.w - bar * (0.62 + 0.72 * (2 - i)), b.y + bar / 2, bar * 0.24, 0, 2 * M_PI);
+			if (focused)
+				dv_rgba(cr, dots[i], 1);
+			else
+				cairo_set_source_rgb(cr, 0.80, 0.80, 0.81);
+			cairo_fill(cr);
+		}
+	}
+	cairo_pop_group_to_source(cr);
+	cairo_paint_with_alpha(cr, alpha);
+	cairo_restore(cr);
+}
+
+/* where a window's dot i is: 0 hide, 1 fill, 2 close */
+static void
+xdot(Box b, double bar, int i, double *x, double *y)
+{
+	*x = b.x + b.w - bar * (0.62 + 0.72 * (2 - i));
+	*y = b.y + bar / 2;
+}
+
+/* a click where the pointer is: a ring that grows and fades */
+static void
+clicked(cairo_t *cr, double x, double y, double since)
+{
+	double p = part(since, 0, 0.35);
+
+	if (since < 0 || p >= 1)
+		return;
+	cairo_arc(cr, x, y, lerp(3, 15, dv_easeout(p)), 0, 2 * M_PI);
+	dv_rgba(cr, pale, 0.9 * (1 - p));
+	cairo_set_line_width(cr, 2);
+	cairo_stroke(cr);
+}
+
+static Box
+mixd(Box a, Box b, double p)
+{
+	Box m = mix(a, b, p);
+
+	m.top = a.top;
+	return m;
+}
+
+/* The Xfce desktop doing what the row says; t since the row began. */
+static void
+xdesktop(cairo_t *cr, DvRect d, int act, double t)
+{
+	double s = d.w / book->deskw, bar = 34 * s, top = d.y + book->bar * s, h = d.y + d.h - top;
+	double px = 0, py = 0, e, k, x, y;
+	int pointed = 1;                     /* the pointer shows */
+	Box files = { d.x + d.w * 0.08, top + h * 0.09, d.w * 0.50, h * 0.56, 0 };
+	Box shown = { d.x + d.w * 0.44, top + h * 0.30, d.w * 0.48, h * 0.54, 0 };
+	Box dock = { d.x + d.w * 0.5 - 6, d.y + d.h * 0.981 - 4, 12, 8, 0 };
+	Box left = { d.x, top, d.w / 2, h, 0 }, corner = { d.x + d.w / 2, top, d.w / 2, h / 2, 0 };
+	Box whole = { d.x, top, d.w, h, 0 }, a, b;
+
+	cairo_save(cr);
+	dv_roundrect(cr, d.x, d.y, d.w, d.h, 10);
+	cairo_clip(cr);
+	drawpic(cr, pic(book->desk), d.x, d.y, d.w, d.h, 0, 1);
+	switch (act) {
+	case SNAP:
+		/* the files by their title to the left edge, then the picture to the top right corner */
+		e = inout(part(t, 0.5, 1.0));
+		a = files;
+		a.x = lerp(files.x, d.x - files.w * 0.4 + 4, e);
+		a.y = lerp(files.y, top + h * 0.2, e);
+		pointed = (t > 0.3 && t < 1.7) || (t > 2.2 && t < 3.6);
+		if (t < 2) {
+			px = a.x + files.w * 0.4;
+			py = a.y + bar / 2;
+		}
+		a = mixd(a, left, moved(t, 1.55));
+		e = inout(part(t, 2.4, 1.0));
+		b = shown;
+		b.x = lerp(shown.x, d.x + d.w - shown.w * 0.55 - 4, e);
+		b.y = lerp(shown.y, top + 2, e);
+		if (t >= 2) {
+			px = b.x + shown.w * 0.55;
+			py = b.y + bar / 2;
+		}
+		b = mixd(b, corner, moved(t, 3.45));
+		xwindow(cr, 0, a, t < 2.2, bar, 1);
+		xwindow(cr, 2, b, t >= 2.2, bar, 1);
+		break;
+	case DOTS:
+		/* fill and back with the green dot, then hide with the yellow and back from the dock */
+		a = (Box){ d.x + d.w * 0.18, top + h * 0.14, d.w * 0.62, h * 0.62, 0 };
+		e = moved(t, 1.15) - moved(t, 2.75);
+		b = mixd(a, whole, e);
+		k = inout(part(t, 3.75, 0.45)) - inout(part(t, 4.85, 0.45));
+		b = mixd(b, dock, k);
+		xwindow(cr, 2, b, 1, bar * (1 - k), 1 - k * k);
+		if (t < 2.45) {                   /* to the green dot */
+			xdot(a, bar, 1, &x, &y);
+			px = lerp(d.x + d.w * 0.55, x, inout(part(t, 0.3, 0.6)));
+			py = lerp(d.y + d.h * 0.62, y, inout(part(t, 0.3, 0.6)));
+			if (t > 1.15)
+				xdot(b, bar, 1, &px, &py);
+			clicked(cr, px, py, t - 1.0);
+		} else if (t < 3.2) {             /* the green again, on the whole screen's title */
+			xdot(whole, bar, 1, &x, &y);
+			px = x;
+			py = y;
+			if (t > 2.75)
+				xdot(b, bar, 1, &px, &py);
+			clicked(cr, px, py, t - 2.6);
+		} else if (t < 4.3) {             /* to the yellow */
+			xdot(a, bar, 0, &x, &y);
+			e = inout(part(t, 3.2, 0.4));
+			xdot(a, bar, 1, &px, &py);
+			px = lerp(px, x, e);
+			py = lerp(py, y, e);
+			clicked(cr, px, py, t - 3.6);
+		} else {                          /* to the dock, and it comes back */
+			xdot(a, bar, 0, &x, &y);
+			e = inout(part(t, 4.3, 0.4));
+			px = lerp(x, dock.x + 6, e);
+			py = lerp(y, dock.y + 2, e);
+			clicked(cr, px, py, t - 4.75);
+		}
+		break;
+	case DESK:
+		/* both out of the way, into the dock, and back */
+		pointed = 0;
+		k = inout(part(t, 0.7, 0.5)) - inout(part(t, 2.2, 0.5));
+		xwindow(cr, 0, mixd(files, dock, k), 0, bar * (1 - k), 1 - k * k);
+		xwindow(cr, 2, mixd(shown, dock, k), 1, bar * (1 - k), 1 - k * k);
+		break;
+	}
+	if (pointed)
+		pointer(cr, px, py, 1);
 	cairo_restore(cr);
 }
 
@@ -564,8 +917,8 @@ backdrop(cairo_t *cr, DvRect r, double dim)
 	double w = MAX(r.w, r.h * 1.6), h = w / 1.6;
 	cairo_pattern_t *p;
 
-	drawpic(cr, pic("desktop"), r.x + r.w - w, r.y, w, h, 0, 1);
-	cairo_rectangle(cr, r.x, r.y + 28 * w / 1280, r.w, r.h);
+	drawpic(cr, pic(book->desk), r.x + r.w - w, r.y, w, h, 0, 1);
+	cairo_rectangle(cr, r.x, r.y + book->bar * w / book->deskw, r.w, r.h);
 	cairo_set_source_rgba(cr, ground[0], ground[1], ground[2], dim);
 	cairo_fill(cr);
 	/* darker towards the bottom, where the words go */
@@ -576,7 +929,46 @@ backdrop(cairo_t *cr, DvRect r, double dim)
 	cairo_set_source(cr, p);
 	cairo_fill(cr);
 	cairo_pattern_destroy(p);
-	return w / 1280;             /* the size of things on it */
+	return w / book->deskw;      /* the size of things on it */
+}
+
+/* which of zooms[] the row's picture is, or -1 */
+static int
+zoomof(const Row *w)
+{
+	int i;
+
+	for (i = 0; w->pic && i < LEN(zooms); i++)
+		if (!strcmp(w->pic, zooms[i].pic))
+			return i;
+	return -1;
+}
+
+/* p over d, k times as large about zx, zy (its share of the width and
+ * height), which stays where it is; the view stays inside the picture.
+ * Quicker and coarser while it moves. */
+static void
+closer(cairo_t *cr, DvRect d, Pic *p, double zx, double zy, double k, int moving, double alpha)
+{
+	double cx, cy;
+
+	if (!p || alpha <= 0)
+		return;
+	if (k <= 1) {
+		drawpic(cr, p, d.x, d.y, d.w, d.h, 10, alpha);
+		return;
+	}
+	cx = MIN(MAX(lerp(0.5, zx, 1 - 1 / k), 0.5 / k), 1 - 0.5 / k);
+	cy = MIN(MAX(lerp(0.5, zy, 1 - 1 / k), 0.5 / k), 1 - 0.5 / k);
+	cairo_save(cr);
+	dv_roundrect(cr, d.x + 0.4, d.y + 0.4, d.w - 0.8, d.h - 0.8, 10);
+	cairo_clip(cr);
+	cairo_translate(cr, d.x + d.w / 2, d.y + d.h / 2);
+	cairo_scale(cr, k * d.w / p->w, k * d.h / p->h);
+	cairo_set_source_surface(cr, p->src, -cx * p->w, -cy * p->h);
+	cairo_pattern_set_filter(cairo_get_source(cr), moving ? CAIRO_FILTER_BILINEAR : CAIRO_FILTER_GOOD);
+	cairo_paint_with_alpha(cr, alpha);
+	cairo_restore(cr);
 }
 
 static void
@@ -592,14 +984,18 @@ drawrow(cairo_t *cr, DvRect r, const Row *w, double t)
 		desktop(cr, d, w->act, t);
 		framed(cr, d, 1);
 		break;
+	case SNAP: case DOTS: case DESK:
+		xdesktop(cr, d, w->act, t);
+		framed(cr, d, 1);
+		break;
 	case GO:
 		e = inout(part(t, 0.7, 0.55)) - inout(part(t, 2.2, 0.55));
-		slide(cr, d, "tiled", "desktop", e);
+		slide(cr, d, book->busy, book->desk, e);
 		framed(cr, d, 1);
 		break;
 	case CARRY:
-		slide(cr, d, "tiled", "desktop", inout(part(t, 0.8, 0.6)));
-		if ((p = pic("tiled"))) {
+		slide(cr, d, book->busy, book->desk, inout(part(t, 0.8, 0.6)));
+		if ((p = pic(book->busy))) {
 			/* the window at the top right, which doesn't move */
 			DvRect c = { d.x + d.w * 0.505, d.y + d.h * 0.055, d.w * 0.49, d.h * 0.467 };
 
@@ -617,31 +1013,38 @@ drawrow(cairo_t *cr, DvRect r, const Row *w, double t)
 		break;
 	case SWIPE:
 		e = inout(part(t, 0.45, 0.6)) - inout(part(t, 1.75, 0.6));
-		slide(cr, d, "tiled", "desktop", e);
-		drawpic(cr, pic("mission"), d.x, d.y, d.w, d.h, 10, dv_easeout(part(t, 3.1, 0.4)));
+		slide(cr, d, book->busy, book->desk, e);
+		drawpic(cr, pic(book->overview), d.x, d.y, d.w, d.h, 10, dv_easeout(part(t, 3.1, 0.4)));
 		framed(cr, d, 1);
 		if (t < 1.4)
-			trackpad(cr, d.x + d.w / 2, d.y + d.h - 90, 3, -90, 0, part(t, 0.25, 0.9), a);
+			trackpad(cr, d.x + d.w / 2, d.y + d.h - 90, book->fingers, -90, 0, part(t, 0.25, 0.9), a);
 		else if (t < 2.75)
-			trackpad(cr, d.x + d.w / 2, d.y + d.h - 90, 3, 90, 0, part(t, 1.55, 0.9), 1);
+			trackpad(cr, d.x + d.w / 2, d.y + d.h - 90, book->fingers, 90, 0, part(t, 1.55, 0.9), 1);
 		else
 			trackpad(cr, d.x + d.w / 2, d.y + d.h - 90, 4, 0, -60, part(t, 2.8, 0.8), 1 - part(t, 3.5, 0.3));
 		break;
 	case MISSION:
-		drawpic(cr, pic("tiled"), d.x, d.y, d.w, d.h, 10, 1);
-		drawpic(cr, pic("mission"), d.x, d.y, d.w, d.h, 10, dv_easeout(part(t, 0.7, 0.45)));
+		for (i = 0; i < LEN(overs); i++)
+			if (!strcmp(w->pic, overs[i].pic))
+				break;
+		drawpic(cr, pic(i < LEN(overs) ? overs[i].over : book->busy), d.x, d.y, d.w, d.h, 10, 1);
+		drawpic(cr, pic(w->pic), d.x, d.y, d.w, d.h, 10, dv_easeout(part(t, 0.7, 0.45)));
 		framed(cr, d, 1);
 		break;
 	case WHOLE:
-		drawpic(cr, pic("desktop"), d.x, d.y, d.w, d.h, 10, 1);
-		drawpic(cr, pic(w->pic), d.x, d.y, d.w, d.h, 10, dv_easeout(part(t, 0.35, 0.35)));
+		drawpic(cr, pic(book->desk), d.x, d.y, d.w, d.h, 10, 1);
+		e = inout(part(t, 1.1, 1.0));
+		if ((i = zoomof(w)) >= 0)
+			closer(cr, d, pic(w->pic), zooms[i].x, zooms[i].y, lerp(1, zooms[i].k, e), e > 0 && e < 1, dv_easeout(part(t, 0.35, 0.35)));
+		else
+			drawpic(cr, pic(w->pic), d.x, d.y, d.w, d.h, 10, dv_easeout(part(t, 0.35, 0.35)));
 		framed(cr, d, 1);
 		break;
 	case DOCK:
 		/* closer to the dock, and back */
 		e = inout(part(t, 0.5, 1.0));
-		if ((p = pic("desktop"))) {
-			k = lerp(1, 2.5, e);
+		if ((p = pic(book->desk))) {
+			k = lerp(1, book->dock, e);
 			cairo_save(cr);
 			dv_roundrect(cr, d.x, d.y, d.w, d.h, 10);
 			cairo_clip(cr);
@@ -693,8 +1096,12 @@ drawrow(cairo_t *cr, DvRect r, const Row *w, double t)
 			cairo_restore(cr);
 		} else {
 			e = dv_easeout(part(t, 0.4, 0.4));
-			terminal(cr, (DvRect){ r.x + 60 + r.w * 0.04 * (1 - e), r.y + 90, (r.w - 120) * lerp(0.92, 1, e), 360 }, "claude",
-			         "Ready in ~/Projects\n\nWhat are we building?", t - 0.8, e);
+			if (!strcmp(w->pic, "shell"))
+				terminal(cr, (DvRect){ r.x + 60 + r.w * 0.04 * (1 - e), r.y + 90, (r.w - 120) * lerp(0.92, 1, e), 360 }, "ls",
+				         "Desktop    Documents  Downloads  Music\nPictures   Projects   Public     Videos", t - 0.8, e);
+			else
+				terminal(cr, (DvRect){ r.x + 60 + r.w * 0.04 * (1 - e), r.y + 90, (r.w - 120) * lerp(0.92, 1, e), 360 }, "claude",
+				         "Ready in ~/Projects\n\nWhat are we building?", t - 0.8, e);
 		}
 		break;
 	case ASK:
@@ -735,7 +1142,7 @@ drawrow(cairo_t *cr, DvRect r, const Row *w, double t)
 		int n = (int)((t - 1.8) / 1.12) % LEN(shown);
 
 		if (t < 2.4) {
-			drawpic(cr, pic("desktop"), d.x, d.y, d.w, d.h, 10, a);
+			drawpic(cr, pic(book->desk), d.x, d.y, d.w, d.h, 10, a);
 			drawpic(cr, pic(w->pic), d.x, d.y, d.w, d.h, 10, dv_easeout(part(t, 0.3, 0.35)));
 		}
 		if (t < 1.8) {
@@ -807,7 +1214,7 @@ drawrow(cairo_t *cr, DvRect r, const Row *w, double t)
 		}
 		break;
 	}
-	if (w->act <= DOCK || w->act == THEMES)
+	if (w->act <= DOCK || w->act == THEMES || w->act >= SNAP)
 		words(cr, r, w, t, d.y + d.h + 26, 0);
 	else if (w->act == MAP)
 		words(cr, r, w, t, r.y + r.h - 118, 0);
@@ -847,12 +1254,14 @@ drawkeys(cairo_t *cr, const Row *w, double x, double y, int lit, int isdown, dou
 void
 drawpage(cairo_t *cr, int n, double t)
 {
-	const Page *p = &pages[n - 1];
+	const Page *p = &book->pages[n - 1];
 	const int now = n == page;
 	double since = t - turned, y, a, at = now ? t - rowat : 60, step;
 	DvRect l, r, h;
-	int i, count = nrows(n), cur = now ? row : count - 1;
+	int i, count = nrows(n), cur = now ? row : count - 1, glyphs = 0;
 
+	for (i = 0; i < count; i++)
+		glyphs += !p->rows[i].cap;
 	sides(&l, &r);
 	dv_roundrect(cr, l.x, l.y, l.w, l.h, 10);
 	dv_rgba(cr, tile, 1);
@@ -885,19 +1294,19 @@ drawpage(cairo_t *cr, int n, double t)
 			lx += 27;
 		}
 		/* the words line up, unless the keys need the room */
-		lx = MAX(lx + 14, l.x + (count > 0 && n == 4 ? 112 : apple ? 168 : 196));
+		lx = MAX(lx + 14, l.x + (glyphs * 2 > count ? 112 : apple ? 168 : 196));
 		text(cr, sans, w->label, 16, PANGO_WEIGHT_NORMAL, 0, lx, ky + 3, 0, 0, light, in * (i == cur ? 1 : 0.72));
 	}
 
 	/* where you are: the bar's workspaces, one a chapter */
-	for (i = 0, y = l.y + l.h - 66; i <= TOURPAGES; i++) {
+	for (i = 0, y = l.y + l.h - 66; i <= book->n; i++) {
 		double w = i == n ? 26 : 8, x = l.x + 33 + i * 16 + (i > n ? 18 : 0);
 
 		dv_roundrect(cr, x, y, w, 8, 4);
 		dv_rgba(cr, i == n ? blue : light, i == n ? 1 : 0.24);
 		cairo_fill(cr);
 	}
-	text(cr, mono, n < TOURPAGES ? "← → turn   ↑ ↓ choose   Esc start" : "Return starts Scionux", 12.5, PANGO_WEIGHT_NORMAL, 0.01,
+	text(cr, mono, n < book->n ? "← → turn   ↑ ↓ choose   Esc start" : "Return starts Scionux", 12.5, PANGO_WEIGHT_NORMAL, 0.01,
 	     l.x + 32, y + 20, 0, 0, light, 0.55);
 
 	cairo_save(cr);
@@ -926,7 +1335,7 @@ pick(int i, double t)
 void
 turn(int to, double t)
 {
-	if (to < 0 || to > TOURPAGES || to == page)
+	if (to < 0 || to > book->n || to == page)
 		return;
 	from = page;
 	page = to;
@@ -957,7 +1366,8 @@ static double
 moves(const Row *w)
 {
 	switch (w->act) {
-	case PANEL: case WHOLE: case CARD: return 0.9;
+	case WHOLE: return zoomof(w) >= 0 ? 2.2 : 0.9;
+	case PANEL: case CARD: return 0.9;
 	case MISSION: return 1.3;
 	case DOCK: return 1.7;
 	default: return w->lasts;
@@ -972,7 +1382,7 @@ stillfor(double t)
 
 	if (!page || t - turned < 1.3 || down >= 0)
 		return 0;
-	w = &pages[page - 1].rows[row];
+	w = &book->pages[page - 1].rows[row];
 	at = t - rowat;
 	if (at >= w->lasts) {
 		if (t - held < 9 && at < w->lasts + 9)        /* picked by hand: it stays a while */
@@ -1001,7 +1411,7 @@ tourtry(const char *s, double t)
 {
 	page = atoi(s);
 	row = strchr(s, '.') ? atoi(strchr(s, '.') + 1) : 0;
-	page = page < 1 ? 1 : page > TOURPAGES ? TOURPAGES : page;
+	page = page < 1 ? 1 : page > book->n ? book->n : page;
 	row = MIN(row, nrows(page) - 1);
 	rowat = strchr(s, '@') ? t - atof(strchr(s, '@') + 1) : t - 2;
 	turned = rowat - 1;
@@ -1036,7 +1446,7 @@ tourkey(XKeyEvent *e, KeySym sym, int press, double t)
 	if (sym == XF86XK_LaunchA)
 		sym = XK_F3;
 	for (i = 0; page && i < nrows(page); i++) {
-		const Row *w = &pages[page - 1].rows[i];
+		const Row *w = &book->pages[page - 1].rows[i];
 
 		if (w->cap && w->mods == m && (sym == w->sym || (w->alt && sym == w->alt) || (w->sym == XK_c && m == SUPER && sym == XK_x))) {
 			down = i;
@@ -1051,7 +1461,7 @@ tourkey(XKeyEvent *e, KeySym sym, int press, double t)
 	case XK_Escape:
 		return LEAVE;
 	case XK_Right: case XK_space: case XK_Return: case XK_KP_Enter: case XK_Page_Down: case XK_Tab:
-		if (page == TOURPAGES)
+		if (page == book->n)
 			return sym == XK_Right || sym == XK_Page_Down ? STAY : LEAVE;
 		turn(page + 1, t);
 		return STAY;
