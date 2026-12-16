@@ -2,6 +2,10 @@
 
 Decisions and milestones, newest first, with the reason when it isn't obvious. Add an entry when something lands or a direction changes.
 
+## 2026-12-16
+
+- **The tour's pictures show only the ISO's wallpapers.** This machine's wallpaper folder holds pictures that must never be published, and one showed in the tour's wallpaper picker (`intro/shots/wallpapers.webp`, taken 2026-12-14): `sxn-background` read this machine's `/usr/share/backgrounds/scionux` even when `tools/shots` was given another system's. It reads `SXN_SHARE`'s now, the picture is retaken with the ISO's wallpapers, and `tools/shots` refuses the scenes and themes without `SXN_SHARE`. The ISO profile's new-user desktop settings named two of this machine's wallpapers (never shipped); they name the default wallpaper now.
+
 ## 2026-12-15
 
 - **Editions** (the user's table): the ISO's installer asks which to keep, Scionux XFCE (no AI tools), Scionux DWM (the potato pick), Scionux DWL (Wayland) or all three, and removes the rest. The login entries now carry those names: "Scionux DWM" and "Scionux DWL" (they were "dwm (Scionux)" and "dwl"). The ISO's session package is split for it: the programs, each login entry, and the AI tools (llama.cpp, whisper.cpp) as `scionux-ai`. Xfce's first-login welcome stays in the programs, so the XFCE edition keeps it.

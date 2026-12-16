@@ -10,7 +10,10 @@
 #   tools/shots themes [name...]   each theme's preview       themes/*/preview.png
 #   tools/shots            all but the themes
 # SXN_SHARE names another system's /usr/share for the apps, icons and
-# wallpaper (the ISO's tree, when it has been built), else this one's.
+# wallpapers (the ISO's tree, when it has been built), else this one's. The
+# scenes show a folder of wallpapers, and this machine's holds the user's own
+# artwork, which is private: they and the themes need SXN_SHARE, naming a tree
+# whose backgrounds/scionux is the ISO's.
 
 root="$(dirname "$(readlink -f "$0")")/.."
 root="$(readlink -f "$root")"
@@ -18,6 +21,11 @@ share=${SXN_SHARE:-/usr/share}
 out="$root/intro/shots"
 
 if [[ ${1:-} != --inside ]]; then
+  if [[ -z ${SXN_SHARE:-} ]] && { (( $# == 0 )) || [[ " $* " == *" scenes "* || " $* " == *" themes "* ]]; }; then
+    echo "tools/shots: the scenes and themes show wallpapers: set SXN_SHARE to a /usr/share whose" >&2
+    echo "  backgrounds/scionux holds the ISO's own, never this machine's" >&2
+    exit 2
+  fi
   work=$(mktemp -d "${TMPDIR:-/tmp}/sxn-shots.XXXXXX")
   # dwl as it is, but with a screen of 2560x1600 at scale 2
   cp -rL "$root/dwl" "$work/dwl"

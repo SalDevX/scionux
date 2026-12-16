@@ -8,7 +8,8 @@ saved="$HOME/.local/state/scionux/background"
 # theme's link is followed to its folder, so a wallpaper picked from it stays
 # that file after the theme changes.
 theme="$(readlink -f "$HOME/.local/state/scionux/current/theme" 2>/dev/null)"
-dirs=(${theme:+"$theme/backgrounds"} /usr/share/backgrounds/scionux "$(xdg-user-dir PICTURES)/Wallpapers")
+# SXN_SHARE: another system's /usr/share (tools/shots shows the ISO's wallpapers).
+dirs=(${theme:+"$theme/backgrounds"} "${SXN_SHARE:-/usr/share}/backgrounds/scionux" "$(xdg-user-dir PICTURES)/Wallpapers")
 
 # Every wallpaper to choose from: each folder's in turn, in name order.
 list() {
