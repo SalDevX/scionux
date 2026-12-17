@@ -10,7 +10,10 @@
  *                               to try; Return goes on to the tour
  *   sxn-intro tour [xfce] [<chapter>]   a tour alone, dwm's unless named
  *   --first                     once a user (a stamp in ~/.local/state/scionux),
- *                               and never in the live session
+ *                               and never in the live session; the boot splash
+ *                               has just played the logo's opening, so it
+ *                               starts from the finished logo (run by hand, it
+ *                               plays the whole opening)
  *   sxn-intro --frame xfce|dwm|[xfce:]<chapter>[.<row>] <ms> <w>x<h> <out.png> [<ms the exit began>]
  *                               one frame, without a display; a chapter's ms
  *                               count from when its row began
@@ -47,10 +50,20 @@ typedef struct {
 	double trace, fill, drop, land;   /* the logo: traced, filled, the wedge let go, set */
 	double word, tag, greet, end;     /* the name, the line under it, the greeting, the way out */
 } Times;
-static const Times times[] = {
+static const Times fulltimes[] = {
 	[XFCE] = { 0.45, 1.95, 2.75, 3.20, 3.75, 4.75, 6.60, 26.0 },     /* it waits a while for the tour */
 	[DWM]  = { 0.60, 1.60, 2.15, 2.55, 0, 0, 4.60, 1e9 },
 };
+/* A first login's: the boot splash has just played the logo's opening, so the
+ * logo is there finished (drawn at its own time SET, long after its opening
+ * ends), fading in, and the rest follows with the same gaps, sooner. */
+static const Times firsttimes[] = {
+	[XFCE] = { -2.40, -0.90, -0.10, 0.35, 0.90, 1.90, 3.75, 23.15 },
+	[DWM]  = { -1.25, -0.25, 0.30, 0.70, 0, 0, 2.75, 1e9 },
+};
+static const Times *times = fulltimes;
+static int set;                    /* the logo starts finished: times is firsttimes */
+#define SET 60.0
 #define TILES    6
 #define SPLIT    0.26      /* between one tile and the next */
 #define OPENFOR  1.25      /* the way out */
@@ -257,11 +270,25 @@ drawmark(cairo_t *cr, double t, const Times *k, double letters, int withwedge)
 		cairo_translate(cr, 0, y);
 		outline(cr, &wedge);
 		cairo_restore(cr);
-		dv_rgba(cr, blue, part(drop, 0, 0.25));
+		dv_rgba(cr, blue, part(drop, 0, 0.25) * letters);
 		cairo_fill_preserve(cr);
-		dv_rgba(cr, pale, after > 0 ? 0.9 * pow(1 - clamp(after / 0.7), 2) : 0.35);
+		dv_rgba(cr, pale, (after > 0 ? 0.9 * pow(1 - clamp(after / 0.7), 2) : 0.35) * letters);
 		cairo_fill(cr);
 	}
+}
+
+/* The logo at the welcome's t: its own time, and how much of it shows (a
+ * first login's is finished, and fades in from the time given). */
+static double
+marktime(double t)
+{
+	return set ? t + SET : t;
+}
+
+static double
+markshows(double t, double from)
+{
+	return set ? dv_easeout(part(t, from, 0.6)) : 1;
 }
 
 /* ----------------------------------------------------------------- Xfce */
@@ -287,7 +314,7 @@ drawxfce(cairo_t *cr, double t, double out)
 	cairo_save(cr);
 	cairo_translate(cr, x, y);
 	cairo_scale(cr, MARKAT, MARKAT);
-	drawmark(cr, t, k, letters, out <= 0);
+	drawmark(cr, marktime(t), k, letters * markshows(t, 0.05), out <= 0);
 	cairo_restore(cr);
 
 	/* SCIONUX, each letter up out of a line */
@@ -588,7 +615,7 @@ drawdwm(cairo_t *cr, double t)
 			cairo_save(cr);
 			cairo_translate(cr, cx - MARKW * s / 2, my);
 			cairo_scale(cr, s, s);
-			drawmark(cr, t, k, 1, 1);
+			drawmark(cr, marktime(t), k, markshows(t, 0.15), 1);
 			cairo_restore(cr);
 			a = dv_easeout(part(t, k->greet, 0.9));
 			snprintf(hello, sizeof hello, name[0] ? "Welcome, %s" : "Welcome", name);
@@ -1298,6 +1325,10 @@ main(int argc, char **argv)
 		which = XFCE;
 	else
 		usage();
+	if (first || (frame && getenv("SXN_INTRO_FIRST"))) {
+		set = 1;
+		times = firsttimes;
+	}
 	tourbook(which == XFCE);
 	whoami();
 	if (frame) {
