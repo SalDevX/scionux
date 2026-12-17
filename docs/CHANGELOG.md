@@ -2,6 +2,12 @@
 
 Decisions and milestones, newest first, with the reason when it isn't obvious. Add an entry when something lands or a direction changes.
 
+## 2026-12-17
+
+- **The agents' sandbox** (the roadmap's phase 4, its first step). The agents the desktop starts (the hotkey, the console, the agents panel's terminal buttons, prompts and providers) run in bubblewrap (`agents/sandbox`, `sxn-agent sandbox`). The folder they start in is writable (its git repository, else the folder; from home, `~/dev/agent`, rather than all of `~/dev`, which holds the session's own code); the rest of home is out of sight, `~/.ssh` included. There is no bus, display, ssh agent or other process, and the network is shared. An agent typed in a terminal stays outside, for work that needs sudo, VMs or pushing, and so do the make starters, whose work is changing the desktop (the user's call).
+  - Home inside is the agents' own, `~/.local/share/scionux/agent-home`, so Claude signs in there once. The agents outside read the real `~/.claude` and `~/.claude.json`, where a hook, status line or MCP server written from inside would run unsandboxed. Sharing them read only wasn't enough either: Claude Code saves `~/.claude.json` by renaming a new file over it, which a file bound alone refuses (it falls back to writing in place), and a login refreshed on one side would go stale on the other.
+  - Git's config and hooks stay read only in a writable repository, a worktree's main git folder and submodules included: a commit made outside would run them.
+
 ## 2026-12-16
 
 - **A first login's welcome starts from the finished logo** (the user's call): the boot splash has just played the logo's opening, so at a first login (`--first`) the logo is there, fading in, and the rest comes as before, about 3 s sooner: Xfce's name, line and greeting, dwm's tiles. Run by hand, `sxn-intro xfce` or `dwm` still plays the whole opening, and its frames are unchanged, compared pixel for pixel.

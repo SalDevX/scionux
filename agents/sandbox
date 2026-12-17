@@ -1,0 +1,185 @@
+#!/bin/bash
+# sxn-agent sandbox [command [args...]]
+#
+# Runs a command, an agent or a shell (the default), in the agents' sandbox,
+# the first step of docs/ROADMAP.md's phase 4: bubblewrap, with the folder
+# it's started in writable and the rest of home out of sight. sxn-agent runs
+# the agents it starts here: the hotkey, the console, the agents panel's
+# terminal buttons, prompts and providers. An agent typed in a terminal, and
+# the make starters (their work is changing the desktop), run outside.
+#
+# Home inside is a home of its own, ~/.local/share/scionux/agent-home, at the
+# real home's path, with Scionux's skills linked in. An agent's logins,
+# settings and sessions there are its own (Claude signs in once inside, and
+# its use there isn't in the agents panel's token sums, which read the real
+# ~/.claude; its subscription's limits are): nothing it writes reaches the agents run
+# outside, where a hook or MCP server it planted would run unsandboxed, and it
+# never sees their logins. Into it:
+#
+# - the project, writable: the git repository the folder is in, else the
+#   folder; started from home (or a folder holding it), ~/dev/agent. Its git
+#   folder is writable but for the config and hooks, which a commit made
+#   outside would run.
+# - read only: Scionux's folder (the skills, the sxn- commands, sxn-agent
+#   look), ~/.local/bin, the agent's own install when it is under home,
+#   ~/.gitconfig and ~/.config/git, the fonts and their config, OpenCode's
+#   saved API keys when the agent is OpenCode, and what
+#   ~/.config/scionux/agent-sandbox lists ("ro <path>" or "rw <path>" a line;
+#   a line "off" there makes sxn-agent start agents outside).
+#
+# Not there: the session and system buses, the display (no DISPLAY,
+# WAYLAND_DISPLAY or X cookie; sxn-agent look draws without one), the ssh and
+# gpg agents, the other processes (it has a process tree of its own), the
+# real /tmp and runtime folder (its own are empty), and every environment
+# variable but the terminal's, the locale's, the editor's and Scionux's. The
+# network is shared, services on localhost included. Inside, SXN_SANDBOX is 1.
+#
+#   SXN_AGENT_HOME  the home inside, for testing
+
+set -euo pipefail
+
+command -v bwrap >/dev/null || { echo "sxn-agent sandbox: bubblewrap isn't installed" >&2; exit 1; }
+
+scionux=$(realpath "$(dirname "$(realpath "$0")")/..")
+box=${SXN_AGENT_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/scionux/agent-home}
+settings=$HOME/.config/scionux/agent-sandbox
+dispatchers=${XDG_STATE_HOME:-$HOME/.local/state}/scionux/agent-accounts/bin
+uid=$(id -u)
+(( $# )) || set -- bash
+
+# $1 is $2 or inside it.
+inside() {
+  [[ $2 == / || $1 == "$2" || $1 == "$2"/* ]]
+}
+
+args=(
+  --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind-try /opt /opt --ro-bind /sys /sys
+  --dev /dev --proc /proc --tmpfs /tmp --tmpfs /var/tmp
+  --perms 0700 --dir "/run/user/$uid"
+  --unshare-user --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try
+  --die-with-parent --clearenv
+)
+# /bin and the rest are links into /usr on Arch; bound as they are elsewhere.
+for dir in /bin /sbin /lib /lib64; do
+  if [[ -L $dir ]]; then
+    args+=(--symlink "$(readlink "$dir")" "$dir")
+  elif [[ -d $dir ]]; then
+    args+=(--ro-bind "$dir" "$dir")
+  fi
+done
+# A resolv.conf linked into /run (systemd-resolved's stub) needs its folder.
+resolv=$(realpath /etc/resolv.conf 2>/dev/null || true)
+[[ $resolv == /run/* ]] && args+=(--ro-bind "${resolv%/*}" "${resolv%/*}")
+# Typing into the terminal from inside (TIOCSTI) is refused by the kernel when
+# legacy_tiocsti is 0; elsewhere a session of its own refuses it, at the cost
+# of the terminal's resize and job control.
+[[ $(cat /proc/sys/dev/tty/legacy_tiocsti 2>/dev/null) == 0 ]] || args+=(--new-session)
+
+mkdir -p "$box"
+args+=(--bind "$box" "$HOME")
+# Scionux's skills, in the harnesses' folders of the home inside.
+HOME=$box "$scionux/agents/skills-link" >/dev/null 2>&1 || true
+
+ro() {
+  [[ -e $1 ]] && args+=(--ro-bind "$1" "${2:-$1}")
+  return 0
+}
+
+ro "$scionux"
+ro "$HOME/.local/bin"
+ro "$HOME/.gitconfig"
+ro "$HOME/.config/git"
+ro "$HOME/.local/share/fonts"
+ro "$HOME/.fonts"
+ro "$HOME/.config/fontconfig"
+
+# The agents' own installs, when they live under home: Claude's versions in
+# ~/.local/share/claude, an npm or bun prefix. Every agent sxn-agent knows,
+# so one can start another, and the command run. Found past the account
+# dispatchers, which stay outside.
+path=""
+IFS=: read -r -a dirs <<<"$PATH"
+for dir in "${dirs[@]}"; do
+  [[ $dir == "$dispatchers" ]] || path+="${path:+:}$dir"
+done
+for agent in "$1" claude opencode codex grok pi crush gemini copilot amp; do
+  binary=$(PATH=$path type -P "$agent") && binary=$(realpath "$binary") || continue
+  [[ $binary == "$HOME"/* ]] && ! inside "$binary" "$scionux" || continue
+  rest=${binary#"$HOME"/}
+  case $rest in
+    .local/bin/*) ;;
+    .local/share/* | .local/lib/*) IFS=/ read -r a b c _ <<<"$rest"; ro "$HOME/$a/$b/$c" ;;
+    */*) ro "$HOME/${rest%%/*}" ;;
+  esac
+done
+# OpenCode's providers need their keys, which it reads from here; read only,
+# as only a login writes them.
+[[ ${1##*/} == opencode ]] && ro "${XDG_DATA_HOME:-$HOME/.local/share}/opencode/auth.json" "$HOME/.local/share/opencode/auth.json"
+
+# The project.
+project=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+if inside "$HOME" "$project"; then
+  project=$HOME/dev/agent
+  mkdir -p "$project"
+  cd "$project"
+fi
+args+=(--bind "$project" "$project")
+# Scionux's folder inside a bigger project stays read only: the session runs
+# it outside.
+[[ $scionux != "$project" ]] && inside "$scionux" "$project" && ro "$scionux"
+if gitdir=$(git -C "$project" rev-parse --absolute-git-dir 2>/dev/null); then
+  common=$(git -C "$project" rev-parse --path-format=absolute --git-common-dir)
+  # A worktree's history is in the main repository's git folder.
+  inside "$common" "$project" || args+=(--bind "$common" "$common")
+  # What a git command outside runs: the config (core.fsmonitor, aliases,
+  # filters), the hooks, and a submodule's.
+  mkdir -p "$common/hooks" 2>/dev/null || true
+  ro "$common/config"
+  ro "$common/hooks"
+  ro "$gitdir/config.worktree"
+  if [[ -d $common/modules ]]; then
+    while IFS= read -r -d '' file; do
+      ro "$file"
+    done < <(find "$common/modules" \( -name config -type f -o -name hooks -type d \) -print0)
+  fi
+  hooks=$(git -C "$project" config core.hooksPath 2>/dev/null || true)
+  if [[ -n $hooks ]]; then
+    hooks=${hooks/#\~/$HOME}
+    [[ $hooks == /* ]] || hooks=$project/$hooks
+    ro "$hooks"
+  fi
+fi
+# The user's own additions, last, so they win over the project's.
+if [[ -f $settings ]]; then
+  while read -r mode extra; do
+    extra=${extra/#\~/$HOME}
+    [[ -e $extra ]] || continue
+    case $mode in
+      ro) args+=(--ro-bind "$extra" "$extra") ;;
+      rw) args+=(--bind "$extra" "$extra") ;;
+    esac
+  done <"$settings"
+fi
+
+args+=(--chdir "$PWD")
+
+setenv() {
+  args+=(--setenv "$1" "$2")
+}
+setenv HOME "$HOME"
+setenv USER "$(id -un)"
+setenv LOGNAME "$(id -un)"
+setenv PATH "$path"
+setenv SHELL "${SHELL:-/bin/bash}"
+setenv XDG_RUNTIME_DIR "/run/user/$uid"
+setenv SXN_SANDBOX 1
+# Claude's install is read only here: it updates when run outside.
+setenv DISABLE_AUTOUPDATER 1
+for name in TERM COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION LANG LANGUAGE TZ EDITOR VISUAL PAGER NO_COLOR \
+  $(compgen -e | grep -E '^(LC_|SXN_|OPENCODE_)' || true); do
+  # The account switcher's pins name homes outside.
+  [[ $name == SXN_AGENT_*_HOME || $name == SXN_AGENT_HOME ]] && continue
+  [[ -v $name ]] && setenv "$name" "${!name}"
+done
+
+exec bwrap "${args[@]}" -- "$@"

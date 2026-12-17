@@ -22,6 +22,8 @@ A theme is a folder, `~/.config/scionux/themes/<slug>/` (the slug becomes the na
   so on, each at least 1920x1080. Applying the theme sets the first.
 - `preview.png`, what the theme picker (Super + Shift + Ctrl + Space) shows for it.
 
+**In the agents' sandbox** (`SXN_SANDBOX` is 1), `~` is the sandbox's own home, not the user's: a theme made there never reaches the desktop. Don't build it there; tell the user to start this from the agents panel's starter, `sxn-agent make theme`, which runs outside.
+
 `$scionux` is the Scionux folder: `scionux=$(dirname "$(dirname "$(realpath "$(command -v sxn-theme)")")")`.
 
 ## 1. The palette

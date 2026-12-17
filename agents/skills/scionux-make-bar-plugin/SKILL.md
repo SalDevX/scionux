@@ -10,6 +10,8 @@ description: >
 
 # Making a bar plugin
 
+**In the agents' sandbox** (`SXN_SANDBOX` is 1), `~` is the sandbox's own home, not the user's: a plugin made there never reaches the desktop. Don't build it there; tell the user to start this from the agents panel's starter, `sxn-agent make bar`, which runs outside.
+
 The bar (`$scionux/bar/sxn-bar`) shows the plugins in `~/.config/scionux/bar/plugins/`
 on its right, left of its own icons (agents, Bluetooth, audio, network,
 battery), in the order of their names. A plugin is a folder:

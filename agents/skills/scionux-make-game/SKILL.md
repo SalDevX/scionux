@@ -8,6 +8,8 @@ description: >
 
 A game is one file, `~/Games/<name>/index.html` (unless the user asked for it somewhere else): three.js from the `../three.min.js` kept beside the games, everything else written in the file — shapes from three.js geometry, sound synthesized with Web Audio, text in HTML over the canvas. `sxn-game <name>` opens it in a window of its own, in the desktop's current theme, and `sxn-game install <name>` puts it in the app grid; it plays from the keyboard (and the mouse, where that's natural), and keeps its best score.
 
+**In the agents' sandbox** (`SXN_SANDBOX` is 1), `~` is the sandbox's own home, not the user's: a game made there never reaches the desktop. Don't build it there; tell the user to start this from the agents panel's starter, `sxn-agent make game`, which runs outside.
+
 Every game starts from `template.html` beside this file: a complete, working game (dodge the falling blocks) with what every game needs already done — title screen, pause on Esc, game over, restart, help, sound, a saved best score, a fixed-step loop that survives slow frames, seeded randomness, mouse picking, a camera fit, and lights that show the theme's colours true. You replace the game inside it, not the frame around it. Below, `SKILL_DIR` is the directory you read this file from (such as `~/.agents/skills/scionux-make-game`).
 
 ## 1. Settle the game

@@ -52,6 +52,10 @@ Making something new has a skill of its own: `scionux-make-theme`,
 
 ## Safety rules
 
+- **In the agents' sandbox** (`SXN_SANDBOX` is 1), `~` is the sandbox's own
+  home, not the user's, and Scionux's folder is read only: nothing changed here
+  reaches the desktop. Say what you would change, and that it needs an agent
+  started outside: an agent typed in a terminal, or `sxn-agent run --host`.
 - **Xfce is the user's daily session and stays untouched.** Scionux is a second
   login beside it. Don't change Xfce's setup or shared config
   (`~/.config/picom.conf`, Alacritty's `~/.config/alacritty`, the systemd user

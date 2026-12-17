@@ -76,6 +76,13 @@ script. Flatpak is there too, for apps that are only there.
 - `sxn-agent default [name]` prints or sets the default agent (Super + Shift +
   Ctrl + A opens it, Super + `` ` `` drops it down as a console); `sxn-agent
   pick` chooses from the installed ones.
+- The agents `sxn-agent` starts (that key, the console, the agents panel's
+  terminal buttons) run in a sandbox, `sxn-agent sandbox`: the folder they
+  start in is writable, the rest of home is out of sight, and their home is
+  their own (`~/.local/share/scionux/agent-home`, where they sign in once).
+  The make starters and an agent typed in a terminal run outside;
+  `sxn-agent run --host` starts one outside. `~/.config/scionux/agent-sandbox`
+  takes `ro <path>` and `rw <path>` lines to let more in, or `off`.
 - The agents panel (the bar's robot) shows every subscription's limits;
   `sxn-agent-account` handles several accounts per agent, switching between
   them. Never run its `use`, `add` or `remove` on the user's behalf without

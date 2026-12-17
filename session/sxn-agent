@@ -1,12 +1,16 @@
 #!/bin/bash
 # The default coding agent: one hotkey opens it in a terminal,
 # another drops it down as a console, and a prompt can start it on a task.
-#   sxn-agent [run|launch|open <agent>|provider <id>|pick|prompt <text>|default [name]]
+#   sxn-agent [run [--host]|launch|open <agent>|provider <id>|pick|prompt <text>|default [name]]
 #   sxn-agent make <theme|bar|app|game>
+#   sxn-agent sandbox [command...]
 #   sxn-agent look <theme|bar|app|page> ...
 #   sxn-agent skills | instructions [--edit] [harness...]
 #
-# run      runs the agent here, in the current terminal (what the others start)
+# run      runs the agent here, in the current terminal (what the others
+#          start), in the agents' sandbox (agents/sandbox: the folder it's
+#          started in writable, the rest of home out of sight, a home of its
+#          own); --host runs it outside, as an agent typed in a terminal is
 # launch   opens it in a new terminal window (Super + Shift + Ctrl + A)
 # open     opens <agent> in a new terminal, whichever the default is (the
 #          agents panel's terminal buttons)
@@ -16,16 +20,23 @@
 # prompt   opens it in a new terminal, starting on <text>
 # default  prints the default, or sets it
 # make     starts the default agent on a new theme, bar plugin, app or game,
-#          following Scionux's skill for it (the agents panel's starters)
+#          following Scionux's skill for it (the agents panel's starters);
+#          outside the sandbox, since that work changes the desktop
 # look     lets an agent see what it made without changing the desktop: a
 #          theme, a bar plugin, an app from the make-app scaffold, or a web
 #          page or game (agents/look/; each says more with no arguments)
+# sandbox  runs a command (a shell by default) in the agents' sandbox, here
 # skills   links Scionux's skills (agents/skills/) into every agent harness;
 #          the session runs it at login
 # instructions  links ~/.agents/AGENTS.md into every harness's global
 #          instructions
 
 config="$HOME/.config/scionux/agent"
+agents="$(dirname "$(realpath "$0")")/../agents"
+
+# The agents' sandbox, unless its settings say off.
+sandbox=("$agents/sandbox")
+grep -qsx off "$HOME/.config/scionux/agent-sandbox" && sandbox=()
 
 # Agents this knows how to start, in the order the picker lists them.
 known=(claude opencode codex grok pi crush gemini copilot amp)
@@ -61,7 +72,7 @@ pick() {
 }
 
 # Agents won't trust a whole home directory, so a start from $HOME goes to
-# ~/dev instead.
+# ~/dev instead (in the sandbox, to ~/dev/agent: agents/sandbox decides).
 workdir() {
   if [[ $PWD == "$HOME" || $PWD == "/" ]]; then
     mkdir -p "$HOME/dev"
@@ -72,13 +83,22 @@ workdir() {
 }
 
 run() {
-  local agent
+  local agent start
+  if [[ ${1:-} == --host ]]; then
+    sandbox=()
+    shift
+  fi
   agent="$(current || pick)" || { echo "No agent chosen." >&2; return 1; }
-  cd "$(workdir)" || return
-  # Claude, Codex and Grok start as the account chosen for them
-  # (sxn-agent-account), the rest as themselves.
-  local start=("$agent")
-  [[ $agent == "claude" || $agent == "codex" || $agent == "grok" ]] && start=(sxn-agent-account exec "$agent")
+  if (( ${#sandbox[@]} )); then
+    # Inside, an agent signs in on its own: the accounts are outside's.
+    start=("${sandbox[@]}" "$agent")
+  else
+    cd "$(workdir)" || return
+    # Claude, Codex and Grok start as the account chosen for them
+    # (sxn-agent-account), the rest as themselves.
+    start=("$agent")
+    [[ $agent == "claude" || $agent == "codex" || $agent == "grok" ]] && start=(sxn-agent-account exec "$agent")
+  fi
   if [[ -n $1 ]]; then
     exec "${start[@]}" "$1"
   else
@@ -95,7 +115,7 @@ run() {
 run_provider() {
   local provider=$1 oc=$1 model
   [[ $provider == "fireworks" ]] && oc=fireworks-ai
-  cd "$(workdir)" || return
+  (( ${#sandbox[@]} )) || cd "$(workdir)" || return
   model=$(opencode models 2>/dev/null | python3 -Ic '
 import json, os, re, sys
 oc, provider = sys.argv[1], sys.argv[2]
@@ -126,13 +146,13 @@ if listed:
   if [[ -n $model ]]; then
     # OpenCode's shared background service wouldn't see the choice.
     OPENCODE_CONFIG_CONTENT=$(python3 -Ic 'import json, sys; print(json.dumps({"model": sys.argv[1]}))' "$oc/$model") \
-      exec opencode --standalone
+      exec "${sandbox[@]}" opencode --standalone
   fi
-  exec opencode
+  exec "${sandbox[@]}" opencode
 }
 
 case ${1:-launch} in
-  run) run "$2" ;;
+  run) shift; run "$@" ;;
   launch) setsid -f sxn-ui term sxn-agent sxn-agent run >/dev/null 2>&1 ;;
   open)
     [[ -n $2 ]] && command -v "$2" >/dev/null || { echo "sxn-agent: no agent $2" >&2; exit 1; }
@@ -154,17 +174,17 @@ case ${1:-launch} in
       game) prompt="Make me a new game for my Scionux desktop. Ask me what kind of game I'd like, then build it following the scionux-make-game skill and put it in the app grid." ;;
       *) echo "usage: sxn-agent make <theme|bar|app|game>" >&2; exit 2 ;;
     esac
-    setsid -f sxn-ui term sxn-agent sxn-agent run "$prompt" >/dev/null 2>&1
+    setsid -f sxn-ui term sxn-agent sxn-agent run --host "$prompt" >/dev/null 2>&1
     ;;
   look)
-    agents="$(dirname "$(realpath "$0")")/../agents"
     case ${2:-} in
       theme | bar | app | page) kind=$2; shift 2; exec "$agents/look/$kind" "$@" ;;
       *) echo "usage: sxn-agent look <theme|bar|app|page> ..." >&2; exit 2 ;;
     esac
     ;;
-  skills) exec "$(dirname "$(realpath "$0")")/../agents/skills-link" ;;
-  instructions) shift; exec "$(dirname "$(realpath "$0")")/../agents/instructions" "$@" ;;
+  sandbox) shift; exec "$agents/sandbox" "$@" ;;
+  skills) exec "$agents/skills-link" ;;
+  instructions) shift; exec "$agents/instructions" "$@" ;;
   default)
     if [[ -n $2 ]]; then
       set_default "$2"

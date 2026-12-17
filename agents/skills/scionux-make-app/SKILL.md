@@ -18,6 +18,8 @@ job, on libscionux, the library they share. Build new apps the same way: they op
 in milliseconds, use a few megabytes, and look like the rest of the desktop
 because they draw with the same controls.
 
+**In the agents' sandbox** (`SXN_SANDBOX` is 1), `~` is the sandbox's own home, not the user's: an app made there never reaches the desktop. Don't build it there; tell the user to start this from the agents panel's starter, `sxn-agent make app`, which runs outside.
+
 `$scionux` is the Scionux folder:
 `scionux=$(dirname "$(dirname "$(realpath "$(command -v sxn-theme)")")")`. Its
 `lib/scionux.h` declares the whole library, with a comment on each function: read

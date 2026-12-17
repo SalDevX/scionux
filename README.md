@@ -119,7 +119,7 @@ The built-in screen runs at 1680x1050, as in Xfce, until the display panel picks
 | `sxn-models status` / `stop` | See or stop the running model |
 | `Super + Ctrl + Alt + A` | Ask the local model; selected text goes along with the question |
 | `Alt + Space` | Dictate: press to start, again to type what you said |
-| `Super + Shift + Ctrl + A` | Open your coding agent (`sxn-agent pick` chooses it) |
+| `Super + Shift + Ctrl + A` | Open your coding agent, in its sandbox (`sxn-agent pick` chooses it) |
 | ``Super + ` `` | Drop the agent console down, and put it away |
 | `Super + Ctrl + Print` | Copy the text in a screen region (OCR) |
 
@@ -138,6 +138,8 @@ The coding agents know how this desktop is made. `agents/skills/` holds Scionux'
 | a program to run all session | an executable (or a link to one) in `~/.config/scionux/autostart/` | started at login, stopped at logout |
 
 A bar plugin is a folder with an executable `status`, which runs all session and prints `glyph<TAB>label[<TAB>urgent]` each time what it shows changes, and an optional `click`, run with the button. Games open in Chromium's app mode with a profile of their own, so best scores stay, in the current theme; Q or Escape closes them.
+
+Agents started from the desktop (the hotkey, the console, the agents panel's terminal buttons) run in a sandbox, `sxn-agent sandbox` (bubblewrap): the folder they start in is writable, the rest of your home is out of sight, `~/.ssh` included, and their home is one of their own, `~/.local/share/scionux/agent-home`, so they sign in there once. They have no display, session bus or ssh agent. An agent you type in a terminal runs outside, and so do the Make Something Cool starters, whose work is changing your desktop. `sxn-agent run --host` starts one outside; a line `off` in `~/.config/scionux/agent-sandbox` turns the sandbox off, and `ro <path>` or `rw <path>` lines there let more in.
 
 Agents look at what they make before saying it's done, without changing your desktop: `sxn-agent look theme|bar|app|page` draws a theme as a desktop, runs a bar plugin and draws it on a strip of bar, has an app from the scaffold draw itself offscreen, or renders a page or game in headless Chromium, and each lists what's wrong. `sxn-agent instructions` links one `~/.agents/AGENTS.md` into every agent's global instructions (it moves files you wrote there, so it only runs when you ask).
 
