@@ -421,6 +421,13 @@ viewtag(const Arg *arg)
  * colours are read before setup() turns them into schemes. */
 static Atom themeatom;
 
+/* The title bars' parts that the theme, the text size and property changes
+ * call; see "Title bars" below. */
+static Atom motifatom, neticonatom;
+static void staletitles(void);
+static void scaletitles(int t);
+static void titleproperty(Window w, Atom a);
+
 static void
 loadtheme(void)
 {
@@ -456,6 +463,7 @@ reloadtheme(void)
 	unsigned int i;
 
 	loadtheme();
+	staletitles();
 	for (i = 0; i < LENGTH(colors); i++) {
 		drw_scm_free(drw, scheme[i], 3);
 		scheme[i] = drw_scm_create(drw, colors[i], 3);
@@ -482,6 +490,7 @@ scalebar(int t)
 	if (t < 9 || t > 20)
 		t = 12;
 	barheight = (26 * t + 6) / 12;
+	scaletitles(t);
 	snprintf(v, sizeof v, "%d", t);
 	setenv("SXN_TEXTSIZE", v, 1);
 }
@@ -550,6 +559,8 @@ themepropertynotify(XEvent *e)
 			arrange(c->mon);
 		return;
 	}
+	if (ev->atom && (ev->atom == neticonatom || ev->atom == motifatom))
+		titleproperty(ev->window, ev->atom);
 	propertynotify(e);
 }
 
@@ -652,6 +663,14 @@ edgeat(int x, int y, int *edges)
 static struct {
 	Window client, h[NHANDLE];
 	int x, y, w, hgt, shown;
+	/* its title bar (below), made the first time it has one */
+	Window title;
+	Pixmap pix;
+	int pw, ph, bw, titled, tshown, focused, hot, pressed, nodecor, dirty;
+	int tx, ty, tw, tth, tbw;   /* where the bar was last put */
+	unsigned int *icon;     /* titleiconpx square, ARGB premultiplied; NULL for none */
+	int iconpx;             /* the size icon was read at; 0 to read it again */
+	int maxed, mx, my, mw, mh, rx, ry, rw, rh;   /* maximized to m*, back to r* */
 } handled[MAXHANDLED];
 static int nhandled;
 static const int handleedge[NHANDLE] = {
@@ -707,8 +726,493 @@ hidehandles(int i)
 	handled[i].shown = 0;
 }
 
+/* Title bars: a floating window on screen gets a bar above it: its icon on
+ * the left, then minimize, maximize (restore once maximized), tile (back into
+ * the layout; not in the floating layout, which has none) and close on the
+ * right. A drag on the rest moves the window, a double click maximizes it or
+ * puts it back. None for windows that draw their own (they ask for no
+ * decorations through _MOTIF_WM_HINTS, as GTK's header bars and the browsers'
+ * own frames do; terminals ask it too but never draw one on X11, so they get
+ * a bar), the drop-down console, quick answers, the dashboard, and windows
+ * covering their whole monitor.
+ *
+ * The bar is an override-redirect window stacked right below its window and
+ * titleunder px taller than it shows, reaching under the window's top: the
+ * compositor rounds every window's corners, and the window's rounded top
+ * corners then show the bar's colour, not what's behind, so the two read as
+ * one frame. It has the window's border, in the same colour. It is hidden by
+ * moving it off the screen, as dwm hides windows, so the compositor doesn't
+ * fade it out over a tag being left. Drawn with Xft and Xlib, which dwm
+ * already links. */
+static int titleh = 30;           /* above the window, its top border included; scaled with the text size */
+static int titleglyphpx = 14;     /* the buttons' glyphs */
+static int titleiconpx = 16;
+static const int titlepad = 4;    /* between the bar's ends and the first and last cells */
+static const int titleunder = 12; /* reaching under the window: more than picom's corner radius */
+static const char *untitled[] = { "sxn-console", "sxn-ask" };   /* instances */
+static const char *terminals[] = { "sxn-terminal", "sxn-agent", "sxn-calc", "Alacritty",
+	"kitty", "XTerm", "URxvt", "st-256color", "org.wezfurlong.wezterm", "foot" };   /* classes or instances */
+enum { TitleMin, TitleMax, TitleTile, TitleClose };
+static const char *titleglyph[] = {
+	[TitleMin] = "\U000f05b0", [TitleMax] = "\U000f05af",
+	[TitleTile] = "\U000f11d9", [TitleClose] = "\U000f05ad",
+};
+static const char titlerestore[] = "\U000f05b2";
+static XftFont *titlefont;
+static int titlefontpx;
+
+static int isoverview(Client *c);
+static void minimize(Client *c);
+static void closeclient(Client *c);
+
+/* scalebar()'s part: the sizes at text size t, then each bar placed, drawn
+ * and fitted again */
+static void
+scaletitles(int t)
+{
+	int i;
+
+	titleh = (30 * t + 6) / 12;
+	titleglyphpx = (14 * t + 6) / 12;
+	titleiconpx = (16 * t + 6) / 12;
+	for (i = 0; i < nhandled; i++) {
+		handled[i].w = -1;
+		handled[i].titled = 0;
+		handled[i].iconpx = 0;
+	}
+}
+
+/* reloadtheme()'s part */
+static void
+staletitles(void)
+{
+	int i;
+
+	for (i = 0; i < nhandled; i++) {
+		handled[i].dirty = 1;
+		handled[i].focused = -1;
+	}
+}
+
+static int
+titleindex(Window w)
+{
+	int i;
+
+	for (i = 0; w && i < nhandled; i++)
+		if (handled[i].title == w)
+			return i;
+	return -1;
+}
+
+static int
+clientindex(Client *c)
+{
+	int i;
+
+	for (i = 0; c && i < nhandled; i++)
+		if (handled[i].client == c->win)
+			return i;
+	return -1;
+}
+
+/* The height c's bar adds above it: 0 without one. */
+static int
+titleof(Client *c)
+{
+	int i = clientindex(c);
+
+	return i >= 0 && handled[i].titled ? titleh : 0;
+}
+
+/* 1 when the window asks for no title through _MOTIF_WM_HINTS (the flags'
+ * decorations bit set, and neither all nor the title among them), 2 when it
+ * is one of untitled[]; terminals' ask is ignored. */
+static int
+nodecor(Window w)
+{
+	XClassHint ch = { NULL, NULL };
+	Atom real;
+	int format, no = 0;
+	unsigned long n, extra, k;
+	long *p = NULL;
+
+	if (XGetWindowProperty(dpy, w, motifatom, 0, 5, False, AnyPropertyType,
+		&real, &format, &n, &extra, (unsigned char **)&p) == Success && p) {
+		no = n >= 3 && format == 32 && (p[0] & 2) && !(p[2] & (1 | 8));
+		XFree(p);
+	}
+	if (XGetClassHint(dpy, w, &ch)) {
+		for (k = 0; k < LENGTH(untitled); k++)
+			if (ch.res_name && !strcmp(ch.res_name, untitled[k]))
+				no = 2;
+		for (k = 0; no == 1 && k < LENGTH(terminals); k++)
+			if ((ch.res_class && !strcmp(ch.res_class, terminals[k])) ||
+			    (ch.res_name && !strcmp(ch.res_name, terminals[k])))
+				no = 0;
+		XFree(ch.res_name);
+		XFree(ch.res_class);
+	}
+	return no;
+}
+
+static int
+wantstitle(Client *c, int i)
+{
+	return !handled[i].nodecor && !isoverview(c) &&
+	       !(WIDTH(c) >= c->mon->mw && HEIGHT(c) >= c->mon->mh);
+}
+
+/* The window's _NET_WM_ICON at titleiconpx, premultiplied: the smallest
+ * picture at least that size (else the largest) fitted into the square,
+ * each pixel the average of those it covers. */
+static void
+readicon(int i)
+{
+	Atom real;
+	int format, px = titleiconpx, fw, fh, ox, oy, x, y, sx, sy, sx0, sx1, sy0, sy1;
+	unsigned long n, extra, *d = NULL, *p, *best = NULL, iw, ih, bw = 0, bh2 = 0, v, a, s[4], cnt;
+	unsigned int *out;
+
+	free(handled[i].icon);
+	handled[i].icon = NULL;
+	handled[i].iconpx = px;
+	if (XGetWindowProperty(dpy, handled[i].client, neticonatom, 0, 1L << 20, False, XA_CARDINAL,
+		&real, &format, &n, &extra, (unsigned char **)&d) != Success || !d)
+		return;
+	for (p = d; format == 32 && p + 2 <= d + n; p += 2 + iw * ih) {
+		iw = p[0];
+		ih = p[1];
+		if (!iw || !ih || iw > 4096 || ih > 4096 || iw * ih > (unsigned long)(d + n - p - 2))
+			break;
+		if (!best || (MIN(iw, ih) >= (unsigned long)px ?
+		    MIN(bw, bh2) < (unsigned long)px || iw * ih < bw * bh2 :
+		    MIN(bw, bh2) < (unsigned long)px && iw * ih > bw * bh2)) {
+			best = p + 2;
+			bw = iw;
+			bh2 = ih;
+		}
+	}
+	if (best) {
+		fw = bw >= bh2 ? px : MAX(1, (int)(bw * px / bh2));
+		fh = bh2 >= bw ? px : MAX(1, (int)(bh2 * px / bw));
+		ox = (px - fw) / 2;
+		oy = (px - fh) / 2;
+		out = ecalloc(px * px, sizeof *out);
+		for (y = 0; y < fh; y++)
+			for (x = 0; x < fw; x++) {
+				sx0 = x * bw / fw;
+				sx1 = MAX(sx0 + 1, (int)((x + 1) * bw / fw));
+				sy0 = y * bh2 / fh;
+				sy1 = MAX(sy0 + 1, (int)((y + 1) * bh2 / fh));
+				s[0] = s[1] = s[2] = s[3] = cnt = 0;
+				for (sy = sy0; sy < sy1; sy++)
+					for (sx = sx0; sx < sx1; sx++, cnt++) {
+						v = best[sy * bw + sx] & 0xffffffff;
+						a = v >> 24;
+						s[0] += a;
+						s[1] += (v >> 16 & 0xff) * a / 255;
+						s[2] += (v >> 8 & 0xff) * a / 255;
+						s[3] += (v & 0xff) * a / 255;
+					}
+				out[(oy + y) * px + ox + x] = (unsigned int)(s[0] / cnt << 24 |
+					s[1] / cnt << 16 | s[2] / cnt << 8 | s[3] / cnt);
+			}
+		handled[i].icon = out;
+	}
+	XFree(d);
+}
+
+static void
+hexrgb(const char *s, double c[3])
+{
+	unsigned int v = 0;
+
+	sscanf(s + 1, "%6x", &v);
+	c[0] = (v >> 16 & 0xff) / 255.0;
+	c[1] = (v >> 8 & 0xff) / 255.0;
+	c[2] = (v & 0xff) / 255.0;
+}
+
+/* a, t of the way to b */
+static void
+titlecolor(XftColor *x, const double a[3], const double b[3], double t)
+{
+	XRenderColor r = {
+		(unsigned short)((a[0] + (b[0] - a[0]) * t) * 0xffff),
+		(unsigned short)((a[1] + (b[1] - a[1]) * t) * 0xffff),
+		(unsigned short)((a[2] + (b[2] - a[2]) * t) * 0xffff), 0xffff,
+	};
+
+	XftColorAllocValue(dpy, DefaultVisual(dpy, screen), DefaultColormap(dpy, screen), &r, x);
+}
+
+/* The buttons c's bar shows, left to right, the first's cell at *x0, each
+ * cell wide: those that fit, the close button last to go. */
+static int
+titlebuttons(Client *c, int *kinds, int *x0, int *cell)
+{
+	int all[4], n = 0, fit, vh = titleh - c->bw;
+
+	all[n++] = TitleMin;
+	if (!c->isfixed)
+		all[n++] = TitleMax;
+	if (c->mon->lt[c->mon->sellt]->arrange)
+		all[n++] = TitleTile;
+	all[n++] = TitleClose;
+	*cell = MAX(1, vh);
+	fit = MAX(0, (c->w - 2 * titlepad) / *cell);
+	if (n > fit) {
+		memmove(all, all + n - fit, fit * sizeof *all);
+		n = fit;
+	}
+	memcpy(kinds, all, n * sizeof *all);
+	*x0 = c->w - titlepad - n * *cell;
+	return n;
+}
+
+/* The button at x, y in the bar of handled[i], or -1. */
+static int
+titlebuttonat(int i, int x, int y)
+{
+	Client *c = wintoclient(handled[i].client);
+	int kinds[4], n, x0, cell;
+
+	if (!c || y < 0 || y >= titleh - c->bw)
+		return -1;
+	n = titlebuttons(c, kinds, &x0, &cell);
+	return x >= x0 && x < x0 + n * cell ? kinds[(x - x0) / cell] : -1;
+}
+
+static void
+drawtitle(int i)
+{
+	Client *c = wintoclient(handled[i].client);
+	Visual *vis = DefaultVisual(dpy, screen);
+	double bg[3], fg[3], ac[3];
+	XftColor back, idle, hot, press, *col;
+	XftDraw *d;
+	XGlyphInfo gi;
+	XImage *img;
+	char name[64];
+	const char *g;
+	unsigned int v, a;
+	int kinds[4], n, x0, cell, k, x, y, w, h, vh, px = titleiconpx;
+
+	handled[i].dirty = 0;
+	if (!c || !handled[i].title)
+		return;
+	w = c->w;
+	h = titleh + titleunder - 2 * c->bw;
+	vh = titleh - c->bw;
+	if (w <= 0 || h <= 0 || vh <= 0)
+		return;
+	if (handled[i].pix && (handled[i].pw != w || handled[i].ph != h)) {
+		XFreePixmap(dpy, handled[i].pix);
+		handled[i].pix = 0;
+	}
+	if (!handled[i].pix) {
+		handled[i].pix = XCreatePixmap(dpy, root, w, h, DefaultDepth(dpy, screen));
+		handled[i].pw = w;
+		handled[i].ph = h;
+	}
+	if (titlefontpx != titleglyphpx) {
+		if (titlefont)
+			XftFontClose(dpy, titlefont);
+		snprintf(name, sizeof name, "JetBrainsMono Nerd Font:pixelsize=%d", titleglyphpx);
+		titlefont = XftFontOpenName(dpy, screen, name);
+		titlefontpx = titleglyphpx;
+	}
+	if (handled[i].iconpx != titleiconpx)
+		readicon(i);
+	hexrgb(normbg, bg);
+	hexrgb(normfg, fg);
+	hexrgb(selbg, ac);
+	titlecolor(&back, bg, fg, 0.06);
+	titlecolor(&idle, bg, fg, handled[i].focused > 0 ? 0.6 : 0.36);
+	titlecolor(&hot, bg, fg, 1);
+	titlecolor(&press, ac, ac, 0);
+	XSetForeground(dpy, drw->gc, back.pixel);
+	XFillRectangle(dpy, handled[i].pix, drw->gc, 0, 0, w, h);
+	n = titlebuttons(c, kinds, &x0, &cell);
+	/* the icon, in the first cell, over the bar's colour; only where the
+	 * visual is the usual 24-bit one */
+	if (handled[i].icon && x0 >= titlepad + cell && vis->red_mask == 0xff0000 &&
+	    vis->green_mask == 0xff00 && vis->blue_mask == 0xff &&
+	    (img = XCreateImage(dpy, vis, DefaultDepth(dpy, screen), ZPixmap, 0, NULL, px, px, 32, 0))) {
+		img->data = ecalloc(img->bytes_per_line, px);
+		for (y = 0; y < px; y++)
+			for (x = 0; x < px; x++) {
+				v = handled[i].icon[y * px + x];
+				a = v >> 24;
+				XPutPixel(img, x, y,
+					((v >> 16 & 0xff) + (back.color.red >> 8) * (255 - a) / 255) << 16 |
+					((v >> 8 & 0xff) + (back.color.green >> 8) * (255 - a) / 255) << 8 |
+					((v & 0xff) + (back.color.blue >> 8) * (255 - a) / 255));
+			}
+		XPutImage(dpy, handled[i].pix, drw->gc, img, 0, 0,
+			titlepad + (cell - px) / 2, (vh - px) / 2, px, px);
+		XDestroyImage(img);
+	}
+	if (titlefont && (d = XftDrawCreate(dpy, handled[i].pix, vis, DefaultColormap(dpy, screen)))) {
+		for (k = 0; k < n; k++) {
+			g = kinds[k] == TitleMax && handled[i].maxed ? titlerestore : titleglyph[kinds[k]];
+			col = kinds[k] == handled[i].pressed ? &press : kinds[k] == handled[i].hot ? &hot : &idle;
+			XftTextExtentsUtf8(dpy, titlefont, (const FcChar8 *)g, strlen(g), &gi);
+			XftDrawStringUtf8(d, col, titlefont,
+				x0 + k * cell + (cell - gi.width) / 2 + gi.x,
+				(vh - gi.height) / 2 + gi.y, (const FcChar8 *)g, strlen(g));
+		}
+		XftDrawDestroy(d);
+	}
+	XftColorFree(dpy, vis, DefaultColormap(dpy, screen), &back);
+	XftColorFree(dpy, vis, DefaultColormap(dpy, screen), &idle);
+	XftColorFree(dpy, vis, DefaultColormap(dpy, screen), &hot);
+	XftColorFree(dpy, vis, DefaultColormap(dpy, screen), &press);
+	XCopyArea(dpy, handled[i].pix, handled[i].title, drw->gc, 0, 0, w, h, 0, 0);
+}
+
+/* What the server lost of a bar comes back from its picture. */
+static void
+titleexpose(XEvent *e)
+{
+	int i = titleindex(e->xexpose.window);
+
+	if (i < 0) {
+		expose(e);
+		return;
+	}
+	if (handled[i].pix)
+		XCopyArea(dpy, handled[i].pix, handled[i].title, drw->gc, e->xexpose.x, e->xexpose.y,
+			e->xexpose.width, e->xexpose.height, e->xexpose.x, e->xexpose.y);
+}
+
+/* The bar's border and glyphs follow the focus. */
+static void
+titlefocusone(int i, Client *c)
+{
+	int f = c == selmon->sel;
+
+	if (f == handled[i].focused)
+		return;
+	handled[i].focused = f;
+	XSetWindowBorder(dpy, handled[i].title, scheme[f ? SchemeSel : SchemeNorm][ColBorder].pixel);
+	handled[i].dirty = 1;
+}
+
+static void
+titlefocus(void)
+{
+	Client *c;
+	int i;
+
+	for (i = 0; i < nhandled; i++)
+		if (handled[i].tshown && (c = wintoclient(handled[i].client))) {
+			titlefocusone(i, c);
+			if (handled[i].dirty)
+				drawtitle(i);
+		}
+}
+
+/* Puts the bar in place, sending only what changed: restack, again right
+ * below its window. */
+static void
+placetitle(int i, Client *c, int restack_)
+{
+	XSetWindowAttributes wa = {
+		.override_redirect = True,
+		/* the release too: a quick click's can come before the grab */
+		.event_mask = ButtonPressMask|ButtonReleaseMask|EnterWindowMask|LeaveWindowMask|
+		              PointerMotionMask|ExposureMask,
+		.cursor = cursor[CurNormal]->cursor,
+	};
+	XClassHint ch = { "sxn-titlebar", "sxn-titlebar" };
+	XWindowChanges wc = {
+		.x = c->x, .y = c->y - titleh, .width = c->w,
+		.height = titleh + titleunder - 2 * c->bw, .border_width = c->bw,
+		.sibling = c->win, .stack_mode = Below,
+	};
+
+	unsigned int mask = 0;
+
+	if (!handled[i].title) {
+		handled[i].title = XCreateWindow(dpy, root, -1, -1, 1, 1, 0, DefaultDepth(dpy, screen),
+			InputOutput, DefaultVisual(dpy, screen), CWOverrideRedirect|CWEventMask|CWCursor, &wa);
+		XSetClassHint(dpy, handled[i].title, &ch);
+		handled[i].focused = -1;
+		handled[i].tx = handled[i].ty = -1;
+		handled[i].tw = handled[i].tth = 1;
+		handled[i].tbw = 0;
+	}
+	if (wc.x != handled[i].tx || wc.y != handled[i].ty)
+		mask |= CWX|CWY;
+	if (wc.width != handled[i].tw || wc.height != handled[i].tth)
+		mask |= CWWidth|CWHeight;
+	if (wc.border_width != handled[i].tbw)
+		mask |= CWBorderWidth;
+	if (restack_ || !handled[i].tshown)
+		mask |= CWSibling|CWStackMode;
+	if (mask)
+		XConfigureWindow(dpy, handled[i].title, mask, &wc);
+	handled[i].tx = wc.x;
+	handled[i].ty = wc.y;
+	handled[i].tw = wc.width;
+	handled[i].tth = wc.height;
+	handled[i].tbw = wc.border_width;
+	titlefocusone(i, c);
+	if (handled[i].dirty || handled[i].pw != wc.width || handled[i].ph != wc.height)
+		drawtitle(i);
+	if (!handled[i].tshown)
+		XMapWindow(dpy, handled[i].title);
+	handled[i].tshown = 1;
+}
+
+static void
+hidetitle(int i)
+{
+	if (!handled[i].tshown)
+		return;
+	handled[i].tx = -2 * (handled[i].tw + 2 * handled[i].tbw) - 1;
+	handled[i].ty = 0;
+	XMoveWindow(dpy, handled[i].title, handled[i].tx, handled[i].ty);
+	handled[i].tshown = 0;
+	handled[i].hot = handled[i].pressed = -1;
+}
+
+/* A window getting a bar moves down so the bar is below dwm's: new floating
+ * windows start at the top of the window area. One too tall gets shorter. */
+static void
+fittitle(Client *c)
+{
+	Monitor *m = c->mon;
+	int top = m->wy + titleh, h = c->h;
+
+	if (c->y >= top)
+		return;
+	if (top + h + 2 * c->bw > m->wy + m->wh)
+		h = MAX(1, m->wy + m->wh - top - 2 * c->bw);
+	resize(c, c->x, top, c->w, h, 0);
+}
+
+/* The icon or the decorations ask changed. */
+static void
+titleproperty(Window w, Atom a)
+{
+	int i;
+
+	for (i = 0; i < nhandled && handled[i].client != w; i++);
+	if (i == nhandled)
+		return;
+	if (a == neticonatom) {
+		handled[i].iconpx = 0;
+		handled[i].dirty = 1;
+	} else {
+		handled[i].nodecor = nodecor(w);
+	}
+}
+
 /* restack: put them above their windows again, after anything that may have
- * changed the stacking order */
+ * changed the stacking order. Their title bars go right below, every time. */
 static void
 synchandles(int restack_)
 {
@@ -716,12 +1220,21 @@ synchandles(int restack_)
 	XWindowChanges wc;
 	Monitor *m;
 	Client *c;
-	int i, k, x, y, w, h, want, moved;
+	int i, k, x, y, w, h, want, titled, top, moved;
 
+	if (!motifatom) {
+		motifatom = XInternAtom(dpy, "_MOTIF_WM_HINTS", False);
+		neticonatom = XInternAtom(dpy, "_NET_WM_ICON", False);
+	}
 	for (i = 0; i < nhandled; i++)   /* windows gone */
 		if (!wintoclient(handled[i].client)) {
 			for (k = 0; k < NHANDLE; k++)
 				XDestroyWindow(dpy, handled[i].h[k]);
+			if (handled[i].title)
+				XDestroyWindow(dpy, handled[i].title);
+			if (handled[i].pix)
+				XFreePixmap(dpy, handled[i].pix);
+			free(handled[i].icon);
 			handled[i--] = handled[--nhandled];
 		}
 	for (m = mons; m; m = m->next)
@@ -731,9 +1244,11 @@ synchandles(int restack_)
 			if (i == nhandled) {
 				if (!want || nhandled == MAXHANDLED)
 					continue;
+				memset(&handled[nhandled], 0, sizeof handled[nhandled]);
 				handled[nhandled].client = c->win;
-				handled[nhandled].shown = 0;
 				handled[nhandled].w = -1;
+				handled[nhandled].hot = handled[nhandled].pressed = -1;
+				handled[nhandled].nodecor = nodecor(c->win);
 				for (k = 0; k < NHANDLE; k++) {
 					wa.cursor = edgecursor(handleedge[k]);
 					handled[nhandled].h[k] = XCreateWindow(dpy, root, 0, 0, 1, 1, 0, 0, InputOnly,
@@ -741,22 +1256,40 @@ synchandles(int restack_)
 				}
 				nhandled++;
 			}
+			titled = want && wantstitle(c, i);
+			if (titled && !handled[i].titled)
+				fittitle(c);
+			if (!titled)
+				hidetitle(i);
+			if (titled != handled[i].titled)
+				handled[i].w = -1;
+			handled[i].titled = titled;
 			if (!want) {
 				hidehandles(i);
 				continue;
 			}
 			moved = handled[i].x != c->x || handled[i].y != c->y ||
-			        handled[i].w != WIDTH(c) || handled[i].hgt != HEIGHT(c);
-			if (!moved && !restack_ && handled[i].shown)
+			        handled[i].w != WIDTH(c) || handled[i].hgt != HEIGHT(c) ||
+			        handled[i].bw != c->bw;
+			if (!moved && !restack_ && handled[i].shown && !handled[i].dirty)
 				continue;
+			if (handled[i].maxed && (c->x != handled[i].mx || c->y != handled[i].my ||
+			    c->w != handled[i].mw || c->h != handled[i].mh)) {
+				handled[i].maxed = 0;   /* moved or resized since: maximize again */
+				handled[i].dirty = 1;
+			}
 			handled[i].x = c->x;
 			handled[i].y = c->y;
 			handled[i].w = WIDTH(c);
 			handled[i].hgt = HEIGHT(c);
+			handled[i].bw = c->bw;
+			if (titled)
+				placetitle(i, c, restack_);
+			top = titled ? titleh : 0;
 			wc.sibling = c->win;
 			wc.stack_mode = Above;
 			for (k = 0; k < NHANDLE; k++) {
-				handlebox(k, c->x, c->y, WIDTH(c), HEIGHT(c), &x, &y, &w, &h);
+				handlebox(k, c->x, c->y - top, WIDTH(c), HEIGHT(c) + top, &x, &y, &w, &h);
 				if (w <= 0 || h <= 0) {
 					XUnmapWindow(dpy, handled[i].h[k]);
 					continue;
@@ -770,6 +1303,7 @@ synchandles(int restack_)
 			}
 			handled[i].shown = 1;
 		}
+	titlefocus();
 }
 
 /* Drags the main split to follow the pointer, as dwindle and tile use mfact. */
@@ -812,7 +1346,7 @@ dragsplit(Monitor *m)
 static void
 dragedges(Client *c, int edges)
 {
-	int ox = c->x, oy = c->y, ow = c->w, oh = c->h, px, py, x, y, w, h;
+	int ox = c->x, oy = c->y, ow = c->w, oh = c->h, px, py, x, y, w, h, t;
 	Time lasttime = 0;
 	Monitor *m;
 	XEvent ev;
@@ -846,6 +1380,8 @@ dragedges(Client *c, int edges)
 				ox = c->x;
 				oy = c->y;
 			}
+			if (edges & EdgeT && (t = titleof(c)))   /* its bar stays below dwm's */
+				h = MAX(1, MIN(h, oy + oh - (c->mon->wy + t)));
 			x = ox;
 			y = oy;
 			applysizehints(c, &x, &y, &w, &h, 1);
@@ -865,6 +1401,263 @@ dragedges(Client *c, int edges)
 		selmon = m;
 		focus(NULL);
 	}
+}
+
+/* Moves c with the pointer pressed at px, py, as dwm's movemouse() does
+ * (snapping to the window area's edges, a tiled window floating once pulled
+ * past snap), but its bar and handles follow each step, the bar's top snaps
+ * and stays below dwm's bar, and a press that moves less than 3px is a
+ * click. Returns whether it moved, the button's release time in *up. */
+static int
+dragmove(Client *c, int px, int py, Time *up)
+{
+	int ocx = c->x, ocy = c->y, nx, ny, t, moved = 0;
+	Time lasttime = 0;
+	Monitor *m;
+	XEvent ev;
+
+	if (XGrabPointer(dpy, root, False, MOUSEMASK, GrabModeAsync, GrabModeAsync,
+		None, cursor[CurMove]->cursor, CurrentTime) != GrabSuccess)
+		return 0;
+	do {
+		XMaskEvent(dpy, MOUSEMASK|ExposureMask|SubstructureRedirectMask, &ev);
+		switch (ev.type) {
+		case ConfigureRequest:
+		case Expose:
+		case MapRequest:
+			handler[ev.type](&ev);
+			break;
+		case MotionNotify:
+			if ((ev.xmotion.time - lasttime) <= (1000 / refreshrate))
+				continue;
+			lasttime = ev.xmotion.time;
+			if (!moved && abs(ev.xmotion.x_root - px) < 3 && abs(ev.xmotion.y_root - py) < 3)
+				continue;
+			moved = 1;
+			t = titleof(c);
+			m = selmon;
+			nx = ocx + ev.xmotion.x_root - px;
+			ny = ocy + ev.xmotion.y_root - py;
+			if (abs(m->wx - nx) < (int)snap)
+				nx = m->wx;
+			else if (abs((m->wx + m->ww) - (nx + WIDTH(c))) < (int)snap)
+				nx = m->wx + m->ww - WIDTH(c);
+			if (abs(m->wy - (ny - t)) < (int)snap)
+				ny = m->wy + t;
+			else if (abs((m->wy + m->wh) - (ny + HEIGHT(c))) < (int)snap)
+				ny = m->wy + m->wh - HEIGHT(c);
+			m = recttomon(ev.xmotion.x_root, ev.xmotion.y_root, 1, 1);
+			if (t && ny - t < m->wy)
+				ny = m->wy + t;
+			if (!c->isfloating && selmon->lt[selmon->sellt]->arrange
+			&& (abs(nx - c->x) > (int)snap || abs(ny - c->y) > (int)snap))
+				togglefloating(NULL);
+			if (floatlike(c)) {
+				resize(c, nx, ny, c->w, c->h, 1);
+				synchandles(0);
+			}
+			break;
+		}
+	} while (ev.type != ButtonRelease);
+	*up = ev.xbutton.time;
+	XUngrabPointer(dpy, CurrentTime);
+	while (XCheckMaskEvent(dpy, EnterWindowMask, &ev));
+	if ((m = recttomon(c->x, c->y, c->w, c->h)) != selmon) {
+		sendmon(c, m);
+		selmon = m;
+		focus(NULL);
+	}
+	return moved;
+}
+
+/* Super + left drag, in place of movemouse(): the bar follows. */
+static void
+movewindow(const Arg *arg)
+{
+	Client *c = selmon->sel;
+	Time up;
+	int px, py;
+
+	if (!c || c->isfullscreen || !getrootptr(&px, &py))
+		return;
+	restack(selmon);
+	dragmove(c, px, py, &up);
+}
+
+/* Maximized: the window area inside the gaps, its bar included; again,
+ * back where it was. */
+static void
+togglemax(Client *c)
+{
+	Monitor *m = c->mon;
+	int i = clientindex(c), g = gaps ? gappx : 0, t = titleof(c);
+
+	if (i < 0 || c->isfixed || c->isfullscreen)
+		return;
+	if (handled[i].maxed) {
+		handled[i].maxed = 0;
+		resize(c, handled[i].rx, handled[i].ry, handled[i].rw, handled[i].rh, 0);
+	} else {
+		handled[i].rx = c->x;
+		handled[i].ry = c->y;
+		handled[i].rw = c->w;
+		handled[i].rh = c->h;
+		resize(c, m->wx + g, m->wy + g + t, m->ww - 2 * g - 2 * c->bw,
+			m->wh - 2 * g - t - 2 * c->bw, 0);
+		handled[i].maxed = 1;
+		handled[i].mx = c->x;
+		handled[i].my = c->y;
+		handled[i].mw = c->w;
+		handled[i].mh = c->h;
+	}
+	handled[i].dirty = 1;
+	synchandles(0);
+}
+
+/* A press on a button: it acts if the button comes up on it. */
+static void
+titleclick(Client *c, Window w, int b)
+{
+	XEvent ev;
+	int i = titleindex(w), in = 1, now;
+
+	if (i < 0)
+		return;
+	handled[i].pressed = handled[i].hot = b;
+	drawtitle(i);
+	if (XGrabPointer(dpy, w, False, MOUSEMASK, GrabModeAsync, GrabModeAsync,
+		None, None, CurrentTime) != GrabSuccess) {
+		handled[i].pressed = -1;
+		drawtitle(i);
+		return;
+	}
+	do {
+		XMaskEvent(dpy, MOUSEMASK|ExposureMask|SubstructureRedirectMask, &ev);
+		switch (ev.type) {
+		case ConfigureRequest:
+		case Expose:
+		case MapRequest:
+			handler[ev.type](&ev);
+			break;
+		case MotionNotify:
+		case ButtonRelease:
+			if ((i = titleindex(w)) < 0)
+				break;
+			now = titlebuttonat(i, ev.xbutton.x, ev.xbutton.y) == b;
+			if (now != in || ev.type == ButtonRelease) {
+				in = now;
+				handled[i].pressed = in && ev.type == MotionNotify ? b : -1;
+				handled[i].hot = in ? b : -1;
+				drawtitle(i);
+			}
+			break;
+		}
+	} while (ev.type != ButtonRelease);
+	XUngrabPointer(dpy, CurrentTime);
+	if (!in || titleindex(w) < 0)
+		return;
+	switch (b) {
+	case TitleMin:
+		minimize(c);
+		break;
+	case TitleMax:
+		togglemax(c);
+		break;
+	case TitleTile:
+		togglefloating(NULL);   /* c is selmon->sel: focused by the press */
+		break;
+	case TitleClose:
+		closeclient(c);
+		break;
+	}
+}
+
+/* A press on a bar focuses and raises its window; with the left button, a
+ * button acts, a drag moves it and a double click maximizes it. */
+static void
+titlepress(XButtonPressedEvent *ev, int i)
+{
+	static Window lastwin;
+	static Time lastup;
+	Client *c = wintoclient(handled[i].client);
+	Window w = handled[i].title;
+	Time up = 0;
+	int b;
+
+	if (!c)
+		return;
+	if (c->mon != selmon) {
+		unfocus(selmon->sel, 1);
+		selmon = c->mon;
+	}
+	focus(c);
+	restack(selmon);
+	synchandles(1);
+	if (ev->button != Button1 || (i = titleindex(w)) < 0)
+		return;
+	if ((b = titlebuttonat(i, ev->x, ev->y)) >= 0) {
+		lastwin = None;
+		titleclick(c, w, b);
+	} else if (w == lastwin && ev->time - lastup < 400) {
+		lastwin = None;
+		togglemax(c);
+	} else if (dragmove(c, ev->x_root, ev->y_root, &up)) {
+		lastwin = None;
+	} else {
+		lastwin = w;
+		lastup = up;
+	}
+}
+
+/* The pointer over a bar: its button under the pointer lights up. Returns
+ * whether e was a bar's. */
+static int
+titlehover(XEvent *e)
+{
+	Window w = e->type == MotionNotify ? e->xmotion.window : e->xcrossing.window;
+	int i = titleindex(w), hot = -1;
+
+	if (i < 0)
+		return 0;
+	if (e->type == MotionNotify)
+		hot = titlebuttonat(i, e->xmotion.x, e->xmotion.y);
+	else if (e->type == EnterNotify)
+		hot = titlebuttonat(i, e->xcrossing.x, e->xcrossing.y);
+	if (hot != handled[i].hot) {
+		handled[i].hot = hot;
+		drawtitle(i);
+	}
+	return 1;
+}
+
+/* dwm focuses the window the pointer enters; a bar's counts as its window's. */
+static void
+titleenter(XEvent *e)
+{
+	XCrossingEvent *ev = &e->xcrossing;
+	Client *c;
+	int i;
+
+	if (titlehover(e)) {
+		i = titleindex(ev->window);
+		if (ev->mode == NotifyNormal && ev->detail != NotifyInferior &&
+		    (c = wintoclient(handled[i].client)) && c != selmon->sel) {
+			if (c->mon != selmon) {
+				unfocus(selmon->sel, 1);
+				selmon = c->mon;
+			}
+			focus(c);
+		}
+	} else {
+		enternotify(e);
+	}
+	titlefocus();
+}
+
+static void
+titleleave(XEvent *e)
+{
+	titlehover(e);
 }
 
 /* Super + right drag: the edge or corner nearest the pointer. */
@@ -892,8 +1685,12 @@ edgebuttonpress(XEvent *e)
 {
 	XButtonPressedEvent *ev = &e->xbutton;
 	Client *c;
-	int edges;
+	int edges, i;
 
+	if ((i = titleindex(ev->window)) >= 0) {
+		titlepress(ev, i);
+		return;
+	}
 	if (ev->button == Button1 && !CLEANMASK(ev->state) &&
 	    ((edges = handleof(ev->window, &c)) ? c != NULL :
 	     ev->window == root && (c = edgeat(ev->x_root, ev->y_root, &edges)))) {
@@ -922,6 +1719,8 @@ edgemotion(XEvent *e)
 	Cursor cur;
 	int edges = 0;
 
+	if (titlehover(e))
+		return;
 	motionnotify(e);
 	if (ev->window != root)
 		return;
@@ -954,6 +1753,9 @@ setuphooks(void)
 	handler[ClientMessage] = dockclientmessage;
 	handler[ButtonPress] = edgebuttonpress;
 	handler[MotionNotify] = edgemotion;
+	handler[EnterNotify] = titleenter;
+	handler[Expose] = titleexpose;
+	handler[LeaveNotify] = titleleave;
 	/* Every event that can add, drop or move a window, or change the tags in
 	 * view, is followed by ewmhevent()'s update; see below. Property changes
 	 * mark windows urgent, the first Expose is dwm's bar appearing at start,
@@ -1659,7 +2461,8 @@ ewmhevent(XEvent *e)
 	syncewmh();
 	syncbar();
 	/* the handles' own moves come back as ConfigureNotify: not again */
-	if (e->type == ConfigureNotify && handleof(e->xconfigure.window, &hc))
+	if (e->type == ConfigureNotify && (handleof(e->xconfigure.window, &hc) ||
+	    titleindex(e->xconfigure.window) >= 0))
 		return;
 	synchandles(e->type != PropertyNotify && e->type != Expose);
 }
@@ -1968,7 +2771,7 @@ static const Button buttons[] = {
 	{ ClkLtSymbol,          0,              Button3,        cyclelayout,    {.i = -1} },
 	{ ClkWinTitle,          0,              Button2,        zoom,           {0} },
 	{ ClkStatusText,        0,              Button1,        statusclick,    {0} },
-	{ ClkClientWin,         MODKEY,         Button1,        movemouse,      {0} },
+	{ ClkClientWin,         MODKEY,         Button1,        movewindow,     {0} }, /* the title bar follows */
 	{ ClkClientWin,         MODKEY,         Button2,        togglefloating, {0} },
 	{ ClkClientWin,         MODKEY,         Button3,        resizeedge,     {0} }, /* the nearest edge or corner */
 	{ ClkTagBar,            0,              Button1,        view,           {0} },

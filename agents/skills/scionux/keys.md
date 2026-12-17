@@ -81,6 +81,24 @@ px of one: twelve input-only windows around each floating window catch it
 tile's main window and the rest, a drag moves that split (mfact). Other tiled
 edges belong to the layout and do nothing.
 
+## Title bars
+
+A floating window on screen (every window in the floating layout) has a title
+bar above it, drawn by dwm's `config.h` (`placetitle()`, `drawtitle()`):
+its icon (`_NET_WM_ICON`) on the left, then minimize, maximize (restore once
+maximized), tile (back into the layout; not in the floating layout) and close.
+A drag on the rest moves the window, a double click maximizes it or puts it
+back; Super + left drag moves it too (`movewindow`, in place of dwm's
+`movemouse`), the bar following. Tiled and fullscreen windows have none, and
+neither do windows that ask for no decorations through `_MOTIF_WM_HINTS` and
+aren't terminals (`terminals[]`: they ask it but draw none on X11), the
+instances in `untitled[]` (the console, quick answers), the dashboard, and
+windows covering their monitor. Sizes follow the text size (`titleh`, 30 at
+12), colours the theme. A window getting a bar moves down so the bar clears
+dwm's; a drag keeps it there. The bar is an override-redirect window of class
+`sxn-titlebar` stacked right below its window and reaching `titleunder` px
+under it, so picom's rounded corners join the two.
+
 ## Layouts
 
 `layouts[]`, cycled with Super + L in that order: dwindle (the one every
