@@ -82,7 +82,7 @@ static const Page dwmpages[] = {
 	} },
 	{ "Apps and the dock", "Three ways to open something, whichever your hands are nearest to.", {
 		{ SUPER, XK_space, 0, "Space", NULL, "The launcher", "Type a few letters, press Return", "The quickest way to anything that's installed.", WHOLE, "launcher", 3.4 },
-		{ SUPER | ALT, XK_space, 0, "Space", NULL, "The app grid", "Every app, as a grid", "Type to search. Drag an app down to keep it in the dock.", WHOLE, "grid", 3.6 },
+		{ 0, XK_F4, XF86XK_LaunchB, "F4", NULL, "The app grid", "Every app, as a grid", "Type to search. Drag an app down to keep it in the dock.", WHOLE, "grid", 3.6 },
 		{ 0, 0, 0, NULL, "\U000f10a9", "The dock", "Your apps, at the bottom edge",
 		  "It hides when a window needs the room. Right-click it to move it to a side, resize it or change its style.", DOCK, "desktop", 4.4 },
 	} },

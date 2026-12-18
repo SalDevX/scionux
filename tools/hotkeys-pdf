@@ -152,7 +152,7 @@ ROWS = [
      ("space", "", 5.0), ("Super_R", "command", 1.25), ("Alt_R", "option", 1), ("ARROWS", "", 3.0)],
 ]
 # What the Mac's top row sends, printed small on each key.
-FKEY_MEDIA = {"F1": "XF86MonBrightnessDown", "F2": "XF86MonBrightnessUp", "F3": "XF86LaunchA", "F5": "XF86KbdBrightnessDown",
+FKEY_MEDIA = {"F1": "XF86MonBrightnessDown", "F2": "XF86MonBrightnessUp", "F3": "XF86LaunchA", "F4": "XF86LaunchB", "F5": "XF86KbdBrightnessDown",
               "F6": "XF86KbdBrightnessUp", "F7": "XF86AudioPrev", "F8": "XF86AudioPlay",
               "F9": "XF86AudioNext", "F10": "XF86AudioMute", "F11": "XF86AudioLowerVolume",
               "F12": "XF86AudioRaiseVolume"}

@@ -9,7 +9,7 @@ after they log out and back in. Their sizes and colours are the library's
 | Folder | What it is |
 | --- | --- |
 | `bar/` | the top bar: menu button, workspaces, clock, toggles, tray, modules |
-| `dock/` | the dock and the app grid (Super + Alt + Space) |
+| `dock/` | the dock and the app grid (F4, or Super + Alt + Space) |
 | `menu/` | every menu (`sxn-menu`, dmenu's interface) |
 | `notify/` | notifications, in place of dunst |
 | `osd/` | the volume and brightness display |

@@ -4114,6 +4114,8 @@ static const Key keys[] = {
 	{ MODKEY,                    XK_Escape,                spawn,            {.v = powercmd} },
 	/* Mission Control: the dashboard, on the MacBook's F3 (without Fn) */
 	{ 0,                         XF86XK_LaunchA,           spawn,            {.v = dashcmd} },
+	/* and the app grid on its F4 */
+	{ 0,                         XF86XK_LaunchB,           spawn,            {.v = appscmd} },
 
 	/* Apps */
 	{ MODKEY,                    XK_Return,                spawn,            {.v = termcmd} },

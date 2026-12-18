@@ -2385,6 +2385,7 @@ static const Key keys[] = {
 	{ MODKEY,                    XKB_KEY_space,            spawn,            {.v = menucmd} },
 	{ MODKEY|ALT,                XKB_KEY_space,            spawn,            SHCMD("sxn-dock apps 2>/dev/null || sxn-ui run") }, /* the dock's app grid */
 	{ 0,                         XKB_KEY_XF86LaunchA,      spawn,            SHCMD("sxn-dashboard") }, /* Mission Control, F3 */
+	{ 0,                         XKB_KEY_XF86LaunchB,      spawn,            SHCMD("sxn-dock apps 2>/dev/null || sxn-ui run") }, /* the app grid, F4 */
 	{ MODKEY,                    XKB_KEY_Escape,           spawn,            {.v = powercmd} },
 
 	/* Apps */

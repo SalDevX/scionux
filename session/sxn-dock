@@ -2,7 +2,7 @@
 # The dock (dock/sxn-dock), for both sessions: the apps
 # button, the pinned apps and whatever else is running, along the bottom.
 #   sxn-dock              start the dock
-#   sxn-dock apps         open its app grid, or close it (Super + Alt + Space)
+#   sxn-dock apps         open its app grid, or close it (F4, or Super + Alt + Space)
 #   sxn-dock apps close   close it if it's open (the lock asks this)
 #
 # First it writes the desktop files for the Scionux apps it pins: the dock

@@ -16,7 +16,7 @@
  * The apps button opens the app grid:
  * every app on a card in the middle of the screen, to search, open, keep in
  * the dock, or drag down onto it. `sxn-dock apps` opens and closes it from
- * outside (dwm's Super + Alt + Space); `sxn-dock apps close` only closes it,
+ * outside (dwm's F4 and Super + Alt + Space); `sxn-dock apps close` only closes it,
  * which the lock asks before it takes the keyboard.
  *
  * It reads the windows from dwm's EWMH properties (dwm's config.h publishes
@@ -58,6 +58,7 @@
 #include <X11/Xutil.h>
 #include <X11/cursorfont.h>
 #include <X11/keysym.h>
+#include <X11/XF86keysym.h>
 #include <cairo-xlib.h>
 #include <cairo.h>
 #include <librsvg/rsvg.h>
@@ -2759,8 +2760,12 @@ gridkey(KeySym ks, const char *buf, int n, unsigned int state, int utf8)
 	int i;
 
 	/* The grid holds the keyboard, so dwm never sees its keys while it's
-	 * open: Super + Alt + Space, which opened it, closes it, and Super + Space
-	 * goes on to the launcher, as it would without the grid. */
+	 * open: F4 or Super + Alt + Space, which opened it, closes it, and Super +
+	 * Space goes on to the launcher, as it would without the grid. */
+	if (ks == XF86XK_LaunchB || ks == XK_F4) { /* a Mac's F4 sends the first, with Fn the second */
+		hidegrid();
+		return;
+	}
 	if (ks == XK_space && (mods & Mod4Mask)) {
 		hidegrid();
 		if (!(mods & Mod1Mask))
