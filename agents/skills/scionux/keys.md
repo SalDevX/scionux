@@ -84,20 +84,30 @@ edges belong to the layout and do nothing.
 ## Title bars
 
 A floating window on screen (every window in the floating layout) has a title
-bar above it, drawn by dwm's `config.h` (`placetitle()`, `drawtitle()`):
-its icon (`_NET_WM_ICON`) on the left, then minimize, maximize (restore once
-maximized), tile (back into the layout; not in the floating layout) and close.
-A drag on the rest moves the window, a double click maximizes it or puts it
-back; Super + left drag moves it too (`movewindow`, in place of dwm's
-`movemouse`), the bar following. Tiled and fullscreen windows have none, and
-neither do windows that ask for no decorations through `_MOTIF_WM_HINTS` and
-aren't terminals (`terminals[]`: they ask it but draw none on X11), the
-instances in `untitled[]` (the console, quick answers), the dashboard, and
-windows covering their monitor. Sizes follow the text size (`titleh`, 30 at
-12), colours the theme. A window getting a bar moves down so the bar clears
-dwm's; a drag keeps it there. The bar is an override-redirect window of class
-`sxn-titlebar` stacked right below its window and reaching `titleunder` px
-under it, so picom's rounded corners join the two.
+bar above it, drawn by dwm's `config.h` (`placetitle()`, `drawtitle()`): the
+app's icon on the left, then minimize, maximize (restore once maximized), tile
+(back into the layout; not in the floating layout) and close. A drag on the
+rest moves the window, a double click maximizes it or puts it back; Super +
+left drag moves it too (`movewindow`, in place of dwm's `movemouse`).
+**Super + D** turns the title bars off and on (`toggletitles`), kept in
+`~/.local/state/scionux/titlebars` for the next login.
+
+The look: the bar a shade lighter than the theme's background (toward its
+muted grey), a thin grey outline round bar and window, no line between them,
+thin glyphs; no accent colour. The icon is the dock's: the dock puts each
+window's icon, in its style, on the window as `_SXN_ICON`, and a silhouette
+is drawn in the text colour as the dock draws it; without the dock, or for a
+window it doesn't match to a desktop file, the window's own `_NET_WM_ICON`.
+
+Tiled and fullscreen windows have none, and neither do windows that ask for
+no decorations through `_MOTIF_WM_HINTS` and aren't terminals (`terminals[]`:
+they ask it but draw none on X11), the instances in `untitled[]` (the console,
+quick answers), the dashboard, and windows covering their monitor. Sizes
+follow the text size (`titleh`, 30 at 12), colours the theme. A window getting
+a bar moves down so the bar clears dwm's; a drag keeps it there. While a
+window has a bar it has no border of its own: it lends it to the bar's frame
+(an override-redirect window of class `sxn-titlebar` stacked right below it,
+the outline its border), and gets it back when it is tiled again.
 
 ## Layouts
 

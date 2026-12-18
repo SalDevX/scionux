@@ -83,12 +83,12 @@ static const char *iconnames[]  = { "mono", "colour" };
 
 enum { NetClientList, NetCurrentDesktop, NetActiveWindow, NetWMDesktop, NetWMState,
 	NetWMStateFullscreen, NetWMStateSkipTaskbar, NetWMIcon, NetWMWindowType, NetWMWindowTypeDock,
-	SxnTheme, WMProtocols, WMDelete, ComptonShadow, SxnDockWindow, SxnDockApps, SxnPlaying, AtomLast };
+	SxnTheme, WMProtocols, WMDelete, ComptonShadow, SxnDockWindow, SxnDockApps, SxnPlaying, SxnIcon, AtomLast };
 static const char *atomnames[AtomLast] = {
 	"_NET_CLIENT_LIST", "_NET_CURRENT_DESKTOP", "_NET_ACTIVE_WINDOW", "_NET_WM_DESKTOP",
 	"_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_ICON", "_NET_WM_WINDOW_TYPE",
 	"_NET_WM_WINDOW_TYPE_DOCK", "_SXN_THEME", "WM_PROTOCOLS", "WM_DELETE_WINDOW",
-	"_COMPTON_SHADOW", "_SXN_DOCK_WINDOW", "_SXN_DOCK_APPS", "_SXN_PLAYING",
+	"_COMPTON_SHADOW", "_SXN_DOCK_WINDOW", "_SXN_DOCK_APPS", "_SXN_PLAYING", "_SXN_ICON",
 };
 
 typedef struct Entry Entry;
@@ -111,6 +111,7 @@ typedef struct {
 	int fullscreen;
 	int skip;     /* asks to stay off taskbars, like the dashboard: not an app */
 	int playing;  /* _SXN_PLAYING is 1: it is playing something (a ring turns on its icon) */
+	unsigned icongen; /* the icons' generation its _SXN_ICON was put on it for */
 	Entry *entry;
 } Client;
 
@@ -810,11 +811,16 @@ geticon(Item *it)
 	return ic;
 }
 
+/* Bumped when the icons are forgotten (their style or size changed), so
+ * each window's _SXN_ICON is put on it again. */
+static unsigned icongen = 1;
+
 static void
 forgeticons(void)
 {
 	Icon *ic, *next;
 
+	icongen++;
 	for (ic = icons; ic; ic = next) {
 		next = ic->next;
 		cairo_surface_destroy(ic->surface);
@@ -822,6 +828,67 @@ forgeticons(void)
 		free(ic);
 	}
 	icons = NULL;
+}
+
+/* dwm's title bars show each window's icon as the dock does: the dock puts
+ * it on the window as _SXN_ICON, a CARDINAL (1 for a silhouette, which the
+ * dock tints in the text colour and the bar does too) and then a picture as
+ * _NET_WM_ICON's (width, height, ARGB not premultiplied), 32px. Only for
+ * windows matched to a desktop file: a window's own icon is its
+ * _NET_WM_ICON already. Once per window, again when the icons' style
+ * changes. X only. */
+static void
+publishicons(void)
+{
+	static const int px = 32;
+	int i, j, lookup = coloricons ? 48 : iconlookup, w = 0, h = 0, x, y, stride;
+	cairo_surface_t *s;
+	unsigned long *data, a, v;
+	unsigned char *row;
+	Client *c;
+
+	for (i = 0; i < nitems; i++) {
+		if (!items[i].entry || !items[i].entry->icon)
+			continue;
+		s = NULL;
+		data = NULL;
+		for (j = 0; j < items[i].nwins; j++) {
+			c = items[i].wins[j];
+			if (c->icongen == icongen)
+				continue;
+			c->icongen = icongen;
+			if (!data) {
+				if (!(s = dv_icon(items[i].entry->icon, lookup, px)))
+					break;
+				if (cairo_image_surface_get_format(s) != CAIRO_FORMAT_ARGB32) {
+					cairo_surface_destroy(s);
+					break;
+				}
+				cairo_surface_flush(s);
+				w = cairo_image_surface_get_width(s);
+				h = cairo_image_surface_get_height(s);
+				stride = cairo_image_surface_get_stride(s);
+				data = ecalloc(3 + w * h, sizeof *data);
+				data[0] = !coloricons && tinticons && dv_iconmono(s);
+				data[1] = w;
+				data[2] = h;
+				for (y = 0; y < h; y++) {
+					row = cairo_image_surface_get_data(s) + y * stride;
+					for (x = 0; x < w; x++) {
+						v = ((uint32_t *)row)[x];
+						a = v >> 24;   /* cairo's are premultiplied */
+						data[3 + y * w + x] = !a ? 0 : a << 24 |
+							MIN(255, (v >> 16 & 0xff) * 255 / a) << 16 |
+							MIN(255, (v >> 8 & 0xff) * 255 / a) << 8 | MIN(255, (v & 0xff) * 255 / a);
+					}
+				}
+				cairo_surface_destroy(s);
+			}
+			XChangeProperty(dpy, c->win, atom[SxnIcon], XA_CARDINAL, 32, PropModeReplace,
+				(unsigned char *)data, 3 + w * h);
+		}
+		free(data);
+	}
 }
 
 /* ---------------------------------------------------------- pins and modes */
@@ -1728,6 +1795,8 @@ draw(void)
 	cairo_t *cr;
 	Item *it;
 
+	if (!wl)
+		publishicons();
 	if (!dockmapped)
 		return;
 	/* under dwl at the dock surface's scale, so it copies pixel for pixel */

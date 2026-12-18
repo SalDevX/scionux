@@ -76,6 +76,7 @@ FUNCTIONS = {
     "shiftview+": "Next workspace", "shiftview-": "Previous workspace", "view0": "Last workspace",
     "view~0": "All work- spaces", "tag~0": "Move to all", "focusmon": "Other monitor", "tagmon": "Window to monitor",
     "quit": "Quit " + SESSION, "toggleconsole": "Agent console", "togglebar": "Bar on/off",
+    "toggletitles": "Title bars on/off",
 }
 
 

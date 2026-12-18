@@ -2,6 +2,12 @@
 
 Decisions and milestones, newest first, with the reason when it isn't obvious. Add an entry when something lands or a direction changes.
 
+## 2026-12-18
+
+- **The title bars look like the user's reference, and Super + D turns them off and on.** The first version drew the window's accent border round bar and window and a line between them. Now the bar is a frame stacked below the window: the bar a shade lighter than the theme's background, a thin grey outline round both (the frame's border), no line between them, thin window-control glyphs (the Nerd Font's codicons, sharp at 16px), a soft square behind the one under the pointer. The window lends its own border to the frame while it has a bar and gets it back when it's tiled again, so dwm's focus colours never show on a floating window and nothing flashes. The choice of bars or none is kept in `~/.local/state/scionux/titlebars`.
+  - The icon is the dock's (the user's ask): the dock puts each window's icon, as it draws it, on the window as `_SXN_ICON`, and the bar draws a silhouette in the text colour as the dock does; without the dock, the window's own icon.
+  - Checked in Xephyr with picom's rounded corners: the look against the reference (corners, outline, no notch where bar meets window), hover, focus moving away, Super + D off and on (the border back and the content not moving, the state file), the tile button and Super + T, fullscreen and back, the bars turned off while the window was on another tag, and the terminal's icon the same silhouette as the dock's from the user's icon theme. Not yet seen in a real login.
+
 ## 2026-12-17
 
 - **Floating windows have title bars** (the user's idea, from a screenshot of another desktop's): in dwm, a floating window on screen gets a bar above it with its icon, minimize, maximize, tile (back into the layout) and close; a drag on it moves the window and a double click maximizes it. Drawn by `config.h` alone (dwm.c untouched), with Xlib and Xft, which dwm already links; sizes follow the text size and colours the theme. Windows that draw their own (GTK's header bars, the browsers' frames: they ask for no decorations through `_MOTIF_WM_HINTS`) get none, but terminals ask the same and never draw one on X11, so they keep theirs; the console, quick answers and the dashboard get none either. Super + left drag now moves the window with its bar (`movewindow`).
