@@ -7,11 +7,13 @@
 #include <X11/XF86keysym.h>
 
 /* appearance */
-static const unsigned int borderpx  = 2;        /* border pixel of windows */
-static const unsigned int snap      = 32;       /* snap pixel */
+/* Sizes in px, as they are at scale 1 and text size 12: setsizes() makes them
+ * what the session's scale and text size ask for. */
+static unsigned int borderpx        = 2;        /* border pixel of windows */
+static unsigned int snap            = 32;       /* snap pixel */
 static const int showbar            = 1;        /* 0 means no bar */
 static const int topbar             = 1;        /* 0 means bottom bar */
-static int barheight                = 26;       /* bar/sxn-bar's height, which dwm keeps free; at text size 12, scaled at start as the bar does (dv_px) */
+static int barheight                = 26;       /* bar/sxn-bar's height, which dwm keeps free */
 static const char *fonts[]          = { "JetBrainsMono Nerd Font:size=10" };
 
 /* Colours until the theme says otherwise; see loadtheme() below. The theme
@@ -56,7 +58,7 @@ static const int refreshrate = 60;   /* refresh rate (per second) for client mov
 
 /* Gaps: 10px around the screen edge and between windows.
  * Super + Shift + Backspace turns them off and on. */
-static const int gappx = 10;
+static int gappx = 10;
 static int gaps = 1;
 
 static int
@@ -928,6 +930,7 @@ static Atom themeatom;
 static Atom motifatom, neticonatom, sxniconatom;
 static void staletitles(void);
 static void scaletitles(int t);
+static void lentborders(int from, int to);
 static void titleproperty(Window w, Atom a);
 
 static void
@@ -977,58 +980,139 @@ reloadtheme(void)
 	drawbars();
 }
 
-/* The display panel's text size: the bar is that much taller (lib/draw.c's
- * dv_px, which dwm doesn't link). At start from SXN_TEXTSIZE, which
- * sxn-dwm-session exports; then live from the root's _SXN_TEXTSIZE,
- * which the panel sets as its slider moves: the room kept for the bar
- * changes at once, and programs started after get the new size. */
-static Atom textsizeatom;
+/* The session's sizes: the display panel's text size makes the bars taller
+ * (lib/draw.c's dv_px, which dwm doesn't link), and the session's scale
+ * makes everything larger (lib/x11.c's dv_xscale). The scale is the root's
+ * _SXN_SCALE, in hundredths, 1 when unset: read before dwm starts, since it
+ * takes on the windows already open before its first event, and followed
+ * from then on. The text size comes from SXN_TEXTSIZE at start, which
+ * sxn-dwm-session exports, then live from the root's _SXN_TEXTSIZE, which
+ * the panel sets as its slider moves; programs started after get the new
+ * one. */
+static Atom textsizeatom, scaleatom;
+static int sessiontext = 12;
+static double sessionscale = 1;
+static int bordergrab = 8;    /* px outside a window's edge that take it */
+static int cornergrab = 24;   /* px along an edge from a corner that make it the corner */
+static int edgescroll = 24;   /* px at the screen's sides where a held window moves the strip on */
+
+static int
+scaled(double units)
+{
+	return (int)(units * sessionscale + 0.5);
+}
 
 static void
-scalebar(int t)
+setsizes(void)
 {
+	int t = sessiontext;
 	char v[8];
 
-	if (t < 9 || t > 20)
-		t = 12;
-	barheight = (26 * t + 6) / 12;
+	borderpx = MAX(1, scaled(2));
+	snap = scaled(32);
+	gappx = scaled(10);
+	bordergrab = scaled(8);
+	cornergrab = scaled(24);
+	edgescroll = scaled(24);
+	/* rounded up, as the bar's window is (dv_pixels) */
+	barheight = (int)((26 * t + 6) / 12 * sessionscale + 1 - 1e-6);
 	scaletitles(t);
 	snprintf(v, sizeof v, "%d", t);
 	setenv("SXN_TEXTSIZE", v, 1);
 }
 
 static void
-textsizechanged(void)
+settextsize(int t)
+{
+	sessiontext = t < 9 || t > 20 ? 12 : t;
+	setsizes();
+}
+
+/* One CARDINAL of the root's, or 0. */
+static long
+rootnumber(Display *d, Atom a)
 {
 	Atom type;
 	int format;
 	unsigned long n, after;
 	unsigned char *data = NULL;
-	Monitor *m;
-	Client *c;
-	int t = 0;
+	long v = 0;
 
-	if (XGetWindowProperty(dpy, root, textsizeatom, 0, 1, False, XA_CARDINAL,
+	if (XGetWindowProperty(d, DefaultRootWindow(d), a, 0, 1, False, XA_CARDINAL,
 		&type, &format, &n, &after, &data) == Success && data) {
 		if (n == 1 && format == 32)
-			t = (int)*(long *)data;
+			v = *(long *)data;
 		XFree(data);
 	}
-	if (t < 9 || t > 20)
-		return;
-	scalebar(t);
-	if (bh == barheight)
-		return;
+	return v;
+}
+
+static void
+readscale(Display *d)
+{
+	long v = rootnumber(d, XInternAtom(d, "_SXN_SCALE", False));
+
+	sessionscale = v >= 100 && v <= 400 ? v / 100.0 : 1;
+}
+
+/* The windows take the sizes just set: the room kept for the bar, and the
+ * borders, which were `border` px. */
+static void
+applysizes(int border)
+{
+	Monitor *m;
+	Client *c;
+
 	bh = barheight;
+	lentborders(border, borderpx);
 	for (m = mons; m; m = m->next) {
 		updatebarpos(m);
-		/* a floating window's top stays out from under the taller bar */
-		for (c = m->clients; c; c = c->next)
+		for (c = m->clients; c; c = c->next) {
+			if (c->oldbw == border)
+				c->oldbw = borderpx;
+			if (c->bw == border && border != (int)borderpx) {
+				c->bw = borderpx;
+				XSetWindowBorderWidth(dpy, c->win, c->bw);
+			}
+			/* a floating window's top stays out from under a taller bar */
 			if ((c->isfloating || !m->lt[m->sellt]->arrange) && ISVISIBLE(c)
 				&& !c->isfullscreen && c->y < m->wy)
 				resize(c, c->x, m->wy, c->w, c->h, 0);
+		}
 	}
 	arrange(NULL);
+}
+
+static void
+textsizechanged(void)
+{
+	int t = (int)rootnumber(dpy, textsizeatom);
+
+	if (t < 9 || t > 20)
+		return;
+	settextsize(t);
+	if (bh != barheight)
+		applysizes(borderpx);
+}
+
+static void
+scalechanged(void)
+{
+	double was = sessionscale;
+	int border = borderpx;
+	const char *pointer = getenv("XCURSOR_SIZE");
+	char v[16];
+
+	readscale(dpy);
+	if (sessionscale == was)
+		return;
+	/* programs started after this have the pointer at the new size */
+	if (pointer && atoi(pointer) > 0) {
+		snprintf(v, sizeof v, "%d", (int)(atoi(pointer) * sessionscale / was + 0.5));
+		setenv("XCURSOR_SIZE", v, 1);
+	}
+	setsizes();
+	applysizes(border);
 }
 
 static void
@@ -1040,6 +1124,12 @@ themepropertynotify(XEvent *e)
 		themeatom = XInternAtom(dpy, "_SXN_THEME", False);
 	if (!textsizeatom)
 		textsizeatom = XInternAtom(dpy, "_SXN_TEXTSIZE", False);
+	if (!scaleatom)
+		scaleatom = XInternAtom(dpy, "_SXN_SCALE", False);
+	if (ev->window == root && ev->atom == scaleatom) {
+		scalechanged();
+		return;
+	}
 	if (ev->window == root && ev->atom == themeatom) {
 		reloadtheme();
 		return;
@@ -1078,8 +1168,6 @@ themepropertynotify(XEvent *e)
  *     split (mfact). Other tiled edges do nothing: they belong to the layout.
  *     The pointer turns into the matching arrow over a place that resizes.
  * The opposite edges stay where they are, size hints included. */
-static const int bordergrab = 8;    /* px outside a window's edge that take it */
-static const int cornergrab = 24;   /* px along an edge from a corner that make it the corner */
 
 enum { EdgeL = 1, EdgeR = 2, EdgeT = 4, EdgeB = 8, EdgeSplit = 16 };
 
@@ -1257,12 +1345,12 @@ hidehandles(int i)
  * Super + D turns them all off and on; the choice is kept in
  * ~/.local/state/scionux/titlebars. */
 static int titlebars = 1;
-static int titleh = 30;           /* the bar, above the window; scaled with the text size */
+static int titleh = 30;           /* the bar, above the window */
 static int titleedge = 1;         /* the outline round bar and window */
 static int titleglyphpx = 16;     /* the buttons' glyphs: their 1px lines are sharp at 16 */
 static int titleiconpx = 14;
-static const int titlepad = 6;    /* between the bar's ends and the first and last cells */
-static const int titleunder = 12; /* the bar's colour under the window: more than picom's corner radius */
+static int titlepad = 6;    /* between the bar's ends and the first and last cells */
+static int titleunder = 12; /* the bar's colour under the window: more than picom's corner radius */
 static const char *untitled[] = { "sxn-console", "sxn-ask" };   /* instances */
 static const char *terminals[] = { "sxn-terminal", "sxn-agent", "sxn-calc", "Alacritty",
 	"kitty", "XTerm", "URxvt", "st-256color", "org.wezfurlong.wezterm", "foot" };   /* classes or instances */
@@ -1279,17 +1367,25 @@ static int isoverview(Client *c);
 static void minimize(Client *c);
 static void closeclient(Client *c);
 
-/* scalebar()'s part: the sizes at text size t, then each bar placed, drawn
+/* setsizes()'s part: the sizes at text size t, then each bar placed, drawn
  * and fitted again */
 static void
 scaletitles(int t)
 {
 	int i;
 
-	titleh = (30 * t + 6) / 12;
-	titleedge = MAX(1, t / 8);
-	titleglyphpx = t < 11 ? 12 : t < 19 ? 16 : 24;
-	titleiconpx = (14 * t + 6) / 12;
+	static const int sharp[] = { 12, 16, 24, 32, 48, 64 };
+	double glyph = (t < 11 ? 12 : t < 19 ? 16 : 24) * sessionscale;
+
+	titleh = scaled((30 * t + 6) / 12);
+	titleedge = MAX(1, scaled(MAX(1, t / 8)));
+	titleiconpx = scaled((14 * t + 6) / 12);
+	titlepad = scaled(6);
+	titleunder = scaled(12);
+	titleglyphpx = sharp[0];   /* the nearest of the sizes whose lines are sharp */
+	for (i = 1; i < (int)LENGTH(sharp); i++)
+		if (2 * glyph > sharp[i - 1] + sharp[i])
+			titleglyphpx = sharp[i];
 	for (i = 0; i < nhandled; i++) {
 		handled[i].w = -1;
 		handled[i].titled = 0;
@@ -1807,6 +1903,17 @@ giveborder(Client *c, int i)
 		XSetWindowBorderWidth(dpy, c->win, bw);
 	}
 	XSetWindowBorder(dpy, c->win, scheme[c == selmon->sel ? SchemeSel : SchemeNorm][ColBorder].pixel);
+}
+
+/* The windows' borders went from a width to another: those lent, too. */
+static void
+lentborders(int from, int to)
+{
+	int i;
+
+	for (i = 0; i < nhandled; i++)
+		if (handled[i].bwtaken == from)
+			handled[i].bwtaken = to;
 }
 
 /* The icon or the decorations ask changed. */
@@ -2477,11 +2584,14 @@ static void (*ewmhnext[LASTEvent])(XEvent *);
 __attribute__((constructor)) static void
 setuphooks(void)
 {
-	/* the display panel's text size, which sxn-dwm-session exports: the
-	 * bar is that much taller (lib/draw.c's dv_px, which dwm doesn't link) */
 	const char *ts = getenv("SXN_TEXTSIZE");
+	Display *d = XOpenDisplay(NULL);   /* dwm opens its own after this */
 
-	scalebar(ts ? atoi(ts) : 0);
+	if (d) {
+		readscale(d);
+		XCloseDisplay(d);
+	}
+	settextsize(ts ? atoi(ts) : 0);
 	loadtheme();
 	titlestate(0);
 	handler[PropertyNotify] = themepropertynotify;
@@ -2853,7 +2963,6 @@ scrollwheel(const Arg *arg)
  * another monitor it joins the windows there, before the one under the
  * pointer. Over its own place nothing changes, which is how to call it off.
  * Every point belongs to the nearest place, so the gaps are no dead ground. */
-static const int edgescroll = 24;   /* px at the screen's sides where the strip goes on */
 static const int edgems = 400;      /* how long a window is held there for each column */
 
 enum { DropNone, DropSwap, DropZone, DropBefore, DropLeft, DropRight, DropAbove, DropBelow, DropMon };
@@ -3151,7 +3260,7 @@ drophint(const Drop *d)
 	static int n;
 	static Colormap cmap;
 	static XVisualInfo vi;
-	const int line = 2, edge = 4;
+	const int line = scaled(2), edge = scaled(4);
 	XSetWindowAttributes wa = { .override_redirect = True };
 	XClassHint ch = { "sxn-drophint", "sxn-drophint" };
 	const int *b;
@@ -3892,7 +4001,7 @@ syncewmh(void)
 	Client *c;
 
 	if (!stacking) {
-		Atom supported[9];
+		Atom supported[10];
 
 		wmatoms();
 		stacking = XInternAtom(dpy, "_NET_CLIENT_LIST_STACKING", False);
@@ -3908,6 +4017,7 @@ syncewmh(void)
 		supported[6] = nethidden;
 		supported[7] = clientgeom;
 		supported[8] = XInternAtom(dpy, "_SXN_MOVE_WORKSPACE", False);   /* Mission Control asks whether it's here */
+		supported[9] = XInternAtom(dpy, "_SXN_SCALE", False);            /* and the display panel */
 		XChangeProperty(dpy, root, netatom[NetSupported], XA_ATOM, 32,
 			PropModeAppend, (unsigned char *)supported, LENGTH(supported));
 		setcardinal(root, desktops, LENGTH(tags));

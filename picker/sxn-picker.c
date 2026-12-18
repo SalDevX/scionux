@@ -50,6 +50,7 @@ static Display *dpy;
 static int screen;
 static Window root, win;
 static DvVisual vis;
+static double xk = 1;                /* on X: the session's scale (dv_xscale), pixels to a unit */
 static XIC xic;
 static cairo_surface_t *surface;
 static int sw, sh;
@@ -719,14 +720,16 @@ main(int argc, char *argv[])
 	XSetLocaleModifiers("");
 	screen = DefaultScreen(dpy);
 	root = RootWindow(dpy, screen);
-	sw = DisplayWidth(dpy, screen);
-	sh = DisplayHeight(dpy, screen);
+	xk = dv_xscale(dpy);
+	dv_iconscale(xk);
+	sw = dv_pixels(DisplayWidth(dpy, screen), 1 / xk);
+	sh = dv_pixels(DisplayHeight(dpy, screen), 1 / xk);
 	dv_themedefaults(&theme);
 	dv_themeload(&theme);
 	place();
 
 	dv_xvisual(dpy, screen, &vis);
-	win = dv_xpopup(dpy, screen, &vis, 0, 0, sw, sh, "sxn-picker", "DIALOG");
+	win = dv_xpopup(dpy, screen, &vis, 0, 0, sw, sh, xk, "sxn-picker", "DIALOG");
 	XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask | PointerMotionMask);
 	XDefineCursor(dpy, win, XCreateFontCursor(dpy, XC_hand2));
 	if ((xim = XOpenIM(dpy, NULL, NULL, NULL)))
@@ -734,7 +737,7 @@ main(int argc, char *argv[])
 		                XNClientWindow, win, XNFocusWindow, win, NULL);
 	if (xic)
 		XSetICFocus(xic);
-	surface = cairo_xlib_surface_create(dpy, win, vis.visual, sw, sh);
+	surface = dv_xsurface(dpy, win, vis.visual, sw, sh, xk);
 	XMapRaised(dpy, win);
 	if (!grab()) {
 		fputs("sxn-picker: couldn't take the keyboard\n", stderr);
@@ -752,6 +755,7 @@ main(int argc, char *argv[])
 			XNextEvent(dpy, &ev);
 			if (XFilterEvent(&ev, None))
 				continue;
+			dv_xunits(&ev, xk);
 			switch (ev.type) {
 			case Expose:
 				if (!ev.xexpose.count)

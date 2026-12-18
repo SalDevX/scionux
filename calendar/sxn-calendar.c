@@ -41,6 +41,7 @@ static Display *dpy;
 static int screen;
 static Window root, win;
 static DvVisual vis;
+static double xk = 1;                /* on X: the session's scale (dv_xscale), pixels to a unit */
 static DvTheme theme;
 static cairo_surface_t *surface;
 static int winx, winy, winw, winh, anchor;
@@ -552,8 +553,8 @@ resize(void)
 	if (h != winh) {
 		winh = h;
 		if (!wl) {
-			XResizeWindow(dpy, win, winw, winh);
-			cairo_xlib_surface_set_size(surface, winw, winh);
+			XResizeWindow(dpy, win, dv_pixels(winw, xk), dv_pixels(winh, xk));
+			dv_xresize(surface, winw, winh);
 		}
 	}
 }
@@ -827,6 +828,7 @@ press(int x, int y, unsigned int button, unsigned long time)
 static void
 xevent(XEvent *ev, void *data)
 {
+	dv_xunits(ev, xk);
 	switch (ev->type) {
 	case Expose:
 		if (!ev->xexpose.count)
@@ -958,6 +960,8 @@ main(int argc, char *argv[])
 		return 1;
 	}
 	screen = DefaultScreen(dpy);
+	xk = dv_xscale(dpy);
+	dv_iconscale(xk);
 	root = RootWindow(dpy, screen);
 	dv_themedefaults(&theme);
 	dv_themeload(&theme);
@@ -966,9 +970,9 @@ main(int argc, char *argv[])
 	gototoday();
 
 	XQueryPointer(dpy, root, &dummy, &dummy, &rx, &ry, &wx, &wy, &mask);
-	anchor = xarg >= 0 ? xarg : barx ? atoi(barx) : rx;
+	anchor = (int)((xarg >= 0 ? xarg : barx ? atoi(barx) : rx) / xk); /* on the root: pixels */
 	winw = contentw + 2 * (DV_POPUPPAD + DV_POPUPBORDER);
-	dv_xmonitor(dpy, screen, &mx, &my, &mw, &mh);
+	dv_xmonitor(dpy, screen, xk, &mx, &my, &mw, &mh);
 	winx = anchor - winw / 2;
 	if (winx > mx + mw - winw - edge)
 		winx = mx + mw - winw - edge;
@@ -980,8 +984,8 @@ main(int argc, char *argv[])
 
 	dv_xvisual(dpy, screen, &vis);
 	winh = 100;
-	win = dv_xpopup(dpy, screen, &vis, winx, winy, winw, winh, "sxn-calendar", "DROPDOWN_MENU");
-	surface = cairo_xlib_surface_create(dpy, win, vis.visual, winw, winh);
+	win = dv_xpopup(dpy, screen, &vis, winx, winy, winw, winh, xk, "sxn-calendar", "DROPDOWN_MENU");
+	surface = dv_xsurface(dpy, win, vis.visual, winw, winh, xk);
 	resize();
 	XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask | PointerMotionMask | LeaveWindowMask);
 	XDefineCursor(dpy, win, XCreateFontCursor(dpy, XC_left_ptr));

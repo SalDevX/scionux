@@ -13,6 +13,12 @@ systemctl --user try-restart flatpak-session-helper.service 2>/dev/null
 
 theme="$HOME/.local/state/scionux/theme"
 root="$(dirname "$(readlink -f "$0")")/.."
+# The displays as the display panel left them (display/wlr.c), before anything
+# is drawn on them, then again whenever one is plugged in or out.
+if [[ -x $root/display/sxn-display ]]; then
+  "$root/display/sxn-display" --restore </dev/null >/dev/null 2>&1
+  setsid -f "$root/display/sxn-display" --keep </dev/null >/dev/null 2>&1
+fi
 sxn-theme restore
 sxn-background restore
 # Notifications: our own (notify/), mako if it isn't built. A mako left from

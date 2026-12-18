@@ -127,6 +127,58 @@ modefor(const Disp *d, int w, int h, double rate)
 	return best;
 }
 
+/* The scales to offer for a w by h mode: those that leave whole units on
+ * both sides, so nothing is cut or blurred at an edge, and at least 720 of
+ * them down the shorter side. Each is a whole number of 256ths, which is how
+ * the compositor is asked. X has no such rule, but takes the same ones. */
+static int
+scalesof(int w, int h, double now, double *out)
+{
+	static const double steps[] = { 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3 };
+	int i, n = 0, have = 0;
+
+	for (i = 0; i < (int)(sizeof steps / sizeof *steps); i++) {
+		double uw = w / steps[i], uh = h / steps[i];
+
+		if (steps[i] > 1 && (uw != floor(uw) || uh != floor(uh) || fmin(uw, uh) < 720))
+			continue;
+		have |= fabs(steps[i] - now) < 0.005;
+		out[n++] = steps[i];
+	}
+	/* one set some other way (dwl's rule, another tool) shows too */
+	if (!have && now > 0 && n < MAXOPTS) {
+		for (i = n++; i > 0 && out[i - 1] > now; i--)
+			out[i] = out[i - 1];
+		out[i] = now;
+	}
+	return n;
+}
+
+int
+scales(const Disp *d, double *out)
+{
+	int n;
+
+	if (!(d->scale > 0) || d->w <= 0)
+		return 0;
+	n = scalesof(d->w, d->h, d->scale, out);
+	return n > 1 ? n : 0;
+}
+
+/* Another mode keeps the scale if that suits it, else the largest offered
+ * that isn't larger: 2 on a 4K display is 1 on the same one at 1080p. */
+double
+scalefor(const Disp *d, int w, int h)
+{
+	double all[MAXOPTS], best = 1;
+	int i, n = scalesof(w, h, 0, all);
+
+	for (i = 0; i < n; i++)
+		if (all[i] <= d->scale + 0.005)
+			best = all[i];
+	return best;
+}
+
 void
 displaytitle(const Disp *d, char *out, size_t size)
 {
@@ -184,7 +236,17 @@ logicalrect(const Disp *d)
 	snprintf(r.name, sizeof r.name, "%s", d->name);
 	if (d->rotation % 2)
 		r.w = d->h, r.h = d->w;
+	if (d->scale > 0 && !ds.onescale)
+		r.w = (int)(r.w / d->scale), r.h = (int)(r.h / d->scale);
 	return r;
+}
+
+Size
+lookslike(const Disp *d)
+{
+	double k = d->scale > 0 ? d->scale : 1;
+
+	return d->rotation % 2 ? (Size){ (int)(d->h / k), (int)(d->w / k) } : (Size){ (int)(d->w / k), (int)(d->h / k) };
 }
 
 int
@@ -308,6 +370,30 @@ dropdisplay(Rect *r, int n, const char *name, double x, double y, double snap)
 	r[mi] = best;
 	normalize(r, n);
 	return 1;
+}
+
+/* name changes size where it is: the displays past its right side or its
+ * bottom move by as much, so they neither overlap it nor leave a gap. */
+void
+resizeplace(Rect *r, int n, const char *name, int w, int h)
+{
+	int mi = -1, i, right, bottom;
+
+	for (i = 0; i < n; i++)
+		if (!strcmp(r[i].name, name))
+			mi = i;
+	if (mi < 0)
+		return;
+	right = r[mi].x + r[mi].w, bottom = r[mi].y + r[mi].h;
+	for (i = 0; i < n; i++) {
+		if (i == mi)
+			continue;
+		if (r[i].x >= right)
+			r[i].x += w - r[mi].w;
+		else if (r[i].y >= bottom)
+			r[i].y += h - r[mi].h;
+	}
+	r[mi].w = w, r[mi].h = h;
 }
 
 /* placeDisplay: name moved to one side of the others, centred along it. */

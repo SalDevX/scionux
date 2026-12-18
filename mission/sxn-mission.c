@@ -92,9 +92,9 @@ typedef struct {
 	Box home;                  /* where dwm has it, in our window's coordinates */
 	Pixmap pix;                /* its composite pixmap, border and all */
 	cairo_surface_t *surf;
-	int pw, ph;
+	double pw, ph;             /* the picture's size */
 	Damage damage;
-	int bw;                    /* dwm's border, part of the picture */
+	double bw;                 /* dwm's border, part of the picture */
 	unsigned long masks[3];    /* the picture's red, green and blue */
 	double bcolor[3];          /* the border's colour, read from the picture */
 	int bknown;
@@ -121,7 +121,9 @@ static Window root, win;
 static Pixmap buf;
 static cairo_surface_t *bufsurf, *wallsurf, *blursurf;
 static GC gc;
-static int sw, sh, monx, mony, monw, monh, winx, winy, winw, winh;
+static int sw, sh, monx, mony, monw, monh, winw, winh;
+static double winx, winy;          /* our window's place: its whole pixel, in units */
+static double xk = 1;              /* on X: the session's scale (dv_xscale), pixels to a unit */
 static int damagebase, damageerror;
 
 static DvTheme theme;
@@ -367,6 +369,7 @@ loadwallpaper(void)
 	if (!pm || !XGetGeometry(dpy, pm, &r, &x, &y, &w, &h, &b, &d) || (int)d != DefaultDepth(dpy, screen))
 		return;
 	wallsurf = cairo_xlib_surface_create(dpy, pm, DefaultVisual(dpy, screen), w, h);
+	cairo_surface_set_device_scale(wallsurf, xk, xk);
 	blurwallpaper();
 }
 
@@ -456,7 +459,8 @@ static int findtid(const char *tid);
 static void
 picready(cairo_surface_t *pic, void *data)
 {
-	int i = findtid(data), k;
+	int i = findtid(data);
+	double k;
 
 	if (i < 0)
 		return;
@@ -487,10 +491,12 @@ ensurepix(Win *w)
 	if (w->surf || !XGetWindowAttributes(dpy, w->id, &wa) || wa.map_state != IsViewable)
 		return;
 	w->pix = XCompositeNameWindowPixmap(dpy, w->id);
-	w->pw = wa.width + 2 * wa.border_width;
-	w->ph = wa.height + 2 * wa.border_width;
-	w->surf = cairo_xlib_surface_create(dpy, w->pix, wa.visual, w->pw, w->ph);
-	w->bw = wa.border_width;
+	w->pw = (wa.width + 2 * wa.border_width) / xk;
+	w->ph = (wa.height + 2 * wa.border_width) / xk;
+	w->surf = cairo_xlib_surface_create(dpy, w->pix, wa.visual, wa.width + 2 * wa.border_width,
+		wa.height + 2 * wa.border_width);
+	cairo_surface_set_device_scale(w->surf, xk, xk);
+	w->bw = wa.border_width / xk;
 	w->masks[0] = wa.visual->red_mask;
 	w->masks[1] = wa.visual->green_mask;
 	w->masks[2] = wa.visual->blue_mask;
@@ -520,7 +526,7 @@ bordercolor(Win *w)
 
 	if (w->bknown || !w->pix || w->bw <= 0)
 		return;
-	if (!(im = XGetImage(dpy, w->pix, w->pw / 2, 0, 1, 1, AllPlanes, ZPixmap)))
+	if (!(im = XGetImage(dpy, w->pix, (int)(w->pw * xk) / 2, 0, 1, 1, AllPlanes, ZPixmap)))
 		return;
 	px = XGetPixel(im, 0, 0);
 	XDestroyImage(im);
@@ -559,8 +565,7 @@ homeof(Window id)
 		b.x = (int)g[0], b.y = (int)g[1];
 	if (g)
 		XFree(g);
-	b.x -= winx;
-	b.y -= winy;
+	b = (Box){ b.x / xk - winx, b.y / xk - winy, b.w / xk, b.h / xk };
 	return b;
 }
 
@@ -1243,16 +1248,15 @@ drawwallpaper(cairo_t *cr, Box b, double alpha)
 	cairo_restore(cr);
 }
 
-/* A picture's size in the units drawn in: an image's pixels over its scale. */
+/* A picture's size in the units drawn in: its pixels over its scale. */
 static int
 picw(cairo_surface_t *s)
 {
 	double k;
 
-	if (cairo_surface_get_type(s) == CAIRO_SURFACE_TYPE_XLIB)
-		return cairo_xlib_surface_get_width(s);
 	cairo_surface_get_device_scale(s, &k, &k);
-	return (int)(cairo_image_surface_get_width(s) / k);
+	return (int)((cairo_surface_get_type(s) == CAIRO_SURFACE_TYPE_XLIB ? cairo_xlib_surface_get_width(s)
+		: cairo_image_surface_get_width(s)) / k);
 }
 
 static int
@@ -1260,10 +1264,9 @@ pich(cairo_surface_t *s)
 {
 	double k;
 
-	if (cairo_surface_get_type(s) == CAIRO_SURFACE_TYPE_XLIB)
-		return cairo_xlib_surface_get_height(s);
 	cairo_surface_get_device_scale(s, &k, &k);
-	return (int)(cairo_image_surface_get_height(s) / k);
+	return (int)((cairo_surface_get_type(s) == CAIRO_SURFACE_TYPE_XLIB ? cairo_xlib_surface_get_height(s)
+		: cairo_image_surface_get_height(s)) / k);
 }
 
 /* The workspace's picture, the wallpaper and its windows, drawn again if a
@@ -1638,7 +1641,7 @@ draw(void)
 		cairo_destroy(cr);
 		dv_wpresent(wsurf);
 	} else {
-		XCopyArea(dpy, buf, win, gc, 0, 0, winw, winh, 0, 0);
+		XCopyArea(dpy, buf, win, gc, 0, 0, dv_pixels(winw, xk), dv_pixels(winh, xk), 0, 0);
 		XFlush(dpy);
 	}
 	dirty = 0;
@@ -2273,6 +2276,7 @@ event(XEvent *ev)
 {
 	int i;
 
+	dv_xunits(ev, xk);
 	if (ev->type == damagebase + XDamageNotify) {
 		XDamageNotifyEvent *de = (XDamageNotifyEvent *)ev;
 
@@ -2381,7 +2385,7 @@ tick(void)
 
 /* ------------------------------------------------------------------ Wayland */
 
-static int bufk; /* bufsurf's scale */
+static double bufk; /* bufsurf's scale */
 
 static void
 wconfigure(DvWsurface *s, int w, int h, void *data)
@@ -2589,21 +2593,24 @@ main(int argc, char *argv[])
 	a_tiled = XInternAtom(dpy, "_SXN_TILED", False);
 	a_movews = XInternAtom(dpy, "_SXN_MOVE_WORKSPACE", False);
 
-	sw = DisplayWidth(dpy, screen);
-	sh = DisplayHeight(dpy, screen);
+	xk = dv_xscale(dpy);
+	dv_iconscale(xk);
+	sw = dv_pixels(DisplayWidth(dpy, screen), 1 / xk);
+	sh = dv_pixels(DisplayHeight(dpy, screen), 1 / xk);
 	monx = mony = 0, monw = sw, monh = sh;
 	if (XineramaIsActive(dpy) && (info = XineramaQueryScreens(dpy, &n))) {
-		monx = info[0].x_org, mony = info[0].y_org, monw = info[0].width, monh = info[0].height;
+		monx = (int)round(info[0].x_org / xk), mony = (int)round(info[0].y_org / xk);
+		monw = dv_pixels(info[0].width, 1 / xk), monh = dv_pixels(info[0].height, 1 / xk);
 		XFree(info);
 	}
 	/* Below the bar, which stays in view. */
 	bar = cardinals(root, a_barstate, &nbar);
-	winx = monx;
-	winy = mony + (!bar || !nbar || bar[0] ? barheight : 0);
+	winx = round(monx * xk) / xk;
+	winy = (round(mony * xk) + (!bar || !nbar || bar[0] ? dv_pixels(barheight, xk) : 0)) / xk;
 	if (bar)
 		XFree(bar);
 	winw = monw;
-	winh = monh - (winy - mony);
+	winh = (int)ceil(monh - (winy - mony));
 	loadcolors();
 
 	/* Every window's picture is kept off screen while we're open, with or
@@ -2613,7 +2620,8 @@ main(int argc, char *argv[])
 	wa.override_redirect = True;
 	wa.background_pixmap = None;
 	wa.event_mask = ExposureMask | KeyPressMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask;
-	win = XCreateWindow(dpy, root, winx, winy, winw, winh, 0, CopyFromParent, InputOutput, CopyFromParent,
+	win = XCreateWindow(dpy, root, (int)round(winx * xk), (int)round(winy * xk), dv_pixels(winw, xk),
+	                    dv_pixels(winh, xk), 0, CopyFromParent, InputOutput, CopyFromParent,
 	                    CWOverrideRedirect | CWBackPixmap | CWEventMask, &wa);
 	XStoreName(dpy, win, "sxn-mission");
 	XSetClassHint(dpy, win, &(XClassHint){ "sxn-mission", "sxn-mission" });
@@ -2624,8 +2632,8 @@ main(int argc, char *argv[])
 	XSetSelectionOwner(dpy, sel, win, CurrentTime);
 	XSelectInput(dpy, root, PropertyChangeMask);
 
-	buf = XCreatePixmap(dpy, win, winw, winh, DefaultDepth(dpy, screen));
-	bufsurf = cairo_xlib_surface_create(dpy, buf, DefaultVisual(dpy, screen), winw, winh);
+	buf = XCreatePixmap(dpy, win, dv_pixels(winw, xk), dv_pixels(winh, xk), DefaultDepth(dpy, screen));
+	bufsurf = dv_xsurface(dpy, buf, DefaultVisual(dpy, screen), winw, winh, xk);
 	gc = XCreateGC(dpy, buf, 0, NULL);
 	loadwallpaper();
 	loadmodel();

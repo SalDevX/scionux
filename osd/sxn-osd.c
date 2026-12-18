@@ -300,7 +300,7 @@ xplace(void)
 {
 	int mx, my, mw, mh, pw, ph;
 
-	dv_xmonitor(dpy, screen, &mx, &my, &mw, &mh);
+	dv_xmonitor(dpy, screen, 1, &mx, &my, &mw, &mh);
 	if (cardw != winw || cardh != winh) {
 		winw = cardw;
 		winh = cardh;
@@ -481,7 +481,7 @@ daemonmain(void)
 	dv_xvisual(dpy, screen, &vis);
 	scale = dv_xscale(dpy);
 	winw = winh = 1;
-	win = dv_xpopup(dpy, screen, &vis, 0, 0, winw, winh, "sxn-osd", "NOTIFICATION");
+	win = dv_xpopup(dpy, screen, &vis, 0, 0, winw, winh, scale, "sxn-osd", "NOTIFICATION");
 	/* No input: clicks go to what's below. */
 	dv_xpassthrough(dpy, win);
 	surface = dv_xsurface(dpy, win, vis.visual, winw, winh, scale);

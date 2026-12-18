@@ -2,11 +2,15 @@
  * dropping from the bar under its button.
  *
  *   sxn-display [--demo] [--list] [x]
+ *   sxn-display --restore | --keep      (Wayland)
  *
  * x is where along the bar to open (sxn-bar passes SXN_BAR_X); without
  * either, under the pointer. --demo shows invented displays (demo.c,
  * SXN_DISPDEMO picks a start) and touches nothing real. Escape or a click
- * outside closes it. --list prints what it would show and exits.
+ * outside closes it. --list prints what it would show and exits. --restore
+ * puts the displays back as they were last set and exits; --keep runs all
+ * session and does so whenever one is plugged in or out (wlr.c; on X
+ * sxn-dwm-session does it, at login).
  *
  * The display shown (a picker beside it when there are several), its
  * brightness, the text size, its resolution and refresh rate, and the
@@ -15,9 +19,12 @@
  * sections, h/l within one (a slider moves by 5), Enter picks, ctrl with
  * h/j/k/l moves the display shown to that side of the others.
  *
- * There's no Scale: X11 can't scale one display sharply. Picking
- * a lower resolution is how this session makes things larger, and the text
- * size makes text larger in the apps that read Xft.dpi. */
+ * On X there's no scale, since X11 can't scale one display sharply: picking
+ * a lower resolution is how that session makes things larger, and the text
+ * size makes text larger in the apps that read Xft.dpi. Under Wayland each
+ * display has its own scale, which does both, in place of the text size, and
+ * there's no mirroring, which dwl doesn't do. There it is a layer surface
+ * over the output with the card drawn in it. */
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/XF86keysym.h>
@@ -49,9 +56,14 @@ static Display *dpy;
 static int screen;
 static Window root, win;
 static DvVisual vis;
+static double xk = 1;                /* on X: the session's scale (dv_xscale), pixels to a unit */
 static DvTheme theme;
 static cairo_surface_t *surface;
 static int winx, winy, winh, anchor;
+static DvWl *wl;                    /* under Wayland, with its surface */
+static DvWsurface *wsurf;
+static int anchorset, fromright;    /* the anchor given; from the right edge */
+static Atom scaleatom;
 static double ox, oy, cw;
 static double px = -1, py = -1;
 static guint redrawid;
@@ -61,7 +73,7 @@ static Cursor arrow, hand, grabbing;
 static char selname[32];
 
 /* the cursor: a section, and where in it */
-enum { S_DISPLAYS, S_BRIGHTNESS, S_TEXT, S_RESOLUTION, S_REFRESH, S_MIRROR, S_LAYOUT, S_COUNT };
+enum { S_DISPLAYS, S_BRIGHTNESS, S_TEXT, S_SCALE, S_RESOLUTION, S_REFRESH, S_MIRROR, S_LAYOUT, S_COUNT };
 static int cursoron, section = -1, selected;
 
 /* changes under way */
@@ -84,7 +96,7 @@ static int rotidx;
 static double rotx, roty;
 
 /* what can be pointed at */
-enum { H_PICK, H_BRIGHT, H_TEXT, H_RES, H_REFRESH, H_MIRROR, H_MAPRECT, H_MAP, H_ROT, H_MENU };
+enum { H_PICK, H_BRIGHT, H_TEXT, H_SCALE, H_RES, H_REFRESH, H_MIRROR, H_MAPRECT, H_MAP, H_ROT, H_MENU };
 typedef struct {
 	DvRect r;
 	int kind, index;
@@ -166,7 +178,7 @@ mirroravailable(void)
 {
 	Disp *b = builtin();
 
-	return b && b->enabled && ds.n > 1;
+	return b && b->enabled && ds.n > 1 && !ds.nomirror;
 }
 
 /* the rects the layout shows: those asked for while a change runs, and with
@@ -224,12 +236,14 @@ counts(int s)
 	Disp *d = current(), *seg[MAXDISP];
 	Size sz[MAXOPTS];
 	Refresh rf[MAXOPTS];
+	double sc[MAXOPTS];
 
 	switch (s) {
 	case S_DISPLAYS: return segments(seg) > 1 ? segments(seg) : 0;
 	case S_BRIGHTNESS: return d && d->brightness >= 0;
-	case S_TEXT: return 1;
-	case S_RESOLUTION: return d ? resolutions(d, sz) : 0;
+	case S_TEXT: return ds.textpx > 0;
+	case S_SCALE: return d ? scales(d, sc) : 0;
+	case S_RESOLUTION: return d && !(ds.onescale && d->scale > 0) ? resolutions(d, sz) : 0;
 	case S_REFRESH: return d ? refreshes(d, rf) : 0;
 	case S_MIRROR: return mirroravailable() ? 2 : 0;
 	case S_LAYOUT: return layoutmovable();
@@ -368,6 +382,18 @@ setresolution(int i)
 }
 
 static void
+setscale(int i)
+{
+	Disp *d = current();
+	double sc[MAXOPTS];
+
+	if (!d || !backend->setscale || i < 0 || i >= scales(d, sc) || fabs(sc[i] - d->scale) < 0.005)
+		return;
+	busy = 1;
+	backend->setscale(d->name, sc[i]);
+}
+
+static void
 setrefresh(int i)
 {
 	Disp *d = current();
@@ -455,6 +481,7 @@ activate(void)
 		if (selected >= 0 && selected < segments(seg))
 			snprintf(selname, sizeof selname, "%s", seg[selected]->name);
 		break;
+	case S_SCALE: setscale(selected); break;
 	case S_RESOLUTION: setresolution(selected); break;
 	case S_REFRESH: setrefresh(selected); break;
 	case S_MIRROR: setmirror(selected == 0); break;
@@ -494,7 +521,7 @@ movecursorh(int delta)
 		selected = selected + delta < 0 ? 0 : selected + delta >= n ? n - 1 : selected + delta;
 		snprintf(selname, sizeof selname, "%s", seg[selected]->name);
 		break;
-	case S_RESOLUTION: case S_REFRESH: case S_MIRROR:
+	case S_SCALE: case S_RESOLUTION: case S_REFRESH: case S_MIRROR:
 		n = counts(section);
 		selected = selected + delta < 0 ? 0 : selected + delta >= n ? n - 1 : selected + delta;
 		break;
@@ -650,6 +677,25 @@ pills(cairo_t *cr, double y, const char *title, const char *value, int s, int ki
 		addhit(r, kind, i, NULL);
 	}
 	return h + ph + 4;
+}
+
+/* A display's scale, and the room it leaves: "1.5×", "looks like 1920×1200". */
+static double
+scaling(cairo_t *cr, double y, int draw)
+{
+	Disp *d = current();
+	double sc[MAXOPTS];
+	char labels[MAXOPTS][16], v[48];
+	int n = scales(d, sc), i, active = -1;
+	Size sz = lookslike(d);
+
+	for (i = 0; i < n; i++) {
+		snprintf(labels[i], sizeof labels[i], "%.3g×", sc[i]);
+		if (fabs(sc[i] - d->scale) < 0.005)
+			active = i;
+	}
+	snprintf(v, sizeof v, "looks like %d×%d", sz.w, sz.h);
+	return pills(cr, y, "SCALE", v, S_SCALE, H_SCALE, labels, n, active, draw);
 }
 
 static double
@@ -839,8 +885,14 @@ layout(cairo_t *cr, int draw)
 		SEP();
 		NEXT(brightness(cr, y, draw));
 	}
-	SEP();
-	NEXT(textsize(cr, y, draw));
+	if (visible(S_TEXT)) {
+		SEP();
+		NEXT(textsize(cr, y, draw));
+	}
+	if (visible(S_SCALE)) {
+		SEP();
+		NEXT(scaling(cr, y, draw));
+	}
 	if (visible(S_RESOLUTION)) {
 		SEP();
 		NEXT(resolution(cr, y, draw));
@@ -872,8 +924,10 @@ resize(void)
 	h = h > maxheight ? maxheight : h;
 	if (h != winh) {
 		winh = h;
-		XResizeWindow(dpy, win, width, winh);
-		cairo_xlib_surface_set_size(surface, width, winh);
+		if (!wl) {
+			XResizeWindow(dpy, win, dv_pixels(width, xk), dv_pixels(winh, xk));
+			dv_xresize(surface, width, winh);
+		}
 	}
 }
 
@@ -930,12 +984,19 @@ tooltip(cairo_t *cr)
 	dv_tooltip(cr, &theme, font, h->tip, h->r.x + h->r.w / 2, y, 4, width - 4);
 }
 
+static gboolean redrawnow(gpointer data);
+
 static void
 draw(void)
 {
 	cairo_t *cr;
 
 	resize();
+	if (wl && !(surface = dv_wbufferpart(wsurf, winx, winy, width, winh))) {
+		if (!redrawid) /* both buffers on screen: soon */
+			redrawid = g_timeout_add(8, redrawnow, NULL);
+		return;
+	}
 	cr = context(surface);
 	cairo_push_group(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
@@ -957,7 +1018,10 @@ draw(void)
 	cairo_paint(cr);
 	cairo_destroy(cr);
 	cairo_surface_flush(surface);
-	XFlush(dpy);
+	if (wl)
+		dv_wpresent(wsurf);
+	else
+		XFlush(dpy);
 }
 
 static gboolean
@@ -1006,6 +1070,13 @@ quit(void)
 		g_source_remove(brightid);
 		brightnow(NULL);
 	}
+	if (wl) {
+		/* the roundtrip also lets a change just asked for end, so it's kept */
+		dv_wdestroy(wsurf);
+		wsurf = NULL;
+		dv_wroundtrip(wl);
+		exit(0);
+	}
 	XUngrabKeyboard(dpy, CurrentTime);
 	XUngrabPointer(dpy, CurrentTime);
 	XFlush(dpy);
@@ -1014,16 +1085,10 @@ quit(void)
 }
 
 static void
-keypress(XKeyEvent *e)
+keyact(KeySym sym, int ctrl)
 {
-	KeySym sym = XLookupKeysym(e, 0);
-	int ctrl = e->state & ControlMask, dx = 0, dy = 0;
+	int dx = 0, dy = 0;
 	Disp *d = current();
-
-	if (!((sym == XF86XK_MonBrightnessUp || sym == XF86XK_MonBrightnessDown)
-	      && !(e->state & (ShiftMask | ControlMask | Mod1Mask | Mod4Mask)))
-	    && dv_xlevelkey(e))
-		return;
 
 	if (*rotname) {
 		switch (sym) {
@@ -1075,6 +1140,18 @@ keypress(XKeyEvent *e)
 	redraw();
 }
 
+static void
+keypress(XKeyEvent *e)
+{
+	KeySym sym = XLookupKeysym(e, 0);
+
+	if (!((sym == XF86XK_MonBrightnessUp || sym == XF86XK_MonBrightnessDown)
+	      && !(e->state & (ShiftMask | ControlMask | Mod1Mask | Mod4Mask)))
+	    && dv_xlevelkey(e))
+		return;
+	keyact(sym, e->state & ControlMask);
+}
+
 static gboolean
 showtip(gpointer data)
 {
@@ -1097,15 +1174,18 @@ hitat(double x, double y)
 static void
 setcursor(int i)
 {
-	Cursor c = arrow;
+	int c = DV_WCURSORDEFAULT;
 
 	if (dragging == D_MAP)
-		c = grabbing;
+		c = DV_WCURSORMOVE;
 	else if (i >= 0 && hits[i].kind == H_MAPRECT && layoutmovable() && !npending)
-		c = hand;
+		c = DV_WCURSORHAND;
 	else if (i >= 0 && hits[i].kind != H_MAP && hits[i].kind != H_MENU)
-		c = hand;
-	XDefineCursor(dpy, win, c);
+		c = DV_WCURSORHAND;
+	if (wl)
+		dv_wcursor(wsurf, c);
+	else
+		XDefineCursor(dpy, win, c == DV_WCURSORMOVE ? grabbing : c == DV_WCURSORHAND ? hand : arrow);
 }
 
 static void
@@ -1134,6 +1214,7 @@ motion(double x, double y)
 		case H_PICK: pointat(S_DISPLAYS, hits[i].index); break;
 		case H_BRIGHT: pointat(S_BRIGHTNESS, -1); break;
 		case H_TEXT: pointat(S_TEXT, -1); break;
+		case H_SCALE: pointat(S_SCALE, hits[i].index); break;
 		case H_RES: pointat(S_RESOLUTION, hits[i].index); break;
 		case H_REFRESH: pointat(S_REFRESH, hits[i].index); break;
 		case H_MIRROR: pointat(S_MIRROR, hits[i].index); break;
@@ -1150,18 +1231,18 @@ motion(double x, double y)
 }
 
 static void
-press(XButtonEvent *e)
+press(int x, int y, int button)
 {
 	int i;
 	Disp *seg[MAXDISP];
 
-	if (e->x < 0 || e->y < 0 || e->x >= width || e->y >= winh) {
+	if (x < 0 || y < 0 || x >= width || y >= winh) {
 		quit();
 		return;
 	}
-	i = hitat(e->x, e->y);
+	i = hitat(x, y);
 	if (*rotname) {
-		if (i >= 0 && hits[i].kind == H_ROT && e->button == Button1) {
+		if (i >= 0 && hits[i].kind == H_ROT && button == Button1) {
 			rotidx = hits[i].index;
 			applyrotate();
 		} else {
@@ -1172,8 +1253,8 @@ press(XButtonEvent *e)
 	}
 	if (i < 0)
 		return;
-	if (e->button == Button4 || e->button == Button5) {
-		int delta = e->button == Button4 ? 1 : -1;
+	if (button == Button4 || button == Button5) {
+		int delta = button == Button4 ? 1 : -1;
 
 		if (hits[i].kind == H_BRIGHT && current())
 			setbright(current()->brightness + delta * 5, brightnessms);
@@ -1184,31 +1265,32 @@ press(XButtonEvent *e)
 	}
 	switch (hits[i].kind) {
 	case H_PICK:
-		if (e->button == Button1 && hits[i].index < segments(seg))
+		if (button == Button1 && hits[i].index < segments(seg))
 			snprintf(selname, sizeof selname, "%s", seg[hits[i].index]->name);
 		break;
 	case H_BRIGHT:
-		if (e->button == Button1) {
+		if (button == Button1) {
 			dragging = D_BRIGHT;
-			setbright((int)round(1 + 99 * dv_sliderat(brightrow, e->x)), brightnessms);
+			setbright((int)round(1 + 99 * dv_sliderat(brightrow, x)), brightnessms);
 		}
 		break;
 	case H_TEXT:
-		if (e->button == Button1) {
+		if (button == Button1) {
 			dragging = D_TEXT;
-			dragtext = dv_sliderat(textrow, e->x) * (LENGTH(textstops) - 1);
+			dragtext = dv_sliderat(textrow, x) * (LENGTH(textstops) - 1);
 		}
 		break;
-	case H_RES: if (e->button == Button1) setresolution(hits[i].index); break;
-	case H_REFRESH: if (e->button == Button1) setrefresh(hits[i].index); break;
-	case H_MIRROR: if (e->button == Button1) setmirror(hits[i].index == 0); break;
+	case H_SCALE: if (button == Button1) setscale(hits[i].index); break;
+	case H_RES: if (button == Button1) setresolution(hits[i].index); break;
+	case H_REFRESH: if (button == Button1) setrefresh(hits[i].index); break;
+	case H_MIRROR: if (button == Button1) setmirror(hits[i].index == 0); break;
 	case H_MAPRECT:
-		if (e->button == Button3) {
-			openrotate(maprects[hits[i].index].name, e->x, e->y);
-		} else if (e->button == Button1) {
+		if (button == Button3) {
+			openrotate(maprects[hits[i].index].name, x, y);
+		} else if (button == Button1) {
 			dragging = D_MAP;
 			dragrect = hits[i].index;
-			pressx = e->x, pressy = e->y;
+			pressx = x, pressy = y;
 			dragdx = dragdy = 0;
 		}
 		break;
@@ -1217,7 +1299,7 @@ press(XButtonEvent *e)
 }
 
 static void
-release(XButtonEvent *e)
+release(int x, int y)
 {
 	if (dragging == D_TEXT) {
 		settext((int)round(dragtext));
@@ -1228,11 +1310,11 @@ release(XButtonEvent *e)
 		int n;
 
 		if (fabs(dragdx) + fabs(dragdy) > 3 && layoutmovable() && !busy) {
-			double x = mapbx + ((mapox + (maprects[dragrect].x - mapbx) * mapratio + dragdx) - mapox) / mapratio;
-			double y = mapby + ((mapoy + (maprects[dragrect].y - mapby) * mapratio + dragdy) - mapoy) / mapratio;
+			double tox = mapbx + ((mapox + (maprects[dragrect].x - mapbx) * mapratio + dragdx) - mapox) / mapratio;
+			double toy = mapby + ((mapoy + (maprects[dragrect].y - mapby) * mapratio + dragdy) - mapoy) / mapratio;
 
 			n = layoutrects(r);
-			if (dropdisplay(r, n, name, x, y, 8 / mapratio))
+			if (dropdisplay(r, n, name, tox, toy, 8 / mapratio))
 				applylayout(r, n);
 		} else {
 			snprintf(selname, sizeof selname, "%s", name);
@@ -1241,13 +1323,52 @@ release(XButtonEvent *e)
 	dragging = D_NONE;
 	dragrect = -1;
 	dragdx = dragdy = 0;
-	setcursor(hitat(e->x, e->y));
+	setcursor(hitat(x, y));
+	redraw();
+}
+
+/* On X: under the bar's button, inside the monitor's edges. */
+static void
+xplace(int rescaled)
+{
+	int mx, my, mw, mh;
+
+	dv_xmonitor(dpy, screen, xk, &mx, &my, &mw, &mh);
+	if (rescaled)   /* the button is as far from the right as it was */
+		anchor = mx + mw - fromright;
+	fromright = mx + mw - anchor;
+	winx = anchor - width / 2;
+	if (winx > mx + mw - width - edge)
+		winx = mx + mw - width - edge;
+	if (winx < mx + edge)
+		winx = mx + edge;
+	winy = my + barheight + bargap;
+}
+
+/* The session's scale changed, from here most likely: the panel too. */
+static void
+rescale(void)
+{
+	double k = dv_xscale(dpy);
+
+	if (k == xk)
+		return;
+	xk = k;
+	dv_iconscale(xk);
+	cairo_surface_set_device_scale(surface, xk, xk);
+	xplace(1);
+	dv_xplace(dpy, win, winx, winy, width, winh, xk);
+	dv_xresize(surface, width, winh);
+	px = py = -1;
 	redraw();
 }
 
 static void
 xevent(XEvent *ev, void *data)
 {
+	if (ev->type == PropertyNotify && ev->xproperty.window == root && ev->xproperty.atom == scaleatom)
+		rescale();
+	dv_xunits(ev, xk);
 	backend->event(ev);
 	if (ev->xany.window != win && ev->type != KeyPress && ev->type != ButtonPress && ev->type != ButtonRelease &&
 	    ev->type != MotionNotify)
@@ -1261,10 +1382,10 @@ xevent(XEvent *ev, void *data)
 		keypress(&ev->xkey);
 		break;
 	case ButtonPress:
-		press(&ev->xbutton);
+		press(ev->xbutton.x, ev->xbutton.y, ev->xbutton.button);
 		break;
 	case ButtonRelease:
-		release(&ev->xbutton);
+		release(ev->xbutton.x, ev->xbutton.y);
 		break;
 	case MotionNotify:
 		motion(ev->xmotion.x, ev->xmotion.y);
@@ -1288,6 +1409,7 @@ list(void)
 		Disp *d = &ds.d[i];
 		Size sz[MAXOPTS];
 		Refresh rf[MAXOPTS];
+		double sc[MAXOPTS];
 		char title[96], specs[96], label[16];
 
 		displaytitle(d, title, sizeof title);
@@ -1298,7 +1420,17 @@ list(void)
 			       *d->mirrorof ? ", mirroring " : "", d->mirrorof);
 		if (d->brightness >= 0)
 			printf("  brightness %d%%\n", d->brightness);
-		if ((n = resolutions(d, sz))) {
+		if (d->enabled && d->scale > 0) {
+			Size u = lookslike(d);
+
+			printf("  scale %.4g, looks like %dx%d; of", d->scale, u.w, u.h);
+			if (!(n = scales(d, sc)))
+				printf(" no others");
+			for (j = 0; j < n; j++)
+				printf(" %.4g", sc[j]);
+			printf("\n");
+		}
+		if (!(ds.onescale && d->scale > 0) && (n = resolutions(d, sz))) {
 			printf("  resolutions");
 			for (j = 0; j < n; j++) {
 				resolutionlabel(sz[j].w, sz[j].h, label, sizeof label);
@@ -1313,7 +1445,8 @@ list(void)
 			printf("\n");
 		}
 	}
-	printf("%stext size %dpx\n", ds.n ? "\n" : "", ds.textpx);
+	if (ds.textpx > 0)
+		printf("%stext size %dpx\n", ds.n ? "\n" : "", ds.textpx);
 	return 0;
 }
 
@@ -1324,11 +1457,84 @@ stop(gpointer data)
 	return G_SOURCE_REMOVE;
 }
 
+/* ------------------------------------------------------------------ Wayland */
+
+/* Over the whole output, again whenever its size in units changes: at another
+ * scale the card stays under the button that opened it, which keeps its
+ * distance from the right of the bar. */
+static void
+wconfigure(DvWsurface *s, int w, int h, void *data)
+{
+	if (!w || !h)
+		quit(); /* its output went away */
+	if (!anchorset) {
+		anchorset = 1;
+		anchor = w / 2;
+	}
+	if (fromright < 0)
+		fromright = anchor > w / 2 ? w - anchor : 0;
+	if (fromright)
+		anchor = w - fromright;
+	winx = anchor - width / 2;
+	if (winx > w - width - edge)
+		winx = w - width - edge;
+	if (winx < edge)
+		winx = edge;
+	winy = barheight + bargap;
+	redraw();
+}
+
+static void
+winput(const DvWinput *e, void *data)
+{
+	if (!wsurf)
+		return;
+	switch (e->type) {
+	case DV_WKEY:
+		/* the key's own symbol, as XLookupKeysym(e, 0): h and H alike */
+		keyact(e->sym >= 'A' && e->sym <= 'Z' ? e->sym + 32 : e->sym, e->mods & DV_WCTRL);
+		break;
+	case DV_WPRESS:
+		press((int)floor(e->x) - winx, (int)floor(e->y) - winy, e->button);
+		break;
+	case DV_WRELEASE:
+		release((int)floor(e->x) - winx, (int)floor(e->y) - winy);
+		break;
+	case DV_WENTER:
+	case DV_WMOTION:
+		motion(floor(e->x) - winx, floor(e->y) - winy);
+		break;
+	case DV_WLEAVE:
+		if (!dragging) {
+			px = py = -1;
+			redraw();
+		}
+		break;
+	}
+}
+
+static int
+wmain(void)
+{
+	ox = oy = DV_POPUPBORDER + DV_POPUPPAD;
+	cw = width - 2 * ox;
+	section = visible(S_BRIGHTNESS) ? S_BRIGHTNESS : -1;
+	clampcursor();
+	fromright = -1;
+	dv_winput(wl, winput, NULL);
+	dv_wwatch(wl);
+	wsurf = dv_wpanel(wl, "sxn-display", wconfigure, NULL);
+	g_unix_signal_add(SIGTERM, stop, NULL);
+	g_unix_signal_add(SIGINT, stop, NULL);
+	g_main_loop_run(g_main_loop_new(NULL, FALSE));
+	return 0;
+}
+
 int
 main(int argc, char *argv[])
 {
 	const char *barx = getenv("SXN_BAR_X");
-	int i, xarg = -1, listing = 0, rx, ry, wx, wy, grabbed, mx, my, mw, mh;
+	int i, xarg = -1, listing = 0, keeping = 0, rx, ry, wx, wy, grabbed;
 	unsigned int mask;
 	Window dummy;
 
@@ -1338,18 +1544,47 @@ main(int argc, char *argv[])
 			backend = &demo;
 		else if (!strcmp(argv[i], "--list"))
 			listing = 1;
+		else if (!strcmp(argv[i], "--restore"))
+			keeping = 1;
+		else if (!strcmp(argv[i], "--keep"))
+			keeping = 2;
 		else if (argv[i][0] >= '0' && argv[i][0] <= '9')
 			xarg = atoi(argv[i]);
 		else {
-			fputs("usage: sxn-display [--demo] [--list] [x]\n", stderr);
+			fputs("usage: sxn-display [--demo] [--list] [x] | --restore | --keep\n", stderr);
 			return 2;
 		}
+	}
+	if (getenv("WAYLAND_DISPLAY")) {
+		if (!(wl = dv_wopen())) {
+			fputs("sxn-display: can't open the Wayland display\n", stderr);
+			return 1;
+		}
+		if (keeping)
+			return keeping == 1 ? restoredisplays(wl) : keepdisplays(wl);
+		if (backend == &xrr)
+			backend = &wlr;
+		dv_themedefaults(&theme);
+		dv_themeload(&theme);
+		if (!backend->start(wl))
+			fputs("sxn-display: the compositor doesn't let displays be set\n", stderr);
+		if (listing)
+			return list();
+		anchorset = xarg >= 0 || barx;
+		anchor = xarg >= 0 ? xarg : barx ? atoi(barx) : 0;
+		return wmain();
+	}
+	if (keeping) {
+		fputs("sxn-display: only under Wayland; sxn-dwm-session does it on X\n", stderr);
+		return 1;
 	}
 	if (!(dpy = XOpenDisplay(NULL))) {
 		fputs("sxn-display: can't open the display\n", stderr);
 		return 1;
 	}
 	screen = DefaultScreen(dpy);
+	xk = dv_xscale(dpy);
+	dv_iconscale(xk);
 	root = RootWindow(dpy, screen);
 	dv_themedefaults(&theme);
 	dv_themeload(&theme);
@@ -1359,14 +1594,10 @@ main(int argc, char *argv[])
 		return list();
 
 	XQueryPointer(dpy, root, &dummy, &dummy, &rx, &ry, &wx, &wy, &mask);
-	anchor = xarg >= 0 ? xarg : barx ? atoi(barx) : rx;
-	dv_xmonitor(dpy, screen, &mx, &my, &mw, &mh);
-	winx = anchor - width / 2;
-	if (winx > mx + mw - width - edge)
-		winx = mx + mw - width - edge;
-	if (winx < mx + edge)
-		winx = mx + edge;
-	winy = my + barheight + bargap;
+	anchor = (int)((xarg >= 0 ? xarg : barx ? atoi(barx) : rx) / xk); /* on the root: pixels */
+	xplace(0);
+	scaleatom = XInternAtom(dpy, "_SXN_SCALE", False);
+	XSelectInput(dpy, root, PropertyChangeMask);
 	ox = oy = DV_POPUPBORDER + DV_POPUPPAD;
 	cw = width - 2 * ox;
 
@@ -1376,8 +1607,8 @@ main(int argc, char *argv[])
 
 	dv_xvisual(dpy, screen, &vis);
 	winh = 100;
-	win = dv_xpopup(dpy, screen, &vis, winx, winy, width, winh, "sxn-display", "DROPDOWN_MENU");
-	surface = cairo_xlib_surface_create(dpy, win, vis.visual, width, winh);
+	win = dv_xpopup(dpy, screen, &vis, winx, winy, width, winh, xk, "sxn-display", "DROPDOWN_MENU");
+	surface = dv_xsurface(dpy, win, vis.visual, width, winh, xk);
 	resize();
 	arrow = XCreateFontCursor(dpy, XC_left_ptr);
 	hand = XCreateFontCursor(dpy, XC_hand2);

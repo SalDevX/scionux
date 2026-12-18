@@ -1,0 +1,167 @@
+#!/bin/bash
+# The dwm session's scale: how many pixels everything is drawn at for one of
+# its units, so text and controls are a readable size at the built-in
+# screen's own resolution, which the session never changes (a mode change
+# blanks the screen for a second and a half, and a smaller mode is blurred).
+#   sxn-dwm-scale                the scale, in hundredths
+#   sxn-dwm-scale restore        at login: the scale picked last, in hundredths
+#   sxn-dwm-scale set <150>      picks one (100 to 400) and keeps it
+#
+# Scionux's programs and dwm follow the root's _SXN_SCALE as it changes.
+# Other programs read what else is set here as they start: the text's dots an
+# inch (GTK, Qt, Chromium, Electron, Alacritty; Qt 6 sizes everything by it)
+# and the pointer's size. X has one scale for every display.
+
+state="${XDG_STATE_HOME:-$HOME/.local/state}/scionux"
+run="${XDG_RUNTIME_DIR:-/tmp}"
+
+current() {
+  local v
+  v=$(xprop -root _SXN_SCALE 2>/dev/null)
+  v=${v##*= }
+  [[ $v =~ ^[0-9]+$ ]] && echo "$v" || echo 100
+}
+
+# The scale to start with: the one picked; else the one nearest the size
+# things were at the smaller resolution the display panel used to set; else,
+# on a Retina screen, nearest 1680 across, and up to 2. It is one the panel offers
+# (model.c's scales(): those that leave whole units), and kept, since the
+# resolution it was worked out from is saved as the screen's own after this.
+startscale() {
+  local v output full tall mm was="" s best=100 steps=()
+  v=$(cat "$state/scale" 2>/dev/null)
+  if [[ $v =~ ^[0-9]+$ ]] && (( v >= 100 && v <= 400 )); then
+    echo "$v"
+    return
+  fi
+  read -r output full tall mm < <(xrandr --current 2>/dev/null | awk '
+    /^[^ ]/ { on = $2 == "connected" && $1 ~ /^(eDP|LVDS|DSI)/; if (on) { o = $1; mm = 0; for (i = 3; i <= NF; i++) if ($i ~ /^[0-9]+mm$/) { mm = $i + 0; break } } next }
+    on && $1 ~ /^[0-9]+x[0-9]+$/ { split($1, s, "x"); if (s[1] * s[2] > best) { best = s[1] * s[2]; w = s[1]; h = s[2]; n = o; wide = mm } }
+    END { if (w) print n, w, h, wide }')
+  if [[ -z $full ]]; then
+    echo 100
+    return
+  fi
+  for s in 100 125 150 175 200 225 250 300; do
+    (( s == 100 || (full * 100 % s == 0 && tall * 100 % s == 0 && tall * 100 / s >= 720) )) && steps+=("$s")
+  done
+  [[ -f $state/displays ]] && was=$(awk -v o="$output" '$1 == o { split($2, s, "x"); print s[1]; exit }' "$state/displays")
+  if [[ $was =~ ^[0-9]+$ ]] && (( was > 0 )); then
+    v=$(( full * 100 / was ))
+  elif (( mm > 0 && full * 254 / (mm * 10) >= 160 )); then   # dots an inch
+    v=$(( full * 100 / 1680 ))
+    (( v <= 200 )) || v=200
+  else
+    v=100
+  fi
+  for s in "${steps[@]}"; do
+    (( (s > v ? s - v : v - s) < (best > v ? best - v : v - best) )) && best=$s
+  done
+  mkdir -p "$state"
+  echo "$best" >"$state/scale"
+  echo "$best"
+}
+
+# The size the pointer has at scale 1, as Xfce sets it (16 unless its
+# settings say otherwise).
+cursorbase() {
+  local v
+  v=$(xfconf-query -c xsettings -p /Gtk/CursorThemeSize 2>/dev/null)
+  [[ $v =~ ^[0-9]+$ ]] && (( v > 0 )) && echo "$v" || echo 16
+}
+
+# A trackpad's or mouse's steps are in pixels, which are that much smaller:
+# its movements are multiplied, so the pointer goes as far across the glass.
+# Only for devices that send movements: one that sends places (a touchscreen,
+# a virtual machine's tablet) would point elsewhere.
+pointers() {
+  local id k
+  k=$(printf '%d.%02d' $(( $1 / 100 )) $(( $1 % 100 )))
+  while read -r id; do
+    xinput list "$id" 2>/dev/null | grep -q 'Mode: absolute' && continue
+    xinput set-prop "$id" "Coordinate Transformation Matrix" "$k" 0 0 0 "$k" 0 0 0 1 2>/dev/null
+  done < <(xinput list --short 2>/dev/null | sed -n '/slave  *pointer/{/XTEST/d;s/.*id=\([0-9]*\).*/\1/p}')
+}
+
+# picom rounds the windows' corners in pixels. Your own picom.conf, which Xfce
+# uses too, stays as it is; above scale 1 picom runs on a copy with those
+# sizes multiplied.
+compositor() {
+  local conf="" f copy="$run/sxn-picom-${DISPLAY//[^0-9]/_}.conf"
+  for f in "${XDG_CONFIG_HOME:-$HOME/.config}"/{picom.conf,picom/picom.conf}; do
+    [[ -f $f ]] && { conf=$f; break; }
+  done
+  if (( $1 == 100 )) || [[ -z $conf ]]; then
+    rm -f "$copy"
+    return 1
+  fi
+  awk -v k="$1" '
+    /^[ \t]*(corner-radius|shadow-radius|shadow-offset-x|shadow-offset-y)[ \t]*[=:]/ {
+      match($0, /-?[0-9]+(\.[0-9]+)?/)
+      n = substr($0, RSTART, RLENGTH) * k / 100
+      $0 = substr($0, 1, RSTART - 1) int(n + (n < 0 ? -0.5 : 0.5)) substr($0, RSTART + RLENGTH)
+    }
+    { print }' "$conf" >"$copy"
+  echo "$copy"
+}
+
+apply() { # scale
+  local scale=$1 text
+  text=$(cat "$state/text-size" 2>/dev/null)
+  [[ $text =~ ^[0-9]+$ ]] && (( text >= 9 && text <= 20 )) || text=""
+  # left unset at scale 1 with no text size picked: Alacritty then goes by
+  # the screen's own
+  if [[ -n $text ]] || (( scale != 100 )) || xrdb -query | grep -q '^Xft\.dpi:'; then
+    xrdb -merge <<<"Xft.dpi: $(( (${text:-12} * 8 * scale + 50) / 100 ))"
+  fi
+  xrdb -merge <<<"Xcursor.size: $(( ($(cursorbase) * scale + 50) / 100 ))"
+  if (( scale == 100 )); then
+    xprop -root -remove _SXN_SCALE
+  else
+    xprop -root -f _SXN_SCALE 32c -set _SXN_SCALE "$scale"
+  fi
+  xsetroot -cursor_name left_ptr
+  pointers "$scale"
+}
+
+case ${1:-} in
+  "") current ;;
+  restore)
+    scale=$(startscale)
+    apply "$scale"
+    compositor "$scale" >/dev/null
+    echo "$scale"
+    ;;
+  set)
+    if [[ ! ${2:-} =~ ^[0-9]+$ ]] || (( $2 < 100 || $2 > 400 )); then
+      echo "usage: sxn-dwm-scale set <100 to 400>" >&2
+      exit 2
+    fi
+    mkdir -p "$state"
+    echo "$2" >"$state/scale"
+    apply "$2"
+    "$0" picom restart
+    ;;
+  picom) # picom with the sizes for the scale in use; restart: in place of this display's
+    if [[ ${2:-} == restart ]]; then
+      pids=()
+      for pid in $(pgrep -u "$(id -u)" -x picom); do
+        tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | grep -qx "DISPLAY=$DISPLAY" && kill "$pid" && pids+=("$pid")
+      done
+      (( ${#pids[@]} )) || exit 0   # none was running: none is wanted
+      for pid in "${pids[@]}"; do
+        timeout 2 tail --pid="$pid" -f /dev/null   # X takes one compositor at a time
+      done
+      setsid -f "$0" picom </dev/null >/dev/null 2>&1
+      exit 0
+    fi
+    if conf=$(compositor "$(current)"); then
+      exec picom --config "$conf"
+    fi
+    exec picom
+    ;;
+  *)
+    echo "usage: sxn-dwm-scale [restore | set <hundredths>]" >&2
+    exit 2
+    ;;
+esac

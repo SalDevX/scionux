@@ -128,6 +128,7 @@ static Display *dpy;
 static int screen;
 static Window root, win;
 static DvVisual vis;
+static double xk = 1;                /* on X: the session's scale (dv_xscale), pixels to a unit */
 static cairo_surface_t *surface;
 static PangoContext *pango;
 static int winx, winy, winw, winh, mapped;
@@ -135,7 +136,7 @@ static int winx, winy, winw, winh, mapped;
 /* On Wayland: the compositor, and the decks' layer surface while any show. */
 static DvWl *wl;
 static DvWsurface *wsurf;
-static Atom bar_state, net_client_list, net_active_window;
+static Atom bar_state, net_client_list, net_active_window, scaleatom;
 
 static GMainLoop *loop;
 static GDBusConnection *bus;
@@ -787,7 +788,8 @@ shape(void)
 		return;
 	}
 	for (i = 0; i < nbands; i++)
-		rects[i] = (XRectangle){ bands[i].x, bands[i].y, bands[i].w, bands[i].h };
+		rects[i] = (XRectangle){ bands[i].x * xk, bands[i].y * xk, dv_pixels(bands[i].w, xk),
+		                         dv_pixels(bands[i].h, xk) };
 	XShapeCombineRectangles(dpy, win, ShapeInput, 0, 0, rects, nbands, ShapeSet, Unsorted);
 }
 
@@ -1111,8 +1113,8 @@ cardinals(Window w, Atom a, unsigned long *n)
 	return (long *)data;
 }
 
-/* The bar's state from dwm: [0] the bar is on, [4] a fullscreen window is in
- * view. */
+/* The bar's state from dwm, or from dwl through the runtime folder's "bar":
+ * [0] the bar is on, [4] a fullscreen window is in view. */
 static int
 barstate(int i, int def)
 {
@@ -1120,10 +1122,15 @@ barstate(int i, int def)
 	long *v;
 	int r = def;
 
-	/* dwl doesn't publish its state yet: the bar's exclusive zone keeps the
-	 * deck below it, and nothing is held for a fullscreen window. */
-	if (wl)
-		return def;
+	if (wl) {
+		long w[5];
+		char buf[256];
+
+		if (dv_runread("bar", buf, sizeof buf) < 0 ||
+		    sscanf(buf, "%ld %ld %ld %ld %ld", &w[0], &w[1], &w[2], &w[3], &w[4]) != 5 || i >= 5)
+			return def;
+		return w[i];
+	}
 	v = cardinals(root, bar_state, &n);
 
 	if (v && n > (unsigned long)i)
@@ -1147,15 +1154,17 @@ placewindow(void)
 		mh = info[0].height;
 		XFree(info);
 	}
+	mx = (int)round(mx / xk), my = (int)round(my / xk);
+	mw = dv_pixels(mw, 1 / xk), mh = dv_pixels(mh, 1 / xk);
 	top = (barstate(0, 1) ? barheight : 0) + gapsout;
 	winx = mx + mw - gapsout - maxwidth;
 	winy = my + top;
 	if (winw != maxwidth || winh != mh - top - gapsout) {
 		winw = maxwidth;
 		winh = mh - top - gapsout;
-		cairo_xlib_surface_set_size(surface, winw, winh);
+		dv_xresize(surface, winw, winh);
 	}
-	XMoveResizeWindow(dpy, win, winx, winy, winw, winh);
+	dv_xplace(dpy, win, winx, winy, winw, winh, xk);
 }
 
 static void
@@ -1208,6 +1217,31 @@ raise_(void)
 	}
 }
 
+/* The same under dwl, by app id: the card's desktop entry or app name, or
+ * failing that an app id ending in it (org.gnome.Nautilus for Nautilus). The
+ * window opened last wins, as on X; dwl's "cycle" with one window goes to its
+ * workspace and focuses it. */
+static void
+wfocusapp(Note *n)
+{
+	const DvWtoplevel *t;
+	const char *want[2] = { n->entry, n->app }, *dot;
+	int count = dv_wtoplevellist(wl, &t), i, j, tail;
+	char line[96];
+
+	for (tail = 0; tail < 2; tail++)
+		for (i = count; i-- > 0;)
+			for (j = 0; j < 2; j++) {
+				dot = strrchr(t[i].appid, '.');
+				if (!want[j] || !*want[j] || (tail && !dot) ||
+				    strcasecmp(tail ? dot + 1 : t[i].appid, want[j]))
+					continue;
+				snprintf(line, sizeof line, "cycle %s\n", t[i].id);
+				dv_runsend("request", line);
+				return;
+			}
+}
+
 /* Brings up a window of the card's app, for a click on a card without a
  * default action: dwm takes a taskbar activation as "go there". */
 static void
@@ -1221,9 +1255,10 @@ focusapp(Note *n)
 	char *want[2] = { n->entry, n->app };
 	int j;
 
-	/* dwl takes no activation requests yet. */
-	if (wl)
+	if (wl) {
+		wfocusapp(n);
 		return;
+	}
 	if (!list)
 		return;
 	for (i = count; i-- > 0 && !found;) {
@@ -1993,6 +2028,25 @@ press(int x, int y, int button)
 		shut(NULL);
 }
 
+/* The session's scale changed (the root's _SXN_SCALE): what's up is drawn
+ * again at it, where it was. */
+static void
+rescale(void)
+{
+	double k = dv_xscale(dpy);
+
+	if (k == xk)
+		return;
+	xk = k;
+	dv_iconscale(xk);
+	cairo_surface_set_device_scale(surface, xk, xk);
+	winw = winh = 0; /* a new size in pixels, whatever it is in units */
+	placewindow();
+	shape();
+	if (mapped)
+		draw();
+}
+
 static gboolean
 xevents(gint fd, GIOCondition cond, gpointer data)
 {
@@ -2000,7 +2054,12 @@ xevents(gint fd, GIOCondition cond, gpointer data)
 
 	while (XPending(dpy)) {
 		XNextEvent(dpy, &ev);
+		dv_xunits(&ev, xk);
 		switch (ev.type) {
+		case PropertyNotify:
+			if (ev.xproperty.window == root && ev.xproperty.atom == scaleatom)
+				rescale();
+			break;
 		case MotionNotify:
 			motion(ev.xmotion.x, ev.xmotion.y);
 			break;
@@ -2214,6 +2273,7 @@ wdaemonmain(void)
 	dv_themedefaults(&theme);
 	winw = maxwidth;
 	common();
+	dv_wtoplevels(wl, NULL, NULL); /* the windows, for a click to bring one up */
 	dv_winput(wl, winput, NULL);
 	dv_wwatch(wl);
 	g_main_loop_run(loop);
@@ -2236,14 +2296,18 @@ daemonmain(void)
 	bar_state = XInternAtom(dpy, "_SXN_BAR_STATE", False);
 	net_client_list = XInternAtom(dpy, "_NET_CLIENT_LIST", False);
 	net_active_window = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False);
+	scaleatom = XInternAtom(dpy, "_SXN_SCALE", False);
+	XSelectInput(dpy, root, PropertyChangeMask);
+	xk = dv_xscale(dpy);
+	dv_iconscale(xk);
 
 	dv_themedefaults(&theme);
 	dv_xvisual(dpy, screen, &vis);
 	winw = winh = 1;
-	win = dv_xpopup(dpy, screen, &vis, 0, 0, winw, winh, "sxn-notify", "NOTIFICATION");
+	win = dv_xpopup(dpy, screen, &vis, 0, 0, winw, winh, xk, "sxn-notify", "NOTIFICATION");
 	XSelectInput(dpy, win, ButtonPressMask | PointerMotionMask | EnterWindowMask | LeaveWindowMask | ExposureMask);
 	XDefineCursor(dpy, win, XCreateFontCursor(dpy, 60 /* XC_hand2 */));
-	surface = cairo_xlib_surface_create(dpy, win, vis.visual, winw, winh);
+	surface = dv_xsurface(dpy, win, vis.visual, winw, winh, xk);
 
 	common();
 	g_unix_fd_add(ConnectionNumber(dpy), G_IO_IN, xevents, NULL);

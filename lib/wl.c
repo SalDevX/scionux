@@ -7,6 +7,7 @@
  */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <math.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,7 +26,11 @@
 #include "ext-image-capture-source-v1-client-protocol.h"
 #include "ext-image-copy-capture-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
+#include "fractional-scale-v1-client-protocol.h"
+#include "viewporter-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "wlr-output-management-unstable-v1-client-protocol.h"
+#include "xdg-output-unstable-v1-client-protocol.h"
 #include "scionux.h"
 
 struct DvWl {
@@ -36,13 +41,18 @@ struct DvWl {
 	struct zwlr_layer_shell_v1 *layershell;
 	struct wp_cursor_shape_manager_v1 *shapes;
 	struct ext_session_lock_manager_v1 *lockmanager;
+	struct wp_viewporter *viewporter;
+	struct wp_fractional_scale_manager_v1 *fractions;
+	struct zxdg_output_manager_v1 *xdgoutputs;
 
 	/* The outputs, as the registry names them. */
 	struct {
 		struct wl_output *output;
+		struct zxdg_output_v1 *xdg;
 		uint32_t name;
 		int w, h;               /* its current mode, in pixels */
-		int scale, transform;   /* dwl's monitor rule: 2 on the Retina panel */
+		int lw, lh;             /* its size in the compositor's units, turned */
+		int scale, transform;   /* wl_output's: whole, 2 where it's really 1.5 */
 	} outputs[16];
 	int noutputs;
 	DvWlock *lock;                  /* the session lock, while we hold one */
@@ -59,6 +69,15 @@ struct DvWl {
 	DvWtoplevel *toplevelview;      /* the done ones, for dv_wtoplevellist */
 	void (*toplevelchanged)(void *data);
 	void *topleveldata;
+
+	/* The outputs' settings, bound only once dv_wheads asks. */
+	uint32_t headsname, headsversion, headserial;
+	struct zwlr_output_manager_v1 *headmanager;
+	struct Head *heads[DV_MAXHEADS];
+	int nheads;
+	DvWhead headview[DV_MAXHEADS];  /* for dv_wheadlist */
+	void (*headschanged)(void *data);
+	void *headsdata;
 
 	/* Window pictures, bound at the first dv_wcapture. */
 	uint32_t sourcesname, copyname;
@@ -90,7 +109,7 @@ typedef struct {
 	void *data;
 	size_t size;
 	int w, h, busy;         /* w and h in pixels: the surface's size times scale */
-	int scale;
+	double scale;
 	int part[4];            /* dv_wbufferpart's rectangle last drawn here (all
 	                           of it outside is clear); 0 wide when none */
 } Buffer;
@@ -105,8 +124,15 @@ struct DvWsurface {
 	/* Drawn at the output's scale: buffers scale times the size, cairo's
 	 * device scale making the programs' units the compositor's. The
 	 * compositor's preferred scale (wl_compositor 6) when it says, else the
-	 * largest of the outputs the surface is on, else of them all. */
-	int scale, prefscale;
+	 * largest of the outputs the surface is on, else of them all. A scale
+	 * between two whole ones (1.5) comes in 120ths from fractional-scale;
+	 * the buffer is then that many pixels, rounded, and a viewport says
+	 * what size they make. */
+	double scale;
+	int prefscale, frac;
+	struct wp_fractional_scale_v1 *fraction;
+	struct wp_viewport *viewport;
+	int viewed;             /* the viewport has a size set */
 	struct wl_output *on[16];
 	int non;
 	int reqw, reqh;         /* asked for; w and h are what was configured */
@@ -133,6 +159,7 @@ struct DvWlock {
 };
 
 static void lockoutput(DvWlock *l, struct wl_output *output);
+static void headsclose(DvWl *wl);
 
 static int outputindex(DvWl *wl, struct wl_output *o);
 static void rescaleall(DvWl *wl);
@@ -188,6 +215,62 @@ static const struct wl_output_listener outputlistener = {
 };
 static void lockforget(DvWlock *l, struct wl_output *output);
 
+static void xdgposition(void *data, struct zxdg_output_v1 *x, int32_t px, int32_t py) {}
+
+static void
+xdgsize(void *data, struct zxdg_output_v1 *x, int32_t w, int32_t h)
+{
+	DvWl *wl = data;
+	int i;
+
+	for (i = 0; i < wl->noutputs; i++)
+		if (wl->outputs[i].xdg == x)
+			wl->outputs[i].lw = w, wl->outputs[i].lh = h;
+}
+
+static void xdgdone(void *data, struct zxdg_output_v1 *x) {}
+static void xdgname(void *data, struct zxdg_output_v1 *x, const char *name) {}
+static void xdgdescription(void *data, struct zxdg_output_v1 *x, const char *d) {}
+
+static const struct zxdg_output_v1_listener xdglistener = {
+	xdgposition, xdgsize, xdgdone, xdgname, xdgdescription,
+};
+
+/* An output's size in the compositor's units, which wl_output alone gives
+ * only for whole scales; for those the registry named first once the manager
+ * has come too. */
+static void
+xdgoutputs(DvWl *wl)
+{
+	int i;
+
+	for (i = 0; wl->xdgoutputs && i < wl->noutputs; i++)
+		if (!wl->outputs[i].xdg) {
+			wl->outputs[i].xdg = zxdg_output_manager_v1_get_xdg_output(wl->xdgoutputs, wl->outputs[i].output);
+			zxdg_output_v1_add_listener(wl->outputs[i].xdg, &xdglistener, wl);
+		}
+}
+
+/* An output's size in the compositor's units. */
+static void
+outputunits(DvWl *wl, int i, int *w, int *h)
+{
+	int k = wl->outputs[i].scale > 0 ? wl->outputs[i].scale : 1, turned = wl->outputs[i].transform & 1;
+
+	*w = wl->outputs[i].lw > 0 ? wl->outputs[i].lw : (turned ? wl->outputs[i].h : wl->outputs[i].w) / k;
+	*h = wl->outputs[i].lh > 0 ? wl->outputs[i].lh : (turned ? wl->outputs[i].w : wl->outputs[i].h) / k;
+}
+
+/* Its scale: its pixels over that, to the nearest 120th. */
+static double
+outputscaleof(DvWl *wl, int i)
+{
+	int w, h, px = wl->outputs[i].transform & 1 ? wl->outputs[i].h : wl->outputs[i].w;
+
+	outputunits(wl, i, &w, &h);
+	return w > 0 && px > 0 ? round(120.0 * px / w) / 120 : wl->outputs[i].scale;
+}
+
 static void
 global(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
 {
@@ -203,21 +286,36 @@ global(void *data, struct wl_registry *registry, uint32_t name, const char *inte
 		wl->shapes = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
 	else if (!strcmp(interface, ext_foreign_toplevel_list_v1_interface.name))
 		wl->toplevelname = name;
+	else if (!strcmp(interface, zwlr_output_manager_v1_interface.name)) {
+		wl->headsname = name;
+		wl->headsversion = version < 4 ? version : 4;
+	}
 	else if (!strcmp(interface, ext_foreign_toplevel_image_capture_source_manager_v1_interface.name))
 		wl->sourcesname = name;
 	else if (!strcmp(interface, ext_image_copy_capture_manager_v1_interface.name))
 		wl->copyname = name;
 	else if (!strcmp(interface, ext_session_lock_manager_v1_interface.name))
 		wl->lockmanager = wl_registry_bind(registry, name, &ext_session_lock_manager_v1_interface, 1);
+	else if (!strcmp(interface, wp_viewporter_interface.name))
+		wl->viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
+	else if (!strcmp(interface, wp_fractional_scale_manager_v1_interface.name))
+		wl->fractions = wl_registry_bind(registry, name, &wp_fractional_scale_manager_v1_interface, 1);
+	else if (!strcmp(interface, zxdg_output_manager_v1_interface.name)) {
+		wl->xdgoutputs = wl_registry_bind(registry, name, &zxdg_output_manager_v1_interface, version < 3 ? version : 3);
+		xdgoutputs(wl);
+	}
 	else if (!strcmp(interface, wl_output_interface.name) && wl->noutputs < 16) {
 		struct wl_output *o = wl_registry_bind(registry, name, &wl_output_interface, version < 4 ? version : 4);
 
 		wl->outputs[wl->noutputs].output = o;
 		wl->outputs[wl->noutputs].w = wl->outputs[wl->noutputs].h = 0;
+		wl->outputs[wl->noutputs].lw = wl->outputs[wl->noutputs].lh = 0;
+		wl->outputs[wl->noutputs].xdg = NULL;
 		wl->outputs[wl->noutputs].scale = 1;
 		wl->outputs[wl->noutputs].transform = 0;
 		wl->outputs[wl->noutputs++].name = name;
 		wl_output_add_listener(o, &outputlistener, wl);
+		xdgoutputs(wl);
 		/* A screen plugged in while locked is locked too. */
 		if (wl->lock && wl->lock->state == 1)
 			lockoutput(wl->lock, o);
@@ -238,6 +336,8 @@ globalremove(void *data, struct wl_registry *registry, uint32_t name)
 		if (wl->outputs[i].name == name) {
 			if (wl->lock)
 				lockforget(wl->lock, wl->outputs[i].output);
+			if (wl->outputs[i].xdg)
+				zxdg_output_v1_destroy(wl->outputs[i].xdg);
 			wl_output_destroy(wl->outputs[i].output);
 			wl->outputs[i] = wl->outputs[--wl->noutputs];
 			rescaleall(wl);
@@ -572,11 +672,11 @@ dv_wopen(void)
 	wl_display_roundtrip(wl->display);
 	/* icons as sharp as the sharpest output */
 	{
-		int i, k = 1;
+		double k = 1;
+		int i;
 
 		for (i = 0; i < wl->noutputs; i++)
-			if (wl->outputs[i].scale > k)
-				k = wl->outputs[i].scale;
+			k = fmax(k, outputscaleof(wl, i));
 		dv_iconscale(k);
 	}
 	if (!wl->compositor || !wl->shm || (!wl->layershell && !wl->lockmanager)) {
@@ -616,14 +716,24 @@ dv_wclose(DvWl *wl)
 		ext_foreign_toplevel_image_capture_source_manager_v1_destroy(wl->sources);
 	if (wl->copier)
 		ext_image_copy_capture_manager_v1_destroy(wl->copier);
+	headsclose(wl);
 	while (wl->ntoplevels > 0)
 		ext_foreign_toplevel_handle_v1_destroy(wl->toplevels[--wl->ntoplevels].handle);
 	if (wl->toplevellist)
 		ext_foreign_toplevel_list_v1_destroy(wl->toplevellist);
 	free(wl->toplevels);
 	free(wl->toplevelview);
-	while (wl->noutputs > 0)
-		wl_output_destroy(wl->outputs[--wl->noutputs].output);
+	while (wl->noutputs > 0) {
+		if (wl->outputs[--wl->noutputs].xdg)
+			zxdg_output_v1_destroy(wl->outputs[wl->noutputs].xdg);
+		wl_output_destroy(wl->outputs[wl->noutputs].output);
+	}
+	if (wl->xdgoutputs)
+		zxdg_output_manager_v1_destroy(wl->xdgoutputs);
+	if (wl->fractions)
+		wp_fractional_scale_manager_v1_destroy(wl->fractions);
+	if (wl->viewporter)
+		wp_viewporter_destroy(wl->viewporter);
 	if (wl->layershell)
 		zwlr_layer_shell_v1_destroy(wl->layershell);
 	if (wl->shm)
@@ -842,25 +952,29 @@ outputindex(DvWl *wl, struct wl_output *o)
 	return -1;
 }
 
-static int
+static double
 surfacescale(DvWsurface *s)
 {
 	DvWl *wl = s->wl;
-	int i, j, k = 0;
+	double k = 0;
+	int i, j;
 
+	/* a scale between whole ones only with a viewport to show it by */
+	if (s->frac > 0 && (s->viewport || !(s->frac % 120)))
+		return s->frac / 120.0;
 	if (s->prefscale > 0)
 		return s->prefscale;
 	for (i = 0; i < s->non; i++)
-		if ((j = outputindex(wl, s->on[i])) >= 0 && wl->outputs[j].scale > k)
-			k = wl->outputs[j].scale;
-	if (!k && s->output && (j = outputindex(wl, s->output)) >= 0)
-		k = wl->outputs[j].scale;
+		if ((j = outputindex(wl, s->on[i])) >= 0)
+			k = fmax(k, outputscaleof(wl, j));
+	if (k <= 0 && s->output && (j = outputindex(wl, s->output)) >= 0)
+		k = outputscaleof(wl, j);
 	/* not shown yet: the largest, so a single output's is right from the
 	 * first frame */
-	for (i = 0; !k && i < wl->noutputs; i++)
-		if (wl->outputs[i].scale > k)
-			k = wl->outputs[i].scale;
-	return k > 0 ? k : 1;
+	if (k <= 0)
+		for (i = 0; i < wl->noutputs; i++)
+			k = fmax(k, outputscaleof(wl, i));
+	return k <= 0 ? 1 : s->viewport ? k : ceil(k);
 }
 
 /* The scale again; a configured surface is drawn again at a new one, its
@@ -868,7 +982,7 @@ surfacescale(DvWsurface *s)
 static void
 rescale(DvWsurface *s)
 {
-	int k = surfacescale(s);
+	double k = surfacescale(s);
 
 	if (k == s->scale)
 		return;
@@ -927,6 +1041,17 @@ static const struct wl_surface_listener surfacelistener = {
 	surfaceenter, surfaceleave, surfacepreferredscale, surfacepreferredtransform,
 };
 
+static void
+surfacefraction(void *data, struct wp_fractional_scale_v1 *f, uint32_t scale)
+{
+	DvWsurface *s = data;
+
+	s->frac = scale;
+	rescale(s);
+}
+
+static const struct wp_fractional_scale_v1_listener fractionlistener = { surfacefraction };
+
 /* A surface with its scale followed; user data is the DvWsurface, as
  * input looks it up. */
 static void
@@ -934,10 +1059,15 @@ surfacenew(DvWsurface *s)
 {
 	s->surface = wl_compositor_create_surface(s->wl->compositor);
 	wl_surface_add_listener(s->surface, &surfacelistener, s);
+	if (s->wl->fractions && s->wl->viewporter) {
+		s->viewport = wp_viewporter_get_viewport(s->wl->viewporter, s->surface);
+		s->fraction = wp_fractional_scale_manager_v1_get_fractional_scale(s->wl->fractions, s->surface);
+		wp_fractional_scale_v1_add_listener(s->fraction, &fractionlistener, s);
+	}
 	s->scale = surfacescale(s);
 }
 
-int
+double
 dv_wscale(DvWsurface *s)
 {
 	return s && s->scale > 0 ? s->scale : 1;
@@ -1094,7 +1224,7 @@ static Buffer *
 nextbuffer(DvWsurface *s)
 {
 	Buffer *b = NULL;
-	int i;
+	int i, w, h;
 
 	if (!dv_wconfigured(s) || s->w <= 0 || s->h <= 0)
 		return NULL;
@@ -1103,10 +1233,13 @@ nextbuffer(DvWsurface *s)
 			b = &s->buf[i];
 	if (!b)
 		return NULL;    /* both on screen: draw on the next release */
-	if (b->buffer && (b->w != s->w * s->scale || b->h != s->h * s->scale))
+	/* half a pixel rounds up, as the compositor places it */
+	w = (int)floor(s->w * s->scale + 0.5);
+	h = (int)floor(s->h * s->scale + 0.5);
+	if (b->buffer && (b->w != w || b->h != h || b->scale != s->scale))
 		bufferfree(b);
 	if (!b->buffer) {
-		if (buffernew(s->wl, b, s->w * s->scale, s->h * s->scale) < 0) {
+		if (buffernew(s->wl, b, w, h) < 0) {
 			bufferfree(b);
 			return NULL;
 		}
@@ -1131,6 +1264,40 @@ dv_wbuffer(DvWsurface *s)
 	return b->cairo;
 }
 
+/* A rectangle of a buffer as a picture of its own, in the buffer's memory.
+ * Its origin goes on a whole pixel and its sides are rounded outward: at 1.5
+ * cairo's own (cairo_surface_create_for_rectangle) cuts a side that falls on
+ * half a pixel. Only what lies on the buffer is there to be drawn on. */
+static cairo_surface_t *
+bufferrect(Buffer *b, int x, int y, int w, int h)
+{
+	int px = (int)floor(x * b->scale), py = (int)floor(y * b->scale);
+	int x0 = px < 0 ? 0 : px, y0 = py < 0 ? 0 : py;
+	int x1 = px + dv_pixels(w, b->scale), y1 = py + dv_pixels(h, b->scale);
+	int stride = cairo_image_surface_get_stride(b->cairo);
+	cairo_surface_t *r;
+
+	x1 = x1 > b->w ? b->w : x1;
+	y1 = y1 > b->h ? b->h : y1;
+	if (x1 <= x0 || y1 <= y0)
+		return cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1); /* all of it off */
+	cairo_surface_flush(b->cairo);
+	r = cairo_image_surface_create_for_data((unsigned char *)b->data + y0 * stride + x0 * 4, CAIRO_FORMAT_ARGB32,
+		x1 - x0, y1 - y0, stride);
+	cairo_surface_set_device_scale(r, b->scale, b->scale);
+	cairo_surface_set_device_offset(r, px - x0, py - y0);
+	return r;
+}
+
+/* A rectangle of units as the pixels it touches, for damage. */
+static void
+damage(DvWsurface *s, const int *r, double k)
+{
+	int x = (int)floor(r[0] * k), y = (int)floor(r[1] * k);
+
+	wl_surface_damage_buffer(s->surface, x, y, (int)ceil((r[0] + r[2]) * k) - x + 1, (int)ceil((r[1] + r[3]) * k) - y + 1);
+}
+
 cairo_surface_t *
 dv_wbufferpart(DvWsurface *s, int x, int y, int w, int h)
 {
@@ -1144,7 +1311,8 @@ dv_wbufferpart(DvWsurface *s, int x, int y, int w, int h)
 	if (b->part[2] && (b->part[0] != x || b->part[1] != y || b->part[2] != w || b->part[3] != h)) {
 		cr = cairo_create(b->cairo);
 		cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
-		cairo_rectangle(cr, b->part[0], b->part[1], b->part[2], b->part[3]);
+		/* a unit more all round, for the sides rounded outward */
+		cairo_rectangle(cr, b->part[0] - 1, b->part[1] - 1, b->part[2] + 2, b->part[3] + 2);
 		cairo_fill(cr);
 		cairo_destroy(cr);
 	}
@@ -1154,7 +1322,7 @@ dv_wbufferpart(DvWsurface *s, int x, int y, int w, int h)
 	b->part[3] = h;
 	if (s->part)
 		cairo_surface_destroy(s->part);
-	s->part = cairo_surface_create_for_rectangle(b->cairo, x, y, w, h);
+	s->part = bufferrect(b, x, y, w, h);
 	s->partrect[0] = x;
 	s->partrect[1] = y;
 	s->partrect[2] = w;
@@ -1169,20 +1337,30 @@ dv_wpresent(DvWsurface *s)
 
 	if (!b)
 		return;
-	int k = b->scale;
+	double k = b->scale;
 
-	cairo_surface_flush(b->cairo);
-	wl_surface_set_buffer_scale(s->surface, k);
+	/* a whole scale is the buffer's own; between two, the viewport says the
+	 * size (and is cleared again when the scale is whole) */
+	if (k == floor(k)) {
+		wl_surface_set_buffer_scale(s->surface, (int)k);
+		if (s->viewed)
+			wp_viewport_set_destination(s->viewport, -1, -1);
+		s->viewed = 0;
+	} else {
+		wl_surface_set_buffer_scale(s->surface, 1);
+		wp_viewport_set_destination(s->viewport, s->w, s->h);
+		s->viewed = 1;
+	}
 	wl_surface_attach(s->surface, b->buffer, 0, 0);
 	if (s->part) {
 		/* only what changed since the last frame: its rectangle and this one */
 		cairo_surface_flush(s->part);
 		cairo_surface_destroy(s->part);
 		s->part = NULL;
+		cairo_surface_mark_dirty(b->cairo);
 		if (s->shown[2])
-			wl_surface_damage_buffer(s->surface, s->shown[0] * k, s->shown[1] * k, s->shown[2] * k, s->shown[3] * k);
-		wl_surface_damage_buffer(s->surface, s->partrect[0] * k, s->partrect[1] * k,
-			s->partrect[2] * k, s->partrect[3] * k);
+			damage(s, s->shown, k);
+		damage(s, s->partrect, k);
 		memcpy(s->shown, s->partrect, sizeof s->shown);
 	} else {
 		wl_surface_damage_buffer(s->surface, 0, 0, b->w, b->h);
@@ -1206,6 +1384,10 @@ dv_wdestroy(DvWsurface *s)
 		zwlr_layer_surface_v1_destroy(s->layer);
 	if (s->locksurface)
 		ext_session_lock_surface_v1_destroy(s->locksurface);
+	if (s->fraction)
+		wp_fractional_scale_v1_destroy(s->fraction);
+	if (s->viewport)
+		wp_viewport_destroy(s->viewport);
 	wl_surface_destroy(s->surface);
 	if (s->part)
 		cairo_surface_destroy(s->part);
@@ -1343,14 +1525,8 @@ dv_woutputs(DvWl *wl, int *w, int *h, int max)
 {
 	int i;
 
-	/* in the compositor's units, as layer surfaces are sized: the mode
-	 * turned and divided by the scale */
-	for (i = 0; i < wl->noutputs && i < max; i++) {
-		int k = wl->outputs[i].scale > 0 ? wl->outputs[i].scale : 1, turned = wl->outputs[i].transform & 1;
-
-		w[i] = (turned ? wl->outputs[i].h : wl->outputs[i].w) / k;
-		h[i] = (turned ? wl->outputs[i].w : wl->outputs[i].h) / k;
-	}
+	for (i = 0; i < wl->noutputs && i < max; i++)
+		outputunits(wl, i, &w[i], &h[i]);
 	return i;
 }
 
@@ -1495,6 +1671,405 @@ dv_wtoplevellist(DvWl *wl, const DvWtoplevel **list)
 			view[n++] = wl->toplevels[i].now;
 	*list = view;
 	return n;
+}
+
+/* --------------------------------------------------- the outputs' settings */
+
+struct HeadMode {
+	struct zwlr_output_mode_v1 *handle;
+	DvWmode m;
+};
+
+struct Head {
+	DvWl *wl;
+	struct zwlr_output_head_v1 *handle;
+	struct HeadMode *modes;
+	int nmodes, modecap;
+	struct zwlr_output_mode_v1 *current;
+	DvWhead h;
+	DvWmode *view;          /* the modes alone, for dv_wheadlist */
+};
+
+static struct HeadMode *
+headmodeof(struct Head *h, struct zwlr_output_mode_v1 *m)
+{
+	int i;
+
+	for (i = 0; i < h->nmodes; i++)
+		if (h->modes[i].handle == m)
+			return &h->modes[i];
+	return NULL;
+}
+
+static void
+headmodefree(struct zwlr_output_mode_v1 *m)
+{
+	if (zwlr_output_mode_v1_get_version(m) >= ZWLR_OUTPUT_MODE_V1_RELEASE_SINCE_VERSION)
+		zwlr_output_mode_v1_release(m);
+	else
+		zwlr_output_mode_v1_destroy(m);
+}
+
+static void
+hmsize(void *data, struct zwlr_output_mode_v1 *handle, int32_t w, int32_t h)
+{
+	struct HeadMode *m = headmodeof(data, handle);
+
+	if (m)
+		m->m.w = w, m->m.h = h;
+}
+
+static void
+hmrefresh(void *data, struct zwlr_output_mode_v1 *handle, int32_t mhz)
+{
+	struct HeadMode *m = headmodeof(data, handle);
+
+	if (m)
+		m->m.mhz = mhz;
+}
+
+static void
+hmpreferred(void *data, struct zwlr_output_mode_v1 *handle)
+{
+	struct HeadMode *m = headmodeof(data, handle);
+
+	if (m)
+		m->m.preferred = 1;
+}
+
+static void
+hmfinished(void *data, struct zwlr_output_mode_v1 *handle)
+{
+	struct Head *h = data;
+	struct HeadMode *m = headmodeof(h, handle);
+
+	if (h->current == handle)
+		h->current = NULL;
+	headmodefree(handle);
+	if (m)
+		memmove(m, m + 1, (h->modes + --h->nmodes - m) * sizeof *m);
+}
+
+static const struct zwlr_output_mode_v1_listener headmodelistener = {
+	.size = hmsize, .refresh = hmrefresh, .preferred = hmpreferred, .finished = hmfinished,
+};
+
+static void
+headname(void *data, struct zwlr_output_head_v1 *handle, const char *name)
+{
+	struct Head *h = data;
+
+	g_strlcpy(h->h.name, name, sizeof h->h.name);
+}
+
+static void headdescription(void *data, struct zwlr_output_head_v1 *handle, const char *d) {}
+
+static void
+headphysical(void *data, struct zwlr_output_head_v1 *handle, int32_t w, int32_t h)
+{
+	struct Head *hd = data;
+
+	hd->h.mmw = w, hd->h.mmh = h;
+}
+
+static void
+headmode(void *data, struct zwlr_output_head_v1 *handle, struct zwlr_output_mode_v1 *mode)
+{
+	struct Head *h = data;
+	struct HeadMode *grown;
+
+	if (h->nmodes == h->modecap) {
+		if (!(grown = realloc(h->modes, (h->modecap * 2 + 16) * sizeof *grown))) {
+			headmodefree(mode);
+			return;
+		}
+		h->modes = grown;
+		h->modecap = h->modecap * 2 + 16;
+	}
+	h->modes[h->nmodes++] = (struct HeadMode){ .handle = mode };
+	zwlr_output_mode_v1_add_listener(mode, &headmodelistener, h);
+}
+
+static void
+headenabled(void *data, struct zwlr_output_head_v1 *handle, int32_t enabled)
+{
+	struct Head *h = data;
+
+	h->h.enabled = enabled != 0;
+}
+
+static void
+headcurrent(void *data, struct zwlr_output_head_v1 *handle, struct zwlr_output_mode_v1 *mode)
+{
+	struct Head *h = data;
+
+	h->current = mode;
+}
+
+static void
+headposition(void *data, struct zwlr_output_head_v1 *handle, int32_t x, int32_t y)
+{
+	struct Head *h = data;
+
+	h->h.x = x, h->h.y = y;
+}
+
+static void
+headtransform(void *data, struct zwlr_output_head_v1 *handle, int32_t transform)
+{
+	struct Head *h = data;
+
+	h->h.transform = transform;
+}
+
+static void
+headscale(void *data, struct zwlr_output_head_v1 *handle, wl_fixed_t scale)
+{
+	struct Head *h = data;
+
+	h->h.scale = wl_fixed_to_double(scale);
+}
+
+static void
+headmake(void *data, struct zwlr_output_head_v1 *handle, const char *make)
+{
+	struct Head *h = data;
+
+	g_strlcpy(h->h.make, make, sizeof h->h.make);
+}
+
+static void
+headmodel(void *data, struct zwlr_output_head_v1 *handle, const char *model)
+{
+	struct Head *h = data;
+
+	g_strlcpy(h->h.model, model, sizeof h->h.model);
+}
+
+static void
+headserialnumber(void *data, struct zwlr_output_head_v1 *handle, const char *serial)
+{
+	struct Head *h = data;
+
+	g_strlcpy(h->h.serial, serial, sizeof h->h.serial);
+}
+
+static void headsync(void *data, struct zwlr_output_head_v1 *handle, uint32_t state) {}
+
+static void
+headfree(struct Head *h)
+{
+	while (h->nmodes > 0)
+		headmodefree(h->modes[--h->nmodes].handle);
+	if (zwlr_output_head_v1_get_version(h->handle) >= ZWLR_OUTPUT_HEAD_V1_RELEASE_SINCE_VERSION)
+		zwlr_output_head_v1_release(h->handle);
+	else
+		zwlr_output_head_v1_destroy(h->handle);
+	free(h->modes);
+	free(h->view);
+	free(h);
+}
+
+static void
+headfinished(void *data, struct zwlr_output_head_v1 *handle)
+{
+	struct Head *h = data;
+	DvWl *wl = h->wl;
+	int i;
+
+	for (i = 0; i < wl->nheads; i++)
+		if (wl->heads[i] == h) {
+			memmove(&wl->heads[i], &wl->heads[i + 1], (--wl->nheads - i) * sizeof wl->heads[0]);
+			break;
+		}
+	headfree(h);
+}
+
+static const struct zwlr_output_head_v1_listener headlistener = {
+	.name = headname, .description = headdescription, .physical_size = headphysical, .mode = headmode,
+	.enabled = headenabled, .current_mode = headcurrent, .position = headposition, .transform = headtransform,
+	.scale = headscale, .finished = headfinished, .make = headmake, .model = headmodel,
+	.serial_number = headserialnumber, .adaptive_sync = headsync,
+};
+
+static void
+headsnew(void *data, struct zwlr_output_manager_v1 *m, struct zwlr_output_head_v1 *handle)
+{
+	DvWl *wl = data;
+	struct Head *h = wl->nheads < DV_MAXHEADS ? calloc(1, sizeof *h) : NULL;
+
+	if (!h) {
+		zwlr_output_head_v1_destroy(handle);
+		return;
+	}
+	h->wl = wl;
+	h->handle = handle;
+	h->h.scale = 1;
+	wl->heads[wl->nheads++] = h;
+	zwlr_output_head_v1_add_listener(handle, &headlistener, h);
+}
+
+static void
+headsdone(void *data, struct zwlr_output_manager_v1 *m, uint32_t serial)
+{
+	DvWl *wl = data;
+
+	wl->headserial = serial;
+	if (wl->headschanged)
+		wl->headschanged(wl->headsdata);
+}
+
+static void
+headsfinished(void *data, struct zwlr_output_manager_v1 *m)
+{
+	DvWl *wl = data;
+
+	zwlr_output_manager_v1_destroy(m);
+	wl->headmanager = NULL;
+}
+
+static const struct zwlr_output_manager_v1_listener headslistener = {
+	.head = headsnew, .done = headsdone, .finished = headsfinished,
+};
+
+static void
+headsclose(DvWl *wl)
+{
+	while (wl->nheads > 0)
+		headfree(wl->heads[--wl->nheads]);
+	if (wl->headmanager)
+		zwlr_output_manager_v1_destroy(wl->headmanager);
+	wl->headmanager = NULL;
+}
+
+int
+dv_wheads(DvWl *wl, void (*changed)(void *data), void *data)
+{
+	if (!wl->headsname)
+		return 0;
+	if (!wl->headmanager) {
+		wl->headmanager = wl_registry_bind(wl->registry, wl->headsname, &zwlr_output_manager_v1_interface,
+		                                   wl->headsversion);
+		zwlr_output_manager_v1_add_listener(wl->headmanager, &headslistener, wl);
+		wl_display_roundtrip(wl->display);
+	}
+	wl->headschanged = changed;
+	wl->headsdata = data;
+	return 1;
+}
+
+int
+dv_wheadlist(DvWl *wl, const DvWhead **list)
+{
+	int i, j;
+
+	for (i = 0; i < wl->nheads; i++) {
+		struct Head *h = wl->heads[i];
+		struct HeadMode *m = headmodeof(h, h->current);
+		DvWmode *view = realloc(h->view, (h->nmodes + 1) * sizeof *view);
+
+		wl->headview[i] = h->h;
+		wl->headview[i].modes = NULL;
+		wl->headview[i].nmodes = 0;
+		if (m)
+			wl->headview[i].mode = m->m;
+		if (!view)
+			continue;
+		h->view = view;
+		for (j = 0; j < h->nmodes; j++)
+			view[j] = h->modes[j].m;
+		wl->headview[i].modes = view;
+		wl->headview[i].nmodes = h->nmodes;
+	}
+	*list = wl->headview;
+	return wl->nheads;
+}
+
+/* A configuration on its way to the compositor, until its answer. */
+typedef struct {
+	DvWl *wl;
+	void (*done)(int result, void *data);
+	void *data;
+} HeadApply;
+
+static void
+headsanswer(HeadApply *a, struct zwlr_output_configuration_v1 *c, int result)
+{
+	zwlr_output_configuration_v1_destroy(c);
+	if (a->done)
+		a->done(result, a->data);
+	free(a);
+}
+
+static void
+headssucceeded(void *data, struct zwlr_output_configuration_v1 *c)
+{
+	headsanswer(data, c, 1);
+}
+
+static void
+headsfailed(void *data, struct zwlr_output_configuration_v1 *c)
+{
+	headsanswer(data, c, 0);
+}
+
+static void
+headscancelled(void *data, struct zwlr_output_configuration_v1 *c)
+{
+	headsanswer(data, c, -1);
+}
+
+static const struct zwlr_output_configuration_v1_listener headsapplylistener = {
+	.succeeded = headssucceeded, .failed = headsfailed, .cancelled = headscancelled,
+};
+
+int
+dv_wheadapply(DvWl *wl, const DvWhead *want, int n, void (*done)(int result, void *data), void *data)
+{
+	struct zwlr_output_configuration_v1 *c;
+	HeadApply *a;
+	int i, j, k;
+
+	if (!wl->headmanager || !wl->nheads || !(a = calloc(1, sizeof *a)))
+		return 0;
+	*a = (HeadApply){ wl, done, data };
+	c = zwlr_output_manager_v1_create_configuration(wl->headmanager, wl->headserial);
+	zwlr_output_configuration_v1_add_listener(c, &headsapplylistener, a);
+	/* every head must be in it, or it's an error: one not asked about
+	 * stays as it is */
+	for (i = 0; i < wl->nheads; i++) {
+		struct Head *h = wl->heads[i];
+		struct HeadMode *now = headmodeof(h, h->current), *m = NULL;
+		struct zwlr_output_configuration_head_v1 *ch;
+		const DvWhead *w = &h->h;
+
+		for (j = 0; j < n; j++)
+			if (!strcmp(want[j].name, h->h.name))
+				w = &want[j];
+		if (!w->enabled) {
+			zwlr_output_configuration_v1_disable_head(c, h->handle);
+			continue;
+		}
+		ch = zwlr_output_configuration_v1_enable_head(c, h->handle);
+		if (w != &h->h && w->mode.w > 0 && (!now || now->m.w != w->mode.w || now->m.h != w->mode.h ||
+		                                    now->m.mhz != w->mode.mhz)) {
+			for (k = 0; k < h->nmodes && !m; k++)
+				if (h->modes[k].m.w == w->mode.w && h->modes[k].m.h == w->mode.h && h->modes[k].m.mhz == w->mode.mhz)
+					m = &h->modes[k];
+			if (m)
+				zwlr_output_configuration_head_v1_set_mode(ch, m->handle);
+			else
+				zwlr_output_configuration_head_v1_set_custom_mode(ch, w->mode.w, w->mode.h, w->mode.mhz);
+		}
+		zwlr_output_configuration_head_v1_set_position(ch, w->x, w->y);
+		zwlr_output_configuration_head_v1_set_transform(ch, w->transform);
+		if (w->scale > 0)
+			zwlr_output_configuration_head_v1_set_scale(ch, wl_fixed_from_double(w->scale));
+		zwlr_output_configuration_head_v1_destroy(ch);
+	}
+	zwlr_output_configuration_v1_apply(c);
+	wl_display_flush(wl->display);
+	return 1;
 }
 
 /* ---------------------------------------------------------- window pictures */

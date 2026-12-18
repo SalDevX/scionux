@@ -70,6 +70,7 @@ static Display *dpy;
 static int screen;
 static Window root, win;
 static DvVisual vis;
+static double xk = 1;                /* on X: the session's scale (dv_xscale), pixels to a unit */
 static XIC xic;
 static cairo_surface_t *surface;
 static int shown, sw, sh, mx, my, mw, mh;
@@ -486,11 +487,14 @@ showwindow(void)
 		shown = 1;
 		return;
 	}
-	sw = DisplayWidth(dpy, screen);
-	sh = DisplayHeight(dpy, screen);
-	dv_xmonitor(dpy, screen, &mx, &my, &mw, &mh);
-	XMoveResizeWindow(dpy, win, 0, 0, sw, sh);
-	cairo_xlib_surface_set_size(surface, sw, sh);
+	/* read each time: a dialog is short, this program runs all session */
+	xk = dv_xscale(dpy);
+	cairo_surface_set_device_scale(surface, xk, xk);
+	sw = dv_pixels(DisplayWidth(dpy, screen), 1 / xk);
+	sh = dv_pixels(DisplayHeight(dpy, screen), 1 / xk);
+	dv_xmonitor(dpy, screen, xk, &mx, &my, &mw, &mh);
+	dv_xplace(dpy, win, 0, 0, sw, sh, xk);
+	dv_xresize(surface, sw, sh);
 	XMapRaised(dpy, win);
 	shown = 1;
 	grab();
@@ -882,6 +886,7 @@ xevents(gint fd, GIOCondition cond, gpointer data)
 		XNextEvent(dpy, &ev);
 		if (XFilterEvent(&ev, None))
 			continue;
+		dv_xunits(&ev, xk);
 		switch (ev.type) {
 		case KeyPress:
 			keypress(&ev.xkey);
@@ -967,9 +972,9 @@ setupx(void)
 	root = RootWindow(dpy, screen);
 	dv_themedefaults(&theme);
 	dv_xvisual(dpy, screen, &vis);
-	win = dv_xpopup(dpy, screen, &vis, 0, 0, 1, 1, "sxn-polkit", "DIALOG");
+	win = dv_xpopup(dpy, screen, &vis, 0, 0, 1, 1, 1, "sxn-polkit", "DIALOG");
 	XSelectInput(dpy, win, KeyPressMask | ButtonPressMask | PointerMotionMask | ExposureMask);
-	surface = cairo_xlib_surface_create(dpy, win, vis.visual, 1, 1);
+	surface = dv_xsurface(dpy, win, vis.visual, 1, 1, 1);
 	if ((xim = XOpenIM(dpy, NULL, NULL, NULL)))
 		xic = XCreateIC(xim, XNInputStyle, XIMPreeditNothing | XIMStatusNothing,
 		                XNClientWindow, win, XNFocusWindow, win, NULL);

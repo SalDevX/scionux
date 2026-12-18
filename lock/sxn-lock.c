@@ -94,6 +94,7 @@ typedef struct {
 } Out;
 static Out outs[16];
 static int nouts;
+static double xk = 1;              /* on X: the session's scale (dv_xscale), pixels to a unit */
 static int wpending;               /* a backdrop still waits for the wallpaper */
 static int dirty;                  /* something to draw */
 static int ignorekeys;             /* keys typed while PAM thought */
@@ -308,7 +309,8 @@ getmonitors(void)
 	nmons = 0;
 	if (XineramaIsActive(dpy) && (info = XineramaQueryScreens(dpy, &n))) {
 		for (i = 0; i < n && nmons < (int)LENGTH(mons); i++)
-			mons[nmons++] = (Rect){ info[i].x_org, info[i].y_org, info[i].width, info[i].height };
+			mons[nmons++] = (Rect){ (int)round(info[i].x_org / xk), (int)round(info[i].y_org / xk),
+			                        dv_pixels(info[i].width, 1 / xk), dv_pixels(info[i].height, 1 / xk) };
 		XFree(info);
 	}
 	if (!nmons)
@@ -712,10 +714,12 @@ grab(Cursor cursor)
 static void
 resize(void)
 {
-	sw = DisplayWidth(dpy, screen);
-	sh = DisplayHeight(dpy, screen);
-	XMoveResizeWindow(dpy, win, 0, 0, sw, sh);
-	cairo_xlib_surface_set_size(xsurf, sw, sh);
+	xk = dv_xscale(dpy);
+	cairo_surface_set_device_scale(xsurf, xk, xk);
+	sw = dv_pixels(DisplayWidth(dpy, screen), 1 / xk);
+	sh = dv_pixels(DisplayHeight(dpy, screen), 1 / xk);
+	dv_xplace(dpy, win, 0, 0, sw, sh, xk);
+	dv_xresize(xsurf, sw, sh);
 	getmonitors();
 	makebackdrop(1);
 }
@@ -920,8 +924,9 @@ main(int argc, char *argv[])
 	}
 	screen = DefaultScreen(dpy);
 	root = RootWindow(dpy, screen);
-	sw = DisplayWidth(dpy, screen);
-	sh = DisplayHeight(dpy, screen);
+	xk = dv_xscale(dpy);
+	sw = dv_pixels(DisplayWidth(dpy, screen), 1 / xk);
+	sh = dv_pixels(DisplayHeight(dpy, screen), 1 / xk);
 	if (argc == 3 && !strcmp(argv[1], "--cache")) {
 		wallpaperpath = argv[2];
 		return cacheonly();
@@ -935,7 +940,7 @@ main(int argc, char *argv[])
 	wa.override_redirect = True;
 	wa.background_pixel = BlackPixel(dpy, screen);
 	wa.event_mask = ExposureMask | VisibilityChangeMask | KeyPressMask | KeyReleaseMask;
-	win = XCreateWindow(dpy, root, 0, 0, sw, sh, 0, CopyFromParent, InputOutput, CopyFromParent,
+	win = XCreateWindow(dpy, root, 0, 0, dv_pixels(sw, xk), dv_pixels(sh, xk), 0, CopyFromParent, InputOutput, CopyFromParent,
 	                    CWOverrideRedirect | CWBackPixel | CWEventMask, &wa);
 	XStoreName(dpy, win, "sxn-lock");
 	XSetClassHint(dpy, win, &(XClassHint){ "sxn-lock", "sxn-lock" });
@@ -955,7 +960,7 @@ main(int argc, char *argv[])
 	if (xic)
 		XSetICFocus(xic);
 
-	xsurf = cairo_xlib_surface_create(dpy, win, DefaultVisual(dpy, screen), sw, sh);
+	xsurf = dv_xsurface(dpy, win, DefaultVisual(dpy, screen), sw, sh, xk);
 	pending = makebackdrop(0);
 	XMapRaised(dpy, win);
 	draw();

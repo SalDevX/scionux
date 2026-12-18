@@ -404,14 +404,15 @@ void dv_wdestroy(DvWsurface *s);
 void dv_wroundtrip(DvWl *wl);
 
 /* The outputs' sizes in the compositor's units, as a layer surface over
- * one is sized (the mode, turned, over the scale), at most max; their count.
+ * one is sized (the mode, turned, over the scale, 1.5 as well as 2), at most
+ * max; their count.
  * Known once dv_wopen returns. */
 int dv_woutputs(DvWl *wl, int *w, int *h, int max);
 
-/* The scale a surface is drawn at: its buffers are that many pixels to its
- * unit, which dv_wbuffer's cairo surface hides. A surface that changes scale
- * gets its configure again at the same size. */
-int dv_wscale(DvWsurface *s);
+/* The scale a surface is drawn at, 1.5 as well as 2: its buffers are that
+ * many pixels to its unit, which dv_wbuffer's cairo surface hides. A surface
+ * that changes scale gets its configure again at the same size. */
+double dv_wscale(DvWsurface *s);
 
 /* The compositor's windows (ext-foreign-toplevel-list), in the order they
  * came: each one's identifier (stable while it lives; dwl's requests name
@@ -424,6 +425,35 @@ typedef struct {
 } DvWtoplevel;
 int dv_wtoplevels(DvWl *wl, void (*changed)(void *data), void *data);
 int dv_wtoplevellist(DvWl *wl, const DvWtoplevel **list);
+
+/* The outputs' settings (wlr-output-management), for the display panel: each
+ * one's name (eDP-1), maker, model and serial number, its mode among those it
+ * offers (none listed on a virtual one), its place in the compositor's units,
+ * its transform (wl_output's: 1 to 3 quarter turns counter-clockwise, 4 to 7
+ * the same mirrored) and its scale. dv_wheads reads them and starts following
+ * them (0 when the compositor doesn't offer it); changed runs after each
+ * change, from whoever. dv_wheadlist gives them as they stand, valid until
+ * the next call or dispatch. */
+#define DV_MAXHEADS 16
+typedef struct {
+	int w, h, mhz, preferred;
+} DvWmode;
+typedef struct {
+	char name[32], make[64], model[64], serial[64];
+	int enabled, x, y, transform, mmw, mmh;
+	double scale;
+	DvWmode mode;
+	const DvWmode *modes;
+	int nmodes;
+} DvWhead;
+int dv_wheads(DvWl *wl, void (*changed)(void *data), void *data);
+int dv_wheadlist(DvWl *wl, const DvWhead **list);
+/* Asks for want's n outputs, by name, to be as they say, in one step; those
+ * not among them stay as they are. done runs with the answer: 1 they are, 0
+ * the compositor refused and nothing changed, -1 the outputs changed
+ * meanwhile (read them and ask again). Returns 0, done never running, when
+ * there's nothing to ask. */
+int dv_wheadapply(DvWl *wl, const DvWhead *want, int n, void (*done)(int result, void *data), void *data);
 
 /* A window's picture, kept up to date (ext-image-copy-capture of a toplevel,
  * named by its identifier from dv_wtoplevels): ready runs with each new
@@ -462,11 +492,18 @@ typedef struct {
 
 void dv_xvisual(Display *dpy, int screen, DvVisual *v);
 
-/* An override-redirect window, unmapped, w by h at x, y, named and classed
- * name, with type (an _NET_WM_WINDOW_TYPE_ suffix such as "NOTIFICATION")
+/* An override-redirect window, unmapped, w by h at x, y in units at scale k
+ * (1 for pixels), named and classed name, with type (an _NET_WM_WINDOW_TYPE_ suffix such as "NOTIFICATION")
  * if not NULL. Its background is clear. */
-Window dv_xpopup(Display *dpy, int screen, const DvVisual *v, int x, int y, int w, int h,
+Window dv_xpopup(Display *dpy, int screen, const DvVisual *v, int x, int y, int w, int h, double k,
                  const char *name, const char *type);
+
+/* Moves and sizes a window, in units at scale k. */
+void dv_xplace(Display *dpy, Window win, int x, int y, int w, int h, double k);
+
+/* A pointer event's place, in the window and on the root, from pixels to units at scale k:
+ * first thing on each event, so the rest of a program knows only units. */
+void dv_xunits(XEvent *ev, double k);
 
 /* Takes the window out of input: clicks go through to what's below. */
 void dv_xpassthrough(Display *dpy, Window win);
@@ -481,9 +518,14 @@ int dv_xowned(Display *dpy, Atom sel);
  * is out of 1 to 4. X has no scale of its own, so a program does what
  * Wayland's scaled buffers do: it lays out in units, makes its windows
  * dv_pixels(units, k) in size, draws on them through dv_xsurface (cairo's
- * device scale at k) and divides the pointer's coordinates by k. A program
+ * device scale at k) and takes the pointer's events through dv_xunits. A program
  * that runs all session follows the property's PropertyNotify on the root. */
 double dv_xscale(Display *dpy);
+
+/* The scale went from was to now, and the program is about to start again:
+ * the pointer's size it was given at login (XCURSOR_SIZE) goes with it, here
+ * and in what it runs. */
+void dv_xpointersize(double was, double now);
 
 /* A cairo surface for drawable, w by h units at scale k: dv_pixels in size,
  * with device scale k, so it's drawn in units. dv_xresize gives it a new size
@@ -492,8 +534,10 @@ double dv_xscale(Display *dpy);
 cairo_surface_t *dv_xsurface(Display *dpy, Drawable d, Visual *visual, int w, int h, double k);
 void dv_xresize(cairo_surface_t *s, int w, int h);
 
-/* The monitor the pointer is on, or the whole screen without Xinerama. */
-void dv_xmonitor(Display *dpy, int screen, int *x, int *y, int *w, int *h);
+/* The monitor the pointer is on, or the whole screen without Xinerama, in
+ * units at scale k (1 for pixels); a size that isn't whole rounds up, so a
+ * window over all of it leaves no edge. */
+void dv_xmonitor(Display *dpy, int screen, double k, int *x, int *y, int *w, int *h);
 
 /* Grabs the keyboard and pointer for win, retrying for a second: another
  * client may hold them a moment (a menu closing, the key that ran us still

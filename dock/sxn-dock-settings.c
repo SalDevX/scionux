@@ -64,6 +64,7 @@ static Display *dpy;
 static int screen;
 static Window root, win;
 static DvVisual vis;
+static double xk = 1;                /* on X: the session's scale (dv_xscale), pixels to a unit */
 static DvTheme theme;
 static cairo_surface_t *surface;
 static int winx, winy, winh, grabbed;
@@ -506,6 +507,7 @@ release(unsigned int button)
 static void
 xevent(XEvent *ev, void *data)
 {
+	dv_xunits(ev, xk);
 	switch (ev->type) {
 	case Expose:
 		if (!ev->xexpose.count)
@@ -652,19 +654,23 @@ main(int argc, char *argv[])
 		return 1;
 	}
 	screen = DefaultScreen(dpy);
+	xk = dv_xscale(dpy);
+	dv_iconscale(xk);
+	if (anchorx >= 0 && anchory >= 0) /* on the root: pixels */
+		anchorx = (int)(anchorx / xk), anchory = (int)(anchory / xk);
 	root = RootWindow(dpy, screen);
 	dv_themedefaults(&theme);
 	dv_themeload(&theme);
 	winh = measure();
-	dv_xmonitor(dpy, screen, &mx, &my, &mw, &mh);
+	dv_xmonitor(dpy, screen, xk, &mx, &my, &mw, &mh);
 	place(mx, my, mw, mh);
 
 	dv_xvisual(dpy, screen, &vis);
-	win = dv_xpopup(dpy, screen, &vis, winx, winy, settingswidth, winh, "sxn-dock-settings", "POPUP_MENU");
+	win = dv_xpopup(dpy, screen, &vis, winx, winy, settingswidth, winh, xk, "sxn-dock-settings", "POPUP_MENU");
 	XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask | ButtonReleaseMask
 		| PointerMotionMask | LeaveWindowMask);
 	XDefineCursor(dpy, win, XCreateFontCursor(dpy, XC_left_ptr));
-	surface = cairo_xlib_surface_create(dpy, win, vis.visual, settingswidth, winh);
+	surface = dv_xsurface(dpy, win, vis.visual, settingswidth, winh, xk);
 	XMapRaised(dpy, win);
 	XFlush(dpy);
 	grabbed = dv_xgrab(dpy, win, ButtonPressMask | ButtonReleaseMask | PointerMotionMask | LeaveWindowMask, None);

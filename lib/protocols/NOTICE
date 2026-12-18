@@ -30,3 +30,13 @@ its own copyright notice and licence.
   wayland-protocols 1.50, as above. Copyright 2021-2023 Andri Yngvason, 2024
   Simon Ser; MIT (Expat), in the files. Windows' pictures, for Mission
   Control.
+- wlr-output-management-unstable-v1.xml: from wlr-protocols
+  (https://gitlab.freedesktop.org/wlroots/wlr-protocols), as the Rust crate
+  wayland-protocols-wlr 0.3.12 carries it. Copyright 2019 Purism SPC; the
+  historical permission notice (an MIT/X11-style licence) in the file. The
+  outputs' modes, places and scales, for the display panel.
+- fractional-scale-v1.xml, viewporter.xml and xdg-output-unstable-v1.xml:
+  staging/fractional-scale, stable/viewporter and unstable/xdg-output from
+  wayland-protocols 1.50, as above. Copyright 2022 Kenny Levinsen, 2013-2016
+  Collabora, Ltd., 2017 Red Hat Inc.; MIT (Expat), in the files. Drawing at a
+  scale between whole ones, such as 1.5.

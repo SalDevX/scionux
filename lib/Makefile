@@ -6,7 +6,8 @@ CFLAGS  += -std=c99 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-unused-parameter $(shel
 
 # The Wayland protocols beyond the core one, generated from protocols/.
 PROTO   = wlr-layer-shell-unstable-v1 xdg-shell cursor-shape-v1 tablet-unstable-v2 ext-session-lock-v1 \
-          ext-foreign-toplevel-list-v1 ext-image-capture-source-v1 ext-image-copy-capture-v1
+          ext-foreign-toplevel-list-v1 ext-image-capture-source-v1 ext-image-copy-capture-v1 \
+          wlr-output-management-unstable-v1 fractional-scale-v1 viewporter xdg-output-unstable-v1
 PROTOH  = $(PROTO:%=%-client-protocol.h)
 PROTOO  = $(PROTO:%=%-protocol.o)
 

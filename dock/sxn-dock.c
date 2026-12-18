@@ -84,12 +84,14 @@ static const char *iconnames[]  = { "mono", "colour" };
 
 enum { NetClientList, NetCurrentDesktop, NetActiveWindow, NetWMDesktop, NetWMState,
 	NetWMStateFullscreen, NetWMStateSkipTaskbar, NetWMIcon, NetWMWindowType, NetWMWindowTypeDock,
-	SxnTheme, WMProtocols, WMDelete, ComptonShadow, SxnDockWindow, SxnDockApps, SxnPlaying, SxnIcon, AtomLast };
+	SxnTheme, WMProtocols, WMDelete, ComptonShadow, SxnDockWindow, SxnDockApps, SxnPlaying, SxnIcon, SxnScale,
+	AtomLast };
 static const char *atomnames[AtomLast] = {
 	"_NET_CLIENT_LIST", "_NET_CURRENT_DESKTOP", "_NET_ACTIVE_WINDOW", "_NET_WM_DESKTOP",
 	"_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_ICON", "_NET_WM_WINDOW_TYPE",
 	"_NET_WM_WINDOW_TYPE_DOCK", "_SXN_THEME", "WM_PROTOCOLS", "WM_DELETE_WINDOW",
 	"_COMPTON_SHADOW", "_SXN_DOCK_WINDOW", "_SXN_DOCK_APPS", "_SXN_PLAYING", "_SXN_ICON",
+	"_SXN_SCALE",
 };
 
 typedef struct Entry Entry;
@@ -135,6 +137,7 @@ static Display *dpy;
 static int screen, sw, sh, composited;
 static Window root, dockwin, zonewin;
 static DvVisual vis;
+static double xk = 1;       /* on X: the session's scale (dv_xscale), pixels to a unit */
 static Atom atom[AtomLast];
 
 /* Wayland: the dock's surface and its size, the grid's while it's open, the
@@ -718,10 +721,12 @@ setupappdirs(void)
 
 
 
-/* The icon a window carries itself, for apps without a desktop file. */
+/* The icon a window carries itself, for apps without a desktop file, size
+ * units square. */
 static cairo_surface_t *
-windowicon(Window w, int px)
+windowicon(Window w, int size)
 {
+	int px = dv_pixels(size, xk);
 	unsigned long n, i, best = 0, bw = 0, bh = 0, iw, ih, k;
 	long *d = (long *)getprop(w, atom[NetWMIcon], XA_CARDINAL, &n);
 	cairo_surface_t *src, *s;
@@ -770,6 +775,7 @@ windowicon(Window w, int px)
 	cairo_paint(cr);
 	cairo_destroy(cr);
 	cairo_surface_destroy(src);
+	cairo_surface_set_device_scale(s, (double)px / size, (double)px / size);
 	return s;
 }
 
@@ -834,7 +840,7 @@ forgeticons(void)
 /* dwm's title bars show each window's icon as the dock does: the dock puts
  * it on the window as _SXN_ICON, a CARDINAL (1 for a silhouette, which the
  * dock tints in the text colour and the bar does too) and then a picture as
- * _NET_WM_ICON's (width, height, ARGB not premultiplied), 32px. Only for
+ * _NET_WM_ICON's (width, height, ARGB not premultiplied), 32 units. Only for
  * windows matched to a desktop file: a window's own icon is its
  * _NET_WM_ICON already. Once per window, again when the icons' style
  * changes. X only. */
@@ -1800,8 +1806,8 @@ draw(void)
 		publishicons();
 	if (!dockmapped)
 		return;
-	/* under dwl at the dock surface's scale, so it copies pixel for pixel */
-	img = dv_scaledimage(CAIRO_FORMAT_ARGB32, imgw(), imgh(), wl && dsurf ? dv_wscale(dsurf) : 1);
+	/* at the surface's scale, so it copies pixel for pixel */
+	img = dv_scaledimage(CAIRO_FORMAT_ARGB32, imgw(), imgh(), wl ? dsurf ? dv_wscale(dsurf) : 1 : xk);
 	cr = cairo_create(img);
 	if (!composited) {
 		cairo_set_source_rgb(cr, theme.bg[0], theme.bg[1], theme.bg[2]);
@@ -1887,9 +1893,9 @@ present(int only)
 	if (!dockmapped || !dockimg)
 		return;
 	if (!docksurf)
-		docksurf = cairo_xlib_surface_create(dpy, dockwin, vis.visual, w, h);
+		docksurf = dv_xsurface(dpy, dockwin, vis.visual, w, h, xk);
 	else
-		cairo_xlib_surface_set_size(docksurf, w, h);
+		dv_xresize(docksurf, w, h);
 	win = docksurf;
 	cr = cairo_create(win);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
@@ -1903,7 +1909,8 @@ present(int only)
 		/* drawn in memory, the slot and the room a hovered icon grows into,
 		 * then sent as one square */
 		physrect(x - iconinset, 0, iconsize + 2 * iconinset, dockh(), &rx, &ry, &rw, &rh);
-		sq = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, (int)rw, (int)rh);
+		dv_snap(cr, &rx, &ry);
+		sq = dv_scaledimage(CAIRO_FORMAT_ARGB32, (int)rw, (int)rh, xk);
 		sc = cairo_create(sq);
 		cairo_set_operator(sc, CAIRO_OPERATOR_SOURCE);
 		cairo_set_source_surface(sc, dockimg, -rx, -ry);
@@ -1958,7 +1965,7 @@ placedock(void)
 		return;
 	}
 	edgerect(dockw(), h, (int)round(tuck), sw, sh, &x, &y, &pw, &ph);
-	XMoveResizeWindow(dpy, dockwin, x, y, pw, ph);
+	dv_xplace(dpy, dockwin, x, y, pw, ph, xk);
 	if (!dockmapped) {
 		XMapRaised(dpy, dockwin);
 		dockmapped = 1;
@@ -1998,7 +2005,7 @@ placezone(void)
 	}
 	zonebig = shown;
 	zonerect(zonebig, sw, sh, &x, &y, &w, &h);
-	XMoveResizeWindow(dpy, zonewin, x, y, w, h);
+	dv_xplace(dpy, zonewin, x, y, w, h, xk);
 	if (!zonemapped) {
 		XMapWindow(dpy, zonewin);
 		zonemapped = 1;
@@ -2017,6 +2024,7 @@ pointerinzone(void)
 		return wpx >= 0;
 	if (!XQueryPointer(dpy, root, &r, &c, &rx, &ry, &wx, &wy, &mask))
 		return 0;
+	rx = (int)(rx / xk), ry = (int)(ry / xk);
 	zonerect(1, sw, sh, &x, &y, &w, &h);
 	return rx >= x && rx < x + w && ry >= y && ry < y + h;
 }
@@ -2565,7 +2573,7 @@ paintgrid(void)
 	cairo_t *cr;
 	Entry *e;
 
-	img = dv_scaledimage(CAIRO_FORMAT_ARGB32, sw, sh, wl && gsurf ? dv_wscale(gsurf) : 1);
+	img = dv_scaledimage(CAIRO_FORMAT_ARGB32, sw, sh, wl ? gsurf ? dv_wscale(gsurf) : 1 : xk);
 	cr = cairo_create(img);
 
 	if (griddrag) {
@@ -2635,7 +2643,7 @@ show:
 		cairo_surface_destroy(img);
 		return;
 	}
-	win = cairo_xlib_surface_create(dpy, gridwin, vis.visual, sw, sh);
+	win = dv_xsurface(dpy, gridwin, vis.visual, sw, sh, xk);
 	cr = cairo_create(win);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
 	cairo_set_source_surface(cr, img, 0, 0);
@@ -2970,7 +2978,7 @@ showgrid(void)
 		needgrid = 1;
 		return;
 	}
-	XMoveResizeWindow(dpy, gridwin, 0, 0, sw, sh);
+	dv_xplace(dpy, gridwin, 0, 0, sw, sh, xk);
 	XMapRaised(dpy, gridwin);
 	/* the key or click that opened it may hold the keyboard a moment longer */
 	gridgrabbed = 0;
@@ -3177,11 +3185,33 @@ release(int u, int v, unsigned int button)
 	pressed = -1;
 }
 
+/* The session's scale changed (the root's _SXN_SCALE): the dock starts
+ * again at it. Its windows go with the old connection. */
+static char **selfargv;
+
+static void
+startagain(void)
+{
+	char path[PATH_MAX];
+	ssize_t len;
+
+	XCloseDisplay(dpy);
+	/* by its real path: /proc/self/exe would rename the process "exe" */
+	if ((len = readlink("/proc/self/exe", path, sizeof path - 1)) > 0) {
+		path[len] = '\0';
+		execv(path, selfargv);
+	}
+	execvp(selfargv[0], selfargv);
+	perror("sxn-dock: execv");
+	_exit(1);
+}
+
 static void
 handle(XEvent *ev)
 {
 	int i, u, v;
 
+	dv_xunits(ev, xk);
 	if (ev->xany.window == gridwin && ev->type != PropertyNotify) {
 		gridhandle(ev);
 		return;
@@ -3238,13 +3268,13 @@ handle(XEvent *ev)
 		break;
 	case ConfigureNotify:
 		if (ev->xconfigure.window == root) {
-			sw = ev->xconfigure.width;
-			sh = ev->xconfigure.height;
+			sw = dv_pixels(ev->xconfigure.width, 1 / xk);
+			sh = dv_pixels(ev->xconfigure.height, 1 / xk);
 			needupdate = 1;
 			if (gridopen) {
 				gridlayout();
 				scrollby(0);
-				XMoveResizeWindow(dpy, gridwin, 0, 0, sw, sh);
+				dv_xplace(dpy, gridwin, 0, 0, sw, sh, xk);
 			}
 		}
 		break;
@@ -3265,6 +3295,11 @@ handle(XEvent *ev)
 				}
 				if (shown)
 					raisedock();
+			} else if (ev->xproperty.atom == atom[SxnScale]) {
+				if (dv_xscale(dpy) != xk) {
+					dv_xpointersize(xk, dv_xscale(dpy));
+					startagain();
+				}
 			} else if (ev->xproperty.atom == atom[SxnTheme]) {
 				loadcolors();
 				needdraw = needgrid = 1;
@@ -3384,8 +3419,10 @@ setup(void)
 
 	screen = DefaultScreen(dpy);
 	root = RootWindow(dpy, screen);
-	sw = DisplayWidth(dpy, screen);
-	sh = DisplayHeight(dpy, screen);
+	xk = dv_xscale(dpy);
+	dv_iconscale(xk);
+	sw = dv_pixels(DisplayWidth(dpy, screen), 1 / xk);
+	sh = dv_pixels(DisplayHeight(dpy, screen), 1 / xk);
 	for (i = 0; i < AtomLast; i++)
 		atom[i] = XInternAtom(dpy, atomnames[i], False);
 	XSetErrorHandler(xerror);
@@ -3399,7 +3436,7 @@ setup(void)
 	wa.cursor = XCreateFontCursor(dpy, XC_hand2);
 	wa.event_mask = ExposureMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask
 		| EnterWindowMask | LeaveWindowMask;
-	dockwin = XCreateWindow(dpy, root, 0, sh, 1, 1, 0, vis.depth, InputOutput, vis.visual,
+	dockwin = XCreateWindow(dpy, root, 0, DisplayHeight(dpy, screen), 1, 1, 0, vis.depth, InputOutput, vis.visual,
 		CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWColormap | CWCursor | CWEventMask, &wa);
 	XSetClassHint(dpy, dockwin, &ch);
 	XStoreName(dpy, dockwin, "sxn-dock");
@@ -3411,7 +3448,7 @@ setup(void)
 	/* The app grid: the whole screen, over everything while it's open. */
 	wa.cursor = XCreateFontCursor(dpy, XC_left_ptr);
 	wa.event_mask = ExposureMask | KeyPressMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask;
-	gridwin = XCreateWindow(dpy, root, 0, 0, sw, sh, 0, vis.depth, InputOutput, vis.visual,
+	gridwin = XCreateWindow(dpy, root, 0, 0, dv_pixels(sw, xk), dv_pixels(sh, xk), 0, vis.depth, InputOutput, vis.visual,
 		CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWColormap | CWCursor | CWEventMask, &wa);
 	XSetClassHint(dpy, gridwin, &(XClassHint){ "sxn-apps", "sxn-dock" });
 	XStoreName(dpy, gridwin, "sxn-apps");
@@ -3422,7 +3459,7 @@ setup(void)
 		(unsigned char *)&dockwin, 1);
 
 	wa.event_mask = EnterWindowMask | LeaveWindowMask;
-	zonewin = XCreateWindow(dpy, root, 0, sh, 1, 1, 0, 0, InputOnly, CopyFromParent,
+	zonewin = XCreateWindow(dpy, root, 0, DisplayHeight(dpy, screen), 1, 1, 0, 0, InputOnly, CopyFromParent,
 		CWOverrideRedirect | CWEventMask, &wa);
 	XSetClassHint(dpy, zonewin, &ch);
 
@@ -3879,6 +3916,7 @@ main(int argc, char *argv[])
 	if (argc >= 2)
 		return sendapps(argc == 3);
 	signal(SIGCHLD, SIG_IGN); /* launched apps and menus reap themselves */
+	selfargv = argv;
 	setup();
 	xfd = ConnectionNumber(dpy);
 

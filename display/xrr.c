@@ -1,7 +1,10 @@
 /* The display panel on the real X server: XRandR for the displays, read
  * again when RandR says something changed, and changed through the xrandr
  * command; the built-in
- * display's backlight from sysfs, set with brightnessctl; the text size as
+ * display's backlight from sysfs, set with brightnessctl; the session's scale
+ * (the root's _SXN_SCALE), set with sxn-dwm-scale, in place of the built-in
+ * screen's resolution, which stays its own: changing mode blanks it for over
+ * a second, and a smaller one is blurred; the text size as
  * Xft.dpi in the X resources (xrdb), which GTK, Qt, Chromium, Electron and
  * Alacritty read as they start, kept in ~/.local/state/scionux/text-size for
  * the next login. What xrandr changes is kept in ~/.local/state/scionux/displays
@@ -18,48 +21,20 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "../lib/scionux.h"
 #include "disp.h"
 
 static Display *dpy;
 static Window root;
 static int rrevent, rrerror;
+static int scaled;        /* the dwm running follows the scale */
 static guint readid;
-static char backlight[256];
 
 /* the commands waiting, one running at a time */
 static GQueue queue = G_QUEUE_INIT;
 static GPid running;
 
 /* ------------------------------------------------------------------ reading */
-
-static int
-readint(const char *path)
-{
-	char buf[32];
-	FILE *f = fopen(path, "r");
-	int n = -1;
-
-	if (f && fgets(buf, sizeof buf, f))
-		n = atoi(buf);
-	if (f)
-		fclose(f);
-	return n;
-}
-
-static int
-brightness(void)
-{
-	char path[300];
-	int cur, max;
-
-	if (!*backlight)
-		return -1;
-	snprintf(path, sizeof path, "%s/brightness", backlight);
-	cur = readint(path);
-	snprintf(path, sizeof path, "%s/max_brightness", backlight);
-	max = readint(path);
-	return cur >= 0 && max > 0 ? (int)round(cur * 100.0 / max) : -1;
-}
 
 static char *
 textsizepath(void)
@@ -94,6 +69,44 @@ edid(RROutput o, Disp *d)
 			}
 	}
 	XFree(data);
+}
+
+/* Whether the window manager says it follows the scale: one started before
+ * it did would stay as it is while everything else grew, so the panel offers
+ * resolutions, as it used to, until the next login. */
+static int
+followsscale(void)
+{
+	Atom want = XInternAtom(dpy, "_SXN_SCALE", False), type;
+	unsigned long n, after, i;
+	unsigned char *data = NULL;
+	int format, found = 0;
+
+	if (XGetWindowProperty(dpy, root, XInternAtom(dpy, "_NET_SUPPORTED", False), 0, 1024, False, XA_ATOM, &type,
+	                       &format, &n, &after, &data) != Success || !data)
+		return 0;
+	for (i = 0; format == 32 && i < n && !found; i++)
+		found = ((Atom *)data)[i] == want;
+	XFree(data);
+	return found;
+}
+
+/* A display's own resolution: its largest mode, at the rate nearest the
+ * current one. */
+static const DispMode *
+native(const Disp *d)
+{
+	const DispMode *best = NULL;
+	int i;
+
+	for (i = 0; i < d->nmodes; i++) {
+		const DispMode *m = &d->modes[i];
+		long more = best ? (long)m->w * m->h - (long)best->w * best->h : 1;
+
+		if (more > 0 || (more == 0 && fabs(m->rate - d->rate) < fabs(best->rate - d->rate)))
+			best = m;
+	}
+	return best;
 }
 
 static double
@@ -173,7 +186,8 @@ readall(void)
 		}
 		edid(res->outputs[i], d);
 		if (d->builtin) {
-			d->brightness = brightness();
+			d->brightness = backlight();
+			d->scale = scaled ? dv_xscale(dpy) : 0;
 			if (builtin < 0)
 				builtin = ds.n;
 		}
@@ -306,7 +320,7 @@ runnext(void)
 		g_clear_error(&err);
 		running = 0;
 	} else {
-		g_child_watch_add(running, exited, GINT_TO_POINTER(!strcmp(argv[0], "xrandr")));
+		g_child_watch_add(running, exited, GINT_TO_POINTER(!strcmp(argv[0], "xrandr") || !strcmp(argv[0], "sxn-dwm-scale")));
 	}
 	g_strfreev(argv);
 	if (!running)
@@ -346,16 +360,11 @@ add(GPtrArray *a, const char *fmt, ...)
 static int
 start(void *display)
 {
-	const char *name;
-	GDir *dir = g_dir_open("/sys/class/backlight", 0, NULL);
-
 	dpy = display;
 	root = DefaultRootWindow(dpy);
-	if (dir && (name = g_dir_read_name(dir)))
-		snprintf(backlight, sizeof backlight, "/sys/class/backlight/%s", name);
-	if (dir)
-		g_dir_close(dir);
+	backlightfind();
 	readtextsize();
+	ds.onescale = scaled = followsscale();
 	if (!XRRQueryExtension(dpy, &rrevent, &rrerror))
 		return 0;
 	XRRSelectInput(dpy, root, RRScreenChangeNotifyMask | RROutputChangeNotifyMask | RRCrtcChangeNotifyMask);
@@ -367,26 +376,20 @@ start(void *display)
 static void
 setbrightness(const char *name, int percent)
 {
-	GPtrArray *a = g_ptr_array_new();
 	int i;
 
 	for (i = 0; i < ds.n; i++)
 		if (!strcmp(ds.d[i].name, name))
 			ds.d[i].brightness = percent;
-	g_ptr_array_add(a, g_strdup("brightnessctl"));
-	add(a, "-q");
-	add(a, "-d");
-	add(a, "%s", strrchr(backlight, '/') ? strrchr(backlight, '/') + 1 : backlight);
-	add(a, "set");
-	add(a, "%d%%", percent);
-	run(a);
+	g_queue_push_tail(&queue, backlightcommand(percent));
+	runnext();
 }
 
 static void
 settextsize(int px)
 {
 	char *path = textsizepath(), *dir = g_path_get_dirname(path), *text = g_strdup_printf("%d\n", px);
-	char *argv[] = { "xrdb", "-merge", "-", NULL }, *line = g_strdup_printf("Xft.dpi: %d\n", px * 8);
+	char *argv[] = { "xrdb", "-merge", "-", NULL }, *line = g_strdup_printf("Xft.dpi: %d\n", (int)round(px * 8 * dv_xscale(dpy)));
 	GPid pid;
 	int in;
 
@@ -410,6 +413,47 @@ settextsize(int px)
 	g_free(dir);
 	g_free(path);
 	dsdone(NULL);
+}
+
+/* The session's scale, for every display, and the built-in screen at its own
+ * resolution if it isn't yet, the displays past it making room. */
+static void
+setscale(const char *name, double scale)
+{
+	const DispMode *m = NULL;
+	Rect r[MAXDISP], now;
+	GPtrArray *a;
+	int i, n;
+
+	for (i = 0; i < ds.n; i++) {
+		Disp *d = &ds.d[i];
+
+		if (strcmp(d->name, name) || !(m = native(d)) || (m->w == d->w && m->h == d->h))
+			continue;
+		n = layoutrects(r);
+		now = logicalrect(&(Disp){ .w = m->w, .h = m->h, .rotation = d->rotation });
+		resizeplace(r, n, name, now.w, now.h);
+		a = xrandr();
+		for (i = 0; i < n; i++) {
+			add(a, "--output");
+			add(a, "%s", r[i].name);
+			if (!strcmp(r[i].name, name)) {
+				add(a, "--mode");
+				add(a, "0x%lx", m->id);
+				add(a, "--scale");
+				add(a, "1x1");
+			}
+			add(a, "--pos");
+			add(a, "%dx%d", r[i].x, r[i].y);
+		}
+		run(a);
+		break;
+	}
+	a = g_ptr_array_new();
+	add(a, "sxn-dwm-scale");
+	add(a, "set");
+	add(a, "%d", (int)round(scale * 100));
+	run(a);
 }
 
 /* Every display, the built-in one included, changes to the mode picked, with
@@ -509,4 +553,6 @@ setlayout(const Rect *rects, int n)
 	run(a);
 }
 
-const Backend xrr = { start, event, setbrightness, settextsize, setmode, setrotation, setmirror, setlayout };
+const Backend xrr = { .start = start, .event = event, .setbrightness = setbrightness, .settextsize = settextsize,
+	.setmode = setmode, .setrotation = setrotation, .setmirror = setmirror, .setlayout = setlayout,
+	.setscale = setscale };

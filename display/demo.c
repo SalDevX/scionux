@@ -1,7 +1,9 @@
 /* The display panel's demo: a built-in display and, unless SXN_DISPDEMO
  * says otherwise, an outside one, acting out every change a moment later
  * and touching nothing real. SXN_DISPDEMO picks a start: dual (the
- * default), single, mirror, rotated, highrate (the built-in one at 120 Hz). */
+ * default), single, mirror, rotated, highrate (the built-in one at 120 Hz).
+ * Under Wayland the built-in one is at its own mode and scale 2, as dwl has
+ * it, and there's a scale in place of the text size and mirroring. */
 #include <glib.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,17 +60,27 @@ start(void *dpy)
 
 	what = what ? what : "dual";
 	ds.n = 1;
-	*b = (Disp){ .name = "eDP-1", .builtin = 1, .enabled = 1, .primary = 1, .w = 1680, .h = 1050, .rate = 59.95,
+	*b = (Disp){ .name = "eDP-1", .builtin = 1, .enabled = 1, .primary = 1, .w = 2880, .h = 1800, .rate = 59.95,
 	             .mmw = 331, .mmh = 207, .brightness = 70 };
 	modes(b, mac, G_N_ELEMENTS(mac), !strcmp(what, "highrate") ? mac120 : mac60,
 	      !strcmp(what, "highrate") ? 2 : 1);
 	ds.textpx = 12;
+	if (getenv("WAYLAND_DISPLAY")) {
+		ds.textpx = 0;
+		ds.nomirror = 1;
+		b->scale = 2;
+	} else {
+		ds.onescale = 1;
+		b->scale = 1.5;
+	}
 	if (!strcmp(what, "single") || !strcmp(what, "highrate"))
 		return 1;
 	ds.n = 2;
-	*e = (Disp){ .name = "DP-1", .make = "GSM", .model = "LG ULTRAGEAR", .enabled = 1, .x = 1680, .y = 0,
+	*e = (Disp){ .name = "DP-1", .make = "GSM", .model = "LG ULTRAGEAR", .enabled = 1, .x = 2880, .y = 0,
 	             .w = 2560, .h = 1440, .rate = 143.97, .mmw = 597, .mmh = 336, .brightness = -1 };
 	modes(e, lg, G_N_ELEMENTS(lg), lgrates, G_N_ELEMENTS(lgrates));
+	if (!ds.onescale)
+		e->scale = 1, e->x = 1440;
 	if (!strcmp(what, "mirror")) {
 		e->x = 0;
 		snprintf(e->mirrorof, sizeof e->mirrorof, "eDP-1");
@@ -99,25 +111,61 @@ settextsize(int px)
 	later();
 }
 
+/* d as changed, the others making room for it under Wayland, as wlr.c does */
+static void
+resized(Disp *d, Disp was)
+{
+	Rect r[MAXDISP], now = logicalrect(d);
+	int i, n = 0;
+
+	for (i = 0; d->scale > 0 && i < ds.n; i++)
+		r[n++] = logicalrect(&ds.d[i] == d ? &was : &ds.d[i]);
+	resizeplace(r, n, d->name, now.w, now.h);
+	for (i = 0; i < n; i++)
+		ds.d[i].x = r[i].x, ds.d[i].y = r[i].y;
+}
+
 static void
 setmode(const char *name, unsigned long mode)
 {
-	Disp *d = find(name);
+	Disp *d = find(name), was;
 	int i;
 
+	if (d)
+		was = *d;
 	for (i = 0; d && i < d->nmodes; i++)
-		if (d->modes[i].id == mode)
+		if (d->modes[i].id == mode) {
+			if (d->scale > 0)
+				d->scale = scalefor(d, d->modes[i].w, d->modes[i].h);
 			d->w = d->modes[i].w, d->h = d->modes[i].h, d->rate = d->modes[i].rate;
+			resized(d, was);
+		}
 	later();
 }
 
 static void
 setrotation(const char *name, int quarter)
 {
-	Disp *d = find(name);
+	Disp *d = find(name), was;
 
-	if (d)
+	if (d) {
+		was = *d;
 		d->rotation = quarter & 3;
+		resized(d, was);
+	}
+	later();
+}
+
+static void
+setscale(const char *name, double scale)
+{
+	Disp *d = find(name), was;
+
+	if (d) {
+		was = *d;
+		d->scale = scale;
+		resized(d, was);
+	}
 	later();
 }
 
@@ -158,4 +206,4 @@ setlayout(const Rect *rects, int n)
 	later();
 }
 
-const Backend demo = { start, event, setbrightness, settextsize, setmode, setrotation, setmirror, setlayout };
+const Backend demo = { start, event, setbrightness, settextsize, setmode, setrotation, setmirror, setlayout, setscale };

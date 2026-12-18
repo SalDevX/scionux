@@ -67,6 +67,7 @@ static Display *dpy;
 static int screen;
 static Window root, win;
 static DvVisual vis;
+static double xk = 1;                /* on X: the session's scale (dv_xscale), pixels to a unit */
 static XIC xic;
 static cairo_surface_t *surface;
 static int mx, my, mw, mh;          /* the monitor, and the window over it */
@@ -1058,16 +1059,18 @@ main(int argc, char *argv[])
 	XSetLocaleModifiers("");
 	screen = DefaultScreen(dpy);
 	root = RootWindow(dpy, screen);
+	xk = dv_xscale(dpy);
+	dv_iconscale(xk);
 	dv_themedefaults(&theme);
 	dv_themeload(&theme);
-	dv_xmonitor(dpy, screen, &mx, &my, &mw, &mh);
+	dv_xmonitor(dpy, screen, xk, &mx, &my, &mw, &mh);
 	if (width > mw - 2 * gapsout)
 		width = mw - 2 * gapsout;
 	filter();
 	layout();
 
 	dv_xvisual(dpy, screen, &vis);
-	win = dv_xpopup(dpy, screen, &vis, mx, my, mw, mh, "sxn-menu", "DIALOG");
+	win = dv_xpopup(dpy, screen, &vis, mx, my, mw, mh, xk, "sxn-menu", "DIALOG");
 	XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask | PointerMotionMask);
 	XDefineCursor(dpy, win, XCreateFontCursor(dpy, XC_left_ptr));
 	if ((xim = XOpenIM(dpy, NULL, NULL, NULL)))
@@ -1075,7 +1078,7 @@ main(int argc, char *argv[])
 		                XNClientWindow, win, XNFocusWindow, win, NULL);
 	if (xic)
 		XSetICFocus(xic);
-	surface = cairo_xlib_surface_create(dpy, win, vis.visual, mw, mh);
+	surface = dv_xsurface(dpy, win, vis.visual, mw, mh, xk);
 
 	XMapRaised(dpy, win);
 	if (!grab()) {
@@ -1088,6 +1091,7 @@ main(int argc, char *argv[])
 		XNextEvent(dpy, &ev);
 		if (XFilterEvent(&ev, None))
 			continue;
+		dv_xunits(&ev, xk);
 		switch (ev.type) {
 		case Expose:
 			if (!ev.xexpose.count)

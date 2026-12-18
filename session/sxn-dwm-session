@@ -20,20 +20,15 @@ exec >"$state/dwm.log" 2>&1
 sxn-migrate-state
 
 # The displays as the display panel left them (display/sxn-display saves
-# each one's size, rate, rotation and place). Until it has, the built-in
-# screen at the size Xfce uses on it, so text is the size you're used to. The
-# output is eDP-1 with the modesetting driver and eDP1 with xf86-video-intel.
+# each one's size, rate, rotation and place). The output is eDP-1 with the
+# modesetting driver and eDP1 with xf86-video-intel.
 #
-# The built-in screen runs at the mode of the size picked, with no X scaling,
-# so the panel's own scaler stretches it as under Xfce. X scaling it
-# (--scale-from) spared the 1.5 s blank of a mode change at login, but every
-# frame then went through a transformed copy outside vsync: video tore and
-# the Iris Pro worked hard. --scale-from stays for a size the panel has no
-# mode for. Asked again for what it already shows, xrandr does nothing.
-has() { # output size: the output offers that mode
-  awk -v o="$1" -v m="$2" '$1 == o { on = 1; next } /^[^ ]/ { on = 0 }
-    on && $1 == m { f = 1 } END { exit !f }' <<<"$current"
-}
+# The built-in screen always runs at its own resolution, whatever size was
+# saved for it, and what's drawn is scaled instead (sxn-dwm-scale, below): X
+# starts in that mode, so no login or logout blanks the screen to change it,
+# and nothing is stretched. X scaling it (--scale-from) made video tear.
+# Displays right of it or below move by what it grew, when its size was saved
+# before this. Asked again for what it already shows, xrandr does nothing.
 native() { # output: its largest mode
   awk -v o="$1" '$1 == o { on = 1; next } /^[^ ]/ { on = 0 }
     on && $1 ~ /^[0-9]+x[0-9]+$/ { split($1, s, "x"); if (s[1] * s[2] > best) { best = s[1] * s[2]; m = $1 } }
@@ -42,32 +37,37 @@ native() { # output: its largest mode
 builtin() { [[ $1 == eDP* || $1 == LVDS* || $1 == DSI* ]]; }
 current=$(xrandr --current 2>/dev/null)
 if [[ -s $state/displays ]]; then
+  right=-1 below=-1 wider=0 taller=0
+  while read -r output mode rate rotate x y; do
+    builtin "$output" && full=$(native "$output") && [[ -n $full ]] || continue
+    w=${mode%x*} h=${mode#*x} fw=${full%x*} fh=${full#*x}
+    [[ $rotate == left || $rotate == right ]] && read -r w h fw fh <<<"$h $w $fh $fw"
+    right=$(( x + w )) below=$(( y + h )) wider=$(( fw - w )) taller=$(( fh - h ))
+  done <"$state/displays"
   while read -r output mode rate rotate x y; do
     if builtin "$output" && full=$(native "$output") && [[ -n $full ]]; then
-      if [[ $mode == "$full" ]] || has "$output" "$mode"; then use=$mode scale=(--scale 1x1 --rate "$rate")
-      else use=$full scale=(--scale-from "$mode"); fi
-      xrandr --output "$output" --mode "$use" "${scale[@]}" --rotate "$rotate" --pos "${x}x${y}" 2>/dev/null
+      [[ $mode == "$full" ]] || rate=""
+      xrandr --output "$output" --mode "$full" ${rate:+--rate "$rate"} --scale 1x1 --rotate "$rotate" --pos "${x}x${y}" 2>/dev/null
     else
+      if (( right >= 0 && x >= right )); then x=$(( x + wider ))
+      elif (( below >= 0 && y >= below )); then y=$(( y + taller )); fi
       xrandr --output "$output" --mode "$mode" --rate "$rate" --rotate "$rotate" --pos "${x}x${y}" 2>/dev/null
     fi
   done <"$state/displays"
-else
-  for output in eDP-1 eDP1; do
-    full=$(native "$output")
-    if has "$output" 1680x1050; then
-      xrandr --output "$output" --mode 1680x1050 --scale 1x1 2>/dev/null && break
-    else
-      [[ -n $full ]] && xrandr --output "$output" --mode "$full" --scale-from 1680x1050 2>/dev/null && break
-    fi
-  done
 fi
-# The display panel's text size, as Xft.dpi (12px is 96 dpi): GTK, Qt,
-# Chromium, Electron and Alacritty read it as they start. SXN_TEXTSIZE
-# sizes the bar, the room dwm keeps for it and where the panels drop
-# (lib's dv_px), so they all agree until the next login.
+# The scale everything is drawn at (the root's _SXN_SCALE, which dwm and
+# our programs follow), with the dots an inch and the pointer's speed to match.
+scale=$(sxn-dwm-scale restore)
+[[ $scale =~ ^[0-9]+$ ]] || scale=100
+# Qt 6 sizes everything by Xft.dpi; Qt 5 only its text, unless asked.
+if (( scale > 100 )); then
+  export QT_AUTO_SCREEN_SCALE_FACTOR=1 QT_ENABLE_HIGHDPI_SCALING=1 QT_SCALE_FACTOR_ROUNDING_POLICY=PassThrough
+fi
+# The display panel's text size, which sxn-dwm-scale has put in Xft.dpi
+# (12px is 96 dpi at scale 1). SXN_TEXTSIZE sizes the bar, the room dwm
+# keeps for it and where the panels drop (lib's dv_px), so they all agree.
 textsize=$(cat "$state/text-size" 2>/dev/null)
 if [[ $textsize =~ ^[0-9]+$ ]] && (( textsize >= 9 && textsize <= 20 )); then
-  xrdb -merge <<<"Xft.dpi: $(( textsize * 8 ))"
   export SXN_TEXTSIZE=$textsize
   # the display panel changes it live through the root's _SXN_TEXTSIZE
   xprop -root -f _SXN_TEXTSIZE 32c -set _SXN_TEXTSIZE "$textsize"
@@ -75,12 +75,14 @@ else
   xprop -root -remove _SXN_TEXTSIZE
 fi
 # The pointer's theme and size, as Xfce sets them (Adwaita at 16 unless its
-# settings say otherwise). Left unset, X picks a size from Xft.dpi, so the
-# pointer showed big at login and shrank when an app set its own.
+# settings say otherwise), at the scale. Left unset, X picks a size from
+# Xft.dpi, so the pointer showed big at login and shrank when an app set its
+# own.
 cursor_theme=$(xfconf-query -c xsettings -p /Gtk/CursorThemeName 2>/dev/null)
 cursor_size=$(xfconf-query -c xsettings -p /Gtk/CursorThemeSize 2>/dev/null)
 [[ -n $cursor_theme ]] || cursor_theme=Adwaita
 [[ $cursor_size =~ ^[0-9]+$ ]] || cursor_size=16
+cursor_size=$(( (cursor_size * scale + 50) / 100 ))
 export XCURSOR_THEME=$cursor_theme XCURSOR_SIZE=$cursor_size
 xrdb -merge <<<"Xcursor.theme: $cursor_theme
 Xcursor.size: $cursor_size"
@@ -134,7 +136,7 @@ start() {
   "$@" </dev/null >/dev/null 2>&1 &
   pids+=($!)
 }
-start picom                    # your own ~/.config/picom.conf, as in Xfce
+start sxn-dwm-scale picom      # your own ~/.config/picom.conf, as in Xfce, its corners at the scale
 # Notifications: our own (notify/), dunst if it isn't built. A dunst left by
 # a session killed from a console still holds the notification bus name.
 pkill -u "$USER" -x dunst

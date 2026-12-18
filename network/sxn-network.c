@@ -55,6 +55,7 @@ static Display *dpy;
 static int screen;
 static Window root, win;
 static DvVisual vis;
+static double xk = 1;                /* on X: the session's scale (dv_xscale), pixels to a unit */
 static DvTheme theme;
 static cairo_surface_t *surface;
 static int winx, winy, winh, anchor, grabbed;
@@ -1090,7 +1091,7 @@ resize(void)
 	cairo_surface_t *tmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
 	cairo_t *cr = context(tmp);
 	int h = (int)ceil(layout(cr, 0)) + 2 * (DV_POPUPPAD + DV_POPUPBORDER);
-	int maxh = (wl ? outh : DisplayHeight(dpy, screen)) - winy - edge;
+	int maxh = (wl ? outh : dv_pixels(DisplayHeight(dpy, screen), 1 / xk)) - winy - edge;
 
 	cairo_destroy(cr);
 	cairo_surface_destroy(tmp);
@@ -1099,8 +1100,8 @@ resize(void)
 	if (h != winh) {
 		winh = h;
 		if (!wl) {
-			XResizeWindow(dpy, win, width, winh);
-			cairo_xlib_surface_set_size(surface, width, winh);
+			XResizeWindow(dpy, win, dv_pixels(width, xk), dv_pixels(winh, xk));
+			dv_xresize(surface, width, winh);
 		}
 	}
 }
@@ -1231,9 +1232,9 @@ showqr(void)
 	qrreveal = 0;
 	tiphit = -1;
 	if (!wl) {
-		dv_xmonitor(dpy, screen, &monx, &mony, &monw, &monh);
-		XMoveResizeWindow(dpy, win, monx, mony, monw, monh);
-		cairo_xlib_surface_set_size(surface, monw, monh);
+		dv_xmonitor(dpy, screen, xk, &monx, &mony, &monw, &monh);
+		dv_xplace(dpy, win, monx, mony, monw, monh, xk);
+		dv_xresize(surface, monw, monh);
 	}
 	backend->secret(gotsecret);
 	redraw();
@@ -2081,6 +2082,7 @@ press(int x, int y, unsigned int button, unsigned long time)
 static void
 xevent(XEvent *ev, void *data)
 {
+	dv_xunits(ev, xk);
 	switch (ev->type) {
 	case Expose:
 		if (!ev->xexpose.count)
@@ -2220,7 +2222,7 @@ place(void)
 {
 	int x, mx, my, mw, mh;
 
-	dv_xmonitor(dpy, screen, &mx, &my, &mw, &mh);
+	dv_xmonitor(dpy, screen, xk, &mx, &my, &mw, &mh);
 	x = anchor - width / 2;
 	if (x > mx + mw - width - edge)
 		x = mx + mw - width - edge;
@@ -2339,10 +2341,12 @@ main(int argc, char *argv[])
 		return wmain();
 	}
 	screen = DefaultScreen(dpy);
+	xk = dv_xscale(dpy);
+	dv_iconscale(xk);
 	root = RootWindow(dpy, screen);
 
 	XQueryPointer(dpy, root, &dummy, &dummy, &rx, &ry, &wx, &wy, &mask);
-	anchor = xarg >= 0 ? xarg : barx ? atoi(barx) : rx;
+	anchor = (int)((xarg >= 0 ? xarg : barx ? atoi(barx) : rx) / xk); /* on the root: pixels */
 	place();
 	ox = oy = DV_POPUPBORDER + DV_POPUPPAD;
 	cw = width - 2 * ox;
@@ -2354,10 +2358,10 @@ main(int argc, char *argv[])
 	winh = (int)ceil(layout(cr, 0)) + 2 * (DV_POPUPPAD + DV_POPUPBORDER);
 	cairo_destroy(cr);
 	cairo_surface_destroy(tmp);
-	win = dv_xpopup(dpy, screen, &vis, winx, winy, width, winh, "sxn-network", "DROPDOWN_MENU");
+	win = dv_xpopup(dpy, screen, &vis, winx, winy, width, winh, xk, "sxn-network", "DROPDOWN_MENU");
 	XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask | PointerMotionMask | LeaveWindowMask);
 	XDefineCursor(dpy, win, XCreateFontCursor(dpy, XC_left_ptr));
-	surface = cairo_xlib_surface_create(dpy, win, vis.visual, width, winh);
+	surface = dv_xsurface(dpy, win, vis.visual, width, winh, xk);
 	XMapRaised(dpy, win);
 	XFlush(dpy);
 	grabbed = dv_xgrab(dpy, win, ButtonPressMask | PointerMotionMask | LeaveWindowMask, None);

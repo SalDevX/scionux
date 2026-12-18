@@ -825,7 +825,7 @@ place(void)
 		sw = wa.width;
 		sh = wa.height;
 	}
-	dv_xmonitor(dpy, screen, &mx, &my, &mw, &mh);
+	dv_xmonitor(dpy, screen, 1, &mx, &my, &mw, &mh);
 	if (mx + mw > sw || my + mh > sh || !mw) {
 		mx = my = 0;
 		mw = sw;
@@ -991,7 +991,7 @@ run(int chapter)
 	screen = DefaultScreen(dpy);
 	root = RootWindow(dpy, screen);
 	dv_xvisual(dpy, screen, &vis);
-	win = dv_xpopup(dpy, screen, &vis, 0, 0, 10, 10, "sxn-intro", which == DWM ? "DND" : "SPLASH");
+	win = dv_xpopup(dpy, screen, &vis, 0, 0, 10, 10, 1, "sxn-intro", which == DWM ? "DND" : "SPLASH");
 	none = XCreateBitmapFromData(dpy, root, "\0", 1, 1);
 	blank = XCreatePixmapCursor(dpy, none, none, &black, &black, 0, 0);
 	XDefineCursor(dpy, win, blank);

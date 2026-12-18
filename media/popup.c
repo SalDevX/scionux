@@ -47,6 +47,7 @@ static int screen;
 static Window root, win;
 static Atom statea, requesta, utf8;
 static DvVisual vis;
+static double xk = 1;                /* on X: the session's scale (dv_xscale), pixels to a unit */
 static DvTheme theme;
 static cairo_surface_t *surface;
 static int winx, winy, winw, winh;
@@ -536,8 +537,8 @@ resize(void)
 	if (h != winh) {
 		winh = h;
 		if (!wl) {
-			XResizeWindow(dpy, win, winw, winh);
-			cairo_xlib_surface_set_size(surface, winw, winh);
+			XResizeWindow(dpy, win, dv_pixels(winw, xk), dv_pixels(winh, xk));
+			dv_xresize(surface, winw, winh);
 		}
 	}
 }
@@ -689,6 +690,7 @@ motion(double x, double y)
 static void
 xevent(XEvent *ev, void *data)
 {
+	dv_xunits(ev, xk);
 	switch (ev->type) {
 	case Expose:
 		if (!ev->xexpose.count)
@@ -828,6 +830,8 @@ popupmain(int demomode, int xarg)
 		return 1;
 	}
 	screen = DefaultScreen(dpy);
+	xk = dv_xscale(dpy);
+	dv_iconscale(xk);
 	root = RootWindow(dpy, screen);
 	statea = XInternAtom(dpy, STATE_ATOM, False);
 	requesta = XInternAtom(dpy, REQUEST_ATOM, False);
@@ -839,9 +843,9 @@ popupmain(int demomode, int xarg)
 	readstate();
 
 	XQueryPointer(dpy, root, &dummy, &dummy, &rx, &ry, &wx, &wy, &mask);
-	anchor = xarg >= 0 ? xarg : barx ? atoi(barx) : rx;
+	anchor = (int)((xarg >= 0 ? xarg : barx ? atoi(barx) : rx) / xk); /* on the root: pixels */
 	winw = contentw + 2 * (DV_POPUPPAD + DV_POPUPBORDER);
-	dv_xmonitor(dpy, screen, &mx, &my, &mw, &mh);
+	dv_xmonitor(dpy, screen, xk, &mx, &my, &mw, &mh);
 	winx = anchor - winw / 2;
 	if (winx > mx + mw - winw - edge)
 		winx = mx + mw - winw - edge;
@@ -853,8 +857,8 @@ popupmain(int demomode, int xarg)
 
 	dv_xvisual(dpy, screen, &vis);
 	winh = 100;
-	win = dv_xpopup(dpy, screen, &vis, winx, winy, winw, winh, "sxn-media", "DROPDOWN_MENU");
-	surface = cairo_xlib_surface_create(dpy, win, vis.visual, winw, winh);
+	win = dv_xpopup(dpy, screen, &vis, winx, winy, winw, winh, xk, "sxn-media", "DROPDOWN_MENU");
+	surface = dv_xsurface(dpy, win, vis.visual, winw, winh, xk);
 	loadart();
 	resize();
 	XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask | PointerMotionMask | LeaveWindowMask);

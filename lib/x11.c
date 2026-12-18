@@ -1,4 +1,5 @@
 /* libscionux: the X11 half. The only part that knows about X. */
+#include <math.h>
 #include <stdio.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -29,6 +30,18 @@ dv_xscale(Display *dpy)
 		XFree(data);
 	}
 	return k;
+}
+
+void
+dv_xpointersize(double was, double now)
+{
+	const char *size = getenv("XCURSOR_SIZE");
+	char v[16];
+
+	if (!size || atoi(size) <= 0)
+		return;
+	snprintf(v, sizeof v, "%d", (int)round(atoi(size) * now / was));
+	setenv("XCURSOR_SIZE", v, 1);
 }
 
 cairo_surface_t *
@@ -67,7 +80,7 @@ dv_xvisual(Display *dpy, int screen, DvVisual *v)
 }
 
 Window
-dv_xpopup(Display *dpy, int screen, const DvVisual *v, int x, int y, int w, int h,
+dv_xpopup(Display *dpy, int screen, const DvVisual *v, int x, int y, int w, int h, double k,
           const char *name, const char *type)
 {
 	XSetWindowAttributes wa = { 0 };
@@ -79,7 +92,8 @@ dv_xpopup(Display *dpy, int screen, const DvVisual *v, int x, int y, int w, int 
 	wa.background_pixel = 0;
 	wa.border_pixel = 0;
 	wa.colormap = v->cmap;
-	win = XCreateWindow(dpy, RootWindow(dpy, screen), x, y, w, h, 0, v->depth, InputOutput, v->visual,
+	win = XCreateWindow(dpy, RootWindow(dpy, screen), (int)round(x * k), (int)round(y * k), dv_pixels(w, k),
+	                    dv_pixels(h, k), 0, v->depth, InputOutput, v->visual,
 	                    CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWColormap, &wa);
 	XStoreName(dpy, win, name);
 	XSetClassHint(dpy, win, &(XClassHint){ (char *)name, (char *)name });
@@ -90,6 +104,41 @@ dv_xpopup(Display *dpy, int screen, const DvVisual *v, int x, int y, int w, int 
 		XChangeProperty(dpy, win, prop, XA_ATOM, 32, PropModeReplace, (unsigned char *)&value, 1);
 	}
 	return win;
+}
+
+void
+dv_xplace(Display *dpy, Window win, int x, int y, int w, int h, double k)
+{
+	XMoveResizeWindow(dpy, win, (int)round(x * k), (int)round(y * k), dv_pixels(w, k), dv_pixels(h, k));
+}
+
+void
+dv_xunits(XEvent *ev, double k)
+{
+	if (k == 1)
+		return;
+	switch (ev->type) {
+	case ButtonPress:
+	case ButtonRelease:
+		ev->xbutton.x = (int)floor(ev->xbutton.x / k);
+		ev->xbutton.y = (int)floor(ev->xbutton.y / k);
+		ev->xbutton.x_root = (int)floor(ev->xbutton.x_root / k);
+		ev->xbutton.y_root = (int)floor(ev->xbutton.y_root / k);
+		break;
+	case MotionNotify:
+		ev->xmotion.x = (int)floor(ev->xmotion.x / k);
+		ev->xmotion.y = (int)floor(ev->xmotion.y / k);
+		ev->xmotion.x_root = (int)floor(ev->xmotion.x_root / k);
+		ev->xmotion.y_root = (int)floor(ev->xmotion.y_root / k);
+		break;
+	case EnterNotify:
+	case LeaveNotify:
+		ev->xcrossing.x = (int)floor(ev->xcrossing.x / k);
+		ev->xcrossing.y = (int)floor(ev->xcrossing.y / k);
+		ev->xcrossing.x_root = (int)floor(ev->xcrossing.x_root / k);
+		ev->xcrossing.y_root = (int)floor(ev->xcrossing.y_root / k);
+		break;
+	}
 }
 
 void
@@ -114,7 +163,7 @@ dv_xowned(Display *dpy, Atom sel)
 }
 
 void
-dv_xmonitor(Display *dpy, int screen, int *mx, int *my, int *mw, int *mh)
+dv_xmonitor(Display *dpy, int screen, double k, int *mx, int *my, int *mw, int *mh)
 {
 	XineramaScreenInfo *info;
 	Window w;
@@ -125,9 +174,8 @@ dv_xmonitor(Display *dpy, int screen, int *mx, int *my, int *mw, int *mh)
 	*mw = DisplayWidth(dpy, screen);
 	*mh = DisplayHeight(dpy, screen);
 	XQueryPointer(dpy, RootWindow(dpy, screen), &w, &w, &px, &py, &wx, &wy, &mask);
-	if (!XineramaIsActive(dpy) || !(info = XineramaQueryScreens(dpy, &n)))
-		return;
-	for (i = 0; i < n; i++)
+	info = XineramaIsActive(dpy) ? XineramaQueryScreens(dpy, &n) : NULL;
+	for (i = 0; info && i < n; i++)
 		if (px >= info[i].x_org && px < info[i].x_org + info[i].width &&
 		    py >= info[i].y_org && py < info[i].y_org + info[i].height) {
 			*mx = info[i].x_org;
@@ -136,7 +184,12 @@ dv_xmonitor(Display *dpy, int screen, int *mx, int *my, int *mw, int *mh)
 			*mh = info[i].height;
 			break;
 		}
-	XFree(info);
+	if (info)
+		XFree(info);
+	*mx = (int)round(*mx / k);
+	*my = (int)round(*my / k);
+	*mw = dv_pixels(*mw, 1 / k);
+	*mh = dv_pixels(*mh, 1 / k);
 }
 
 int

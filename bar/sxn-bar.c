@@ -82,14 +82,14 @@
 enum { NetCurrentDesktop, NetNumberOfDesktops, NetActiveWindow, NetWMWindowType,
 	NetWMWindowTypeDock, SxnBarState, SxnLayout, SxnCycleLayout, SxnTheme,
 	ComptonShadow, Utf8String, TraySelection, TrayOpcode, TrayOrientation, TrayVisual,
-	Manager, XembedInfo, Xembed, SxnWorkspaces, SxnMedia, SxnTextSize, XRootPmapId, AtomLast };
+	Manager, XembedInfo, Xembed, SxnWorkspaces, SxnMedia, SxnTextSize, SxnScale, XRootPmapId, AtomLast };
 static const char *atomnames[AtomLast] = {
 	"_NET_CURRENT_DESKTOP", "_NET_NUMBER_OF_DESKTOPS", "_NET_ACTIVE_WINDOW",
 	"_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DOCK", "_SXN_BAR_STATE", "_SXN_LAYOUT",
 	"_SXN_CYCLE_LAYOUT", "_SXN_THEME", "_COMPTON_SHADOW", "UTF8_STRING",
 	"_NET_SYSTEM_TRAY_S0", "_NET_SYSTEM_TRAY_OPCODE", "_NET_SYSTEM_TRAY_ORIENTATION",
 	"_NET_SYSTEM_TRAY_VISUAL", "MANAGER", "_XEMBED_INFO", "_XEMBED", "_SXN_WORKSPACES",
-	"_SXN_MEDIA", "_SXN_TEXTSIZE", "_XROOTPMAP_ID",
+	"_SXN_MEDIA", "_SXN_TEXTSIZE", "_SXN_SCALE", "_XROOTPMAP_ID",
 };
 
 /* _SXN_BAR_STATE, as dwm's config.h writes it */
@@ -104,6 +104,7 @@ static Display *dpy;
 static int screen, sw;
 static Window root, barwin, trayowner;
 static DvVisual vis;
+static double xk = 1;       /* on X: the session's scale (dv_xscale), pixels to a unit */
 static Atom atom[AtomLast];
 static cairo_surface_t *surface;
 static PangoFontDescription *textfont, *glyphfont;
@@ -598,8 +599,8 @@ xreadstrip(void)
 	clearstrip();
 	if (!pm || !XGetGeometry(dpy, pm, &r, &x, &y, &pw, &ph, &bw, &depth))
 		return;
-	w = MIN(sw, (int)pw);
-	h = MIN(barheight, (int)ph);
+	w = MIN(dv_pixels(sw, xk), (int)pw);
+	h = MIN(dv_pixels(barheight, xk), (int)ph);
 	if (w <= 0 || h <= 0 || !(img = XGetImage(dpy, pm, 0, 0, w, h, AllPlanes, ZPixmap)))
 		return;
 	/* a pixmap's image has no masks of its own: the screen's visual's */
@@ -829,14 +830,14 @@ readstatus(void)
 }
 
 /* Runs sxn-bar-action; SXN_BAR_X says where along the bar the button
- * is, so a panel can open under it. */
+ * is (on X in the root's pixels), so a panel can open under it. */
 static void
 action(const char *module, unsigned int button, int x)
 {
 	char b[8], at[16];
 
 	snprintf(b, sizeof b, "%u", button);
-	snprintf(at, sizeof at, "%d", x);
+	snprintf(at, sizeof at, "%d", (int)(x * xk));
 	if (fork() == 0) {
 		setsid();
 		setenv("SXN_BAR_X", at, 1);
@@ -910,12 +911,12 @@ dock(Window w)
 	else
 		wa.colormap = XCreateColormap(dpy, root, a.visual, AllocNone);
 	wa.background_pixel = a.depth == 32 ? 0 : bgpixel();
-	t->wrap = XCreateWindow(dpy, barwin, 0, 0, trayicon, trayicon, 0, a.depth, InputOutput,
+	t->wrap = XCreateWindow(dpy, barwin, 0, 0, dv_pixels(trayicon, xk), dv_pixels(trayicon, xk), 0, a.depth, InputOutput,
 		a.visual, CWBackPixel | CWBorderPixel | CWColormap, &wa);
 	XSelectInput(dpy, w, StructureNotifyMask | PropertyChangeMask);
 	XAddToSaveSet(dpy, w); /* so the icon outlives the bar */
 	XReparentWindow(dpy, w, t->wrap, 0, 0);
-	XMoveResizeWindow(dpy, w, 0, 0, trayicon, trayicon);
+	XMoveResizeWindow(dpy, w, 0, 0, dv_pixels(trayicon, xk), dv_pixels(trayicon, xk));
 
 	ev.xclient.type = ClientMessage;
 	ev.xclient.window = w;
@@ -924,6 +925,7 @@ dock(Window w)
 	ev.xclient.data.l[0] = CurrentTime;
 	ev.xclient.data.l[1] = 0; /* XEMBED_EMBEDDED_NOTIFY */
 	ev.xclient.data.l[3] = t->wrap;
+	ev.xclient.data.l[2] = ev.xclient.data.l[4] = 0; /* no detail; XEMBED's version 0 */
 	XSendEvent(dpy, w, False, NoEventMask, &ev);
 	xembedinfo(t);
 	needdraw = 1;
@@ -1119,11 +1121,15 @@ paintbackdrop(cairo_t *cr)
 static void
 drawlabel(cairo_t *cr, int offset)
 {
+	double x = mediaclipx + offset, y = 0;
 	cairo_t *lc;
 
 	if (!labelpic) {
 		labelpic = wl ? dv_scaledimage(CAIRO_FORMAT_ARGB32, medialabelpx + 2, barheight, dv_wscale(wsurf))
-		              : cairo_surface_create_similar_image(surface, CAIRO_FORMAT_ARGB32, medialabelpx + 2, barheight);
+		              : cairo_surface_create_similar_image(surface, CAIRO_FORMAT_ARGB32,
+		                        dv_pixels(medialabelpx + 2, xk), dv_pixels(barheight, xk));
+		if (!wl)
+			cairo_surface_set_device_scale(labelpic, xk, xk);
 		lc = cairo_create(labelpic);
 		text(lc, 0, 0, medialabel, textfont, ink, 1);
 		cairo_destroy(lc);
@@ -1132,7 +1138,8 @@ drawlabel(cairo_t *cr, int offset)
 	cairo_rectangle(cr, mediaclipx, 0, mediaclipw, barheight);
 	cairo_clip(cr);
 	paintbackdrop(cr);
-	cairo_set_source_surface(cr, labelpic, mediaclipx + offset, 0);
+	dv_snap(cr, &x, &y);
+	cairo_set_source_surface(cr, labelpic, x, y);
 	cairo_paint(cr);
 	cairo_restore(cr);
 	scrollat = offset;
@@ -1363,7 +1370,7 @@ draw(void)
 			XUnmapWindow(dpy, tray[i].wrap);
 			continue;
 		}
-		XMoveWindow(dpy, tray[i].wrap, x + 4, (barheight - trayicon) / 2);
+		XMoveWindow(dpy, tray[i].wrap, (int)((x + 4) * xk), (int)((barheight - trayicon) / 2 * xk));
 		XMapRaised(dpy, tray[i].wrap);
 		x += trayicon + 8;
 	}
@@ -1489,30 +1496,17 @@ pointer(int x, int inside)
 		trayclose = now() + traydelay;
 }
 
-/* The display panel's text size changed (_SXN_TEXTSIZE on the root): the
- * bar starts again at it, every size scaled from config.h's afresh. Its
- * windows and the tray go with the old connection; tray icons dock again
- * when the new bar announces the tray. */
+/* The bar starts again, at a new text size or scale: every size is scaled
+ * from config.h's afresh. Its windows and the tray go with the old
+ * connection; tray icons dock again when the new bar announces the tray. */
 static char **selfargv;
 
 static void
-textsizechanged(void)
+startagain(void)
 {
-	unsigned long n;
-	long *v;
-	int t = 0;
-	char s[8], path[4096];
+	char path[4096];
 	ssize_t len;
 
-	if ((v = (long *)getprop(root, atom[SxnTextSize], XA_CARDINAL, &n))) {
-		if (n)
-			t = (int)v[0];
-		XFree(v);
-	}
-	if (t < 9 || t > 20 || t == dv_textsize())
-		return;
-	snprintf(s, sizeof s, "%d", t);
-	setenv("SXN_TEXTSIZE", s, 1);
 	if (statuspid > 0)
 		kill(-statuspid, SIGTERM);
 	XCloseDisplay(dpy);
@@ -1527,11 +1521,34 @@ textsizechanged(void)
 	_exit(1);
 }
 
+/* The display panel's text size changed (_SXN_TEXTSIZE on the root). */
+
+static void
+textsizechanged(void)
+{
+	unsigned long n;
+	long *v;
+	int t = 0;
+	char s[8];
+
+	if ((v = (long *)getprop(root, atom[SxnTextSize], XA_CARDINAL, &n))) {
+		if (n)
+			t = (int)v[0];
+		XFree(v);
+	}
+	if (t < 9 || t > 20 || t == dv_textsize())
+		return;
+	snprintf(s, sizeof s, "%d", t);
+	setenv("SXN_TEXTSIZE", s, 1);
+	startagain();
+}
+
 static void
 handle(XEvent *ev)
 {
 	TrayIcon *t;
 
+	dv_xunits(ev, xk);
 	switch (ev->type) {
 	case Expose:
 		if (ev->xexpose.window == barwin && !ev->xexpose.count)
@@ -1556,16 +1573,17 @@ handle(XEvent *ev)
 		break;
 	case ConfigureNotify:
 		if (ev->xconfigure.window == root) {
-			if (ev->xconfigure.width != sw) {
-				sw = ev->xconfigure.width;
-				XResizeWindow(dpy, barwin, sw, barheight);
-				cairo_xlib_surface_set_size(surface, sw, barheight);
+			if (dv_pixels(ev->xconfigure.width, 1 / xk) != sw) {
+				sw = dv_pixels(ev->xconfigure.width, 1 / xk);
+				dv_xplace(dpy, barwin, 0, 0, sw, barheight, xk);
+				dv_xresize(surface, sw, barheight);
 				xreadstrip();
 				decidelook();
 			}
 		} else if ((t = findicon(ev->xconfigure.window))
-			&& (ev->xconfigure.width != trayicon || ev->xconfigure.height != trayicon)) {
-			XMoveResizeWindow(dpy, t->icon, 0, 0, trayicon, trayicon);
+			&& (ev->xconfigure.width != dv_pixels(trayicon, xk)
+			    || ev->xconfigure.height != dv_pixels(trayicon, xk))) {
+			XMoveResizeWindow(dpy, t->icon, 0, 0, dv_pixels(trayicon, xk), dv_pixels(trayicon, xk));
 		}
 		break;
 	case MapNotify:
@@ -1612,6 +1630,11 @@ handle(XEvent *ev)
 				readmedia();
 			} else if (ev->xproperty.atom == atom[SxnTextSize]) {
 				textsizechanged();
+			} else if (ev->xproperty.atom == atom[SxnScale]) {
+				if (dv_xscale(dpy) != xk) {
+					dv_xpointersize(xk, dv_xscale(dpy));
+					startagain();
+				}
 			} else if (ev->xproperty.atom == atom[XRootPmapId]) {
 				xreadstrip();   /* a new wallpaper */
 				decidelook();
@@ -1663,7 +1686,9 @@ setup(void)
 
 	screen = DefaultScreen(dpy);
 	root = RootWindow(dpy, screen);
-	sw = DisplayWidth(dpy, screen);
+	xk = dv_xscale(dpy);
+	dv_iconscale(xk);
+	sw = dv_pixels(DisplayWidth(dpy, screen), 1 / xk);
 	for (i = 0; i < AtomLast; i++)
 		atom[i] = XInternAtom(dpy, atomnames[i], False);
 	XSetErrorHandler(xerror);
@@ -1672,12 +1697,12 @@ setup(void)
 
 	common();
 	dv_xvisual(dpy, screen, &vis);
-	barwin = dv_xpopup(dpy, screen, &vis, 0, 0, sw, barheight, "sxn-bar", "DOCK");
+	barwin = dv_xpopup(dpy, screen, &vis, 0, 0, sw, barheight, xk, "sxn-bar", "DOCK");
 	XSelectInput(dpy, barwin, ExposureMask | ButtonPressMask | PointerMotionMask | EnterWindowMask
 		| LeaveWindowMask);
 	XChangeProperty(dpy, barwin, atom[ComptonShadow], XA_CARDINAL, 32, PropModeReplace,
 		(unsigned char *)&noshadow, 1);
-	surface = cairo_xlib_surface_create(dpy, barwin, vis.visual, sw, barheight);
+	surface = dv_xsurface(dpy, barwin, vis.visual, sw, barheight, xk);
 
 	XSelectInput(dpy, root, PropertyChangeMask | StructureNotifyMask);
 	xreadstrip();
@@ -1755,7 +1780,8 @@ static gboolean wtimeout(gpointer data);
 
 /* The size to draw at; 0 by 0 when the output went away, and a surface is
  * asked for again a second later, on whichever output there is then. */
-static int wh, wk;            /* the picture's height and scale */
+static int wh;                /* the picture's height */
+static double wk;             /* and its scale */
 
 static void
 wconfigure(DvWsurface *s, int w, int h, void *data)
