@@ -1557,6 +1557,12 @@ cdone(void *data, struct ext_image_copy_capture_session_v1 *s)
 	if (c->buf.buffer && (c->buf.w != c->w || c->buf.h != c->h || format != c->format))
 		bufferfree(&c->buf);
 	c->format = format;
+	/* a picture asked for at the old size never comes while the window
+	 * is still: it is asked for again */
+	if (!c->buf.buffer && c->frame) {
+		ext_image_copy_capture_frame_v1_destroy(c->frame);
+		c->frame = NULL;
+	}
 	if (!c->buf.buffer && buffernewformat(c->wl, &c->buf, c->w, c->h, format) < 0) {
 		bufferfree(&c->buf);
 		return;

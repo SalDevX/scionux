@@ -3,7 +3,9 @@
  * virtual pointer (wlr-virtual-pointer) for the whole test, fed lines on
  * stdin, positions on a 1280x720 output (WLR_HEADLESS_OUTPUTS=1's size):
  *   move x y | click x y [button] | press x y [button] | release x y [button]
- *   | scroll x y steps (press, moves and release make a drag)
+ *   | scroll x y steps | hscroll x y steps (press, moves and release make a
+ *   drag), or nudge dx dy: a move from where it is, as a trackpad's, with
+ *   which dwl's focus follows the pointer (a warp to x y doesn't move it)
  * tools/wl-test sets it up behind a FIFO. Never point it at a real session.
  */
 #include <stdio.h>
@@ -49,6 +51,12 @@ int main(int argc, char **argv)
 			continue;
 		clock_gettime(CLOCK_MONOTONIC, &ts);
 		t = ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+		if (!strcmp(cmd, "nudge")) {
+			zwlr_virtual_pointer_v1_motion(p, t, wl_fixed_from_int(x), wl_fixed_from_int(y));
+			zwlr_virtual_pointer_v1_frame(p);
+			wl_display_roundtrip(dpy);
+			continue;
+		}
 		/* Time 0, as dwl expects of virtual pointers: it warps, then finds the
 		 * surface; with a time it finds it before moving (one event late). */
 		zwlr_virtual_pointer_v1_motion_absolute(p, 0, x, y, 1280, 720);
@@ -66,8 +74,8 @@ int main(int argc, char **argv)
 			usleep(30000);
 			zwlr_virtual_pointer_v1_button(p, t + 30, b, !strcmp(cmd, "press"));
 			zwlr_virtual_pointer_v1_frame(p);
-		} else if (!strcmp(cmd, "scroll")) {
-			zwlr_virtual_pointer_v1_axis_discrete(p, t + 10, 0, wl_fixed_from_int(15 * a), a);
+		} else if (!strcmp(cmd, "scroll") || !strcmp(cmd, "hscroll")) {
+			zwlr_virtual_pointer_v1_axis_discrete(p, t + 10, *cmd == 'h', wl_fixed_from_int(15 * a), a);
 			zwlr_virtual_pointer_v1_frame(p);
 		}
 		wl_display_roundtrip(dpy);

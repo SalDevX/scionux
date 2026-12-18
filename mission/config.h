@@ -67,7 +67,8 @@ static const struct { const char *name, *symbol; int index; const char *about; }
 	{ "Dwindle",  "[@]", 0, "Dwindle: the default, each new window taking half the space of the one before" },
 	{ "Tile",     "[]=", 1, "Tile: dwm's main window on the left, the rest stacked on the right" },
 	{ "Monocle",  "[M]", 2, "Monocle: one window at a time, filling the screen" },
-	{ "Floating", "><>", 4, "Floating: windows stay where you put them" },
+	{ "Scrolling", "[S]", 4, "Scrolling: columns on a strip that runs past the screen's edges, the screen scrolling along it" },
+	{ "Floating", "><>", 5, "Floating: windows stay where you put them" },
 };
 static const int zonegap       = 10;   /* dwm's gappx */
 static const int chiph         = 36;   /* a preset's button */

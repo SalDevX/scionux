@@ -9,8 +9,10 @@
 # In a test script, with WAYLAND_DISPLAY set to the socket:
 #   . <(tools/wl-test pointer)  defines ptr: ptr move x y | click x y [b] |
 #                               press x y [b] | release x y [b] | scroll x y n
+#                               | hscroll x y n | nudge dx dy
 #                               (tools/wl-pointer), and makes the
 #                               seat's keyboard so wtype's first key arrives
+# SXN_WLTEST_OUTPUTS=2 gives it two outputs, side by side.
 # Only processes whose environment names the test are ended: never the
 # real session's.
 
@@ -23,7 +25,7 @@ sockets() {
 up() {
   local before s i startup=${1:-cat >/dev/null}
   before=$(sockets)
-  WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 \
+  WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=${SXN_WLTEST_OUTPUTS:-1} WLR_LIBINPUT_NO_DEVICES=1 \
     SXN_WLTEST=1 env -u DISPLAY -u WAYLAND_DISPLAY \
     setsid "$root/dwl/dwl" -s "$startup" >"${TMPDIR:-/tmp}/sxn-wl-test.log" 2>&1 &
   for (( i = 0; i < 50; i++ )); do

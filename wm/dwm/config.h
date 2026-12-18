@@ -2,6 +2,7 @@
  * Everything Scionux adds lives in this file; dwm.c is upstream's, untouched. */
 
 #include <limits.h>
+#include <time.h>
 #include <X11/XF86keysym.h>
 
 /* appearance */
@@ -279,6 +280,450 @@ togglegaps(const Arg *arg)
 	arrange(selmon);
 }
 
+/* Scrolling: windows stand in columns on a strip that runs on past the
+ * screen's edges, like a roll of film, and the screen scrolls along it
+ * instead of squeezing every window into view. A new window opens in a
+ * column of its own right of the focused one, half the screen wide; a
+ * column can hold several windows, stacked, sharing its height.
+ *
+ * Each workspace (the lowest tag in view, as with zones) has a strip of its
+ * own on each monitor: its columns left to right, each its windows top to
+ * bottom and a width as a share of the area inside the gaps (a half is
+ * half of it less a gap, so two fill it), and how far it is scrolled. A
+ * window keeps its place while it floats or is fullscreen; only tiled
+ * windows are laid out, and a column without one takes no room, but a
+ * fullscreen window's keeps its width, so nothing moves under it. dwm's
+ * own list of windows is kept in the strip's order, so Alt + Tab walks it.
+ *
+ * Whenever focus moves (the keys, a click, the dock, a window opening or
+ * closing) the view moves by the least that shows the focused column
+ * whole; while everything fits, the strip is centred. Focus that follows
+ * the pointer moves nothing: a column at the edge is focused where it is,
+ * and a click on it brings it in. Moves glide (scrollms, eased out), a
+ * window changing size taking its new one first; a key or click meanwhile
+ * ends the glide.
+ * A column past the screen's edges waits just beyond them, or where dwm
+ * hides windows if that would put it on another monitor.
+ *
+ * Keys in this layout: Super + Left / Right the column beside, Up / Down
+ * the window above or below in its column, Home / End the first and last
+ * column; with Shift they move the column or the window instead. Super + [
+ * and ] take the window into the column beside, or out of a shared column
+ * into one of its own. Super + R steps the width through colwidths[] (Alt
+ * back), Super + Alt + F fills the screen's width and gives it back, Super +
+ * minus / equal narrow and widen it (Alt by less). Super + Shift + wheel,
+ * or Super and a sideways scroll, step along the columns. A drag in the gap
+ * right of a column, or Super + right drag on a window, sets the width. */
+#define MAXCOLS   64
+#define MAXROWS   8
+#define MAXSTRIPS 4   /* monitors with strips of their own; more share the last one's */
+
+typedef struct {
+	Window win[MAXROWS];   /* top to bottom */
+	int n;
+	float w;               /* share of the area's width */
+	float wasw;            /* its width before it filled the screen; 0 when it doesn't */
+} Column;
+
+typedef struct {
+	Column col[MAXCOLS];   /* left to right */
+	int ncol;
+	int off;               /* px of the strip scrolled past the area's left edge */
+} Strip;
+
+static Strip strips[MAXSTRIPS][LENGTH(tags)];
+static const float colwidths[] = { 1.0f / 3, 0.5f, 2.0f / 3 };   /* Super + R */
+static const float newcolw = 0.5f;   /* a new column's */
+static const int scrollms = 180;     /* a glide */
+static Window shown[MAXSTRIPS];   /* each monitor's focused window the view last moved to show, or that the pointer focused */
+#define revealed(m) shown[MIN((m)->num, MAXSTRIPS - 1)]
+static int scrollhold;    /* a drag sets a width: the view stays where the drag puts it, and nothing glides */
+static Window fresh[16];  /* windows just put on the strip: they appear where they go */
+static int nfresh;
+static struct { Window win; int x, y, w, h, rx, whole; } homes[128];   /* each window's box on the strip, off the screen or not; rx is x from the area's edge, whole that its column was whole in view */
+static int nhomes;
+
+static int lowesttag(unsigned int ts);
+static void scrolling(Monitor *m);
+static int clientindex(Client *c);
+static void hidetitle(int i);
+static void hidehandles(int i);
+
+static int
+isscroll(Monitor *m)
+{
+	return m && m->lt[m->sellt]->arrange == scrolling;
+}
+
+static Strip *
+stripof(Monitor *m)
+{
+	return &strips[MIN(m->num, MAXSTRIPS - 1)][lowesttag(m->tagset[m->seltags])];
+}
+
+/* The column w is in, and its row; -1 when it isn't on the strip. */
+static int
+stripfind(Strip *s, Window w, int *row)
+{
+	int i, k;
+
+	for (i = 0; i < s->ncol; i++)
+		for (k = 0; k < s->col[i].n; k++)
+			if (s->col[i].win[k] == w) {
+				if (row)
+					*row = k;
+				return i;
+			}
+	return -1;
+}
+
+/* w's client if it takes room on m's strip: tiled and in view, or
+ * fullscreen from tiled. */
+static Client *
+stripclient(Monitor *m, Window w)
+{
+	Client *c = wintoclient(w);
+
+	if (!c || c->mon != m || !ISVISIBLE(c))
+		return NULL;
+	return !c->isfloating || (c->isfullscreen && !c->oldstate) ? c : NULL;
+}
+
+/* A window of the column there is room for. */
+static int
+coltiled(Monitor *m, Column *col)
+{
+	int k, n = 0;
+
+	for (k = 0; k < col->n; k++)
+		n += stripclient(m, col->win[k]) != NULL;
+	return n;
+}
+
+static void
+stripremove(Strip *s, int i, int k)
+{
+	Column *col = &s->col[i];
+
+	memmove(&col->win[k], &col->win[k + 1], (col->n - k - 1) * sizeof col->win[0]);
+	if (--col->n == 0) {
+		memmove(&s->col[i], &s->col[i + 1], (s->ncol - i - 1) * sizeof s->col[0]);
+		s->ncol--;
+	}
+}
+
+static int
+stripinsert(Strip *s, int i, Window w, float width)
+{
+	if (s->ncol == MAXCOLS)
+		return 0;
+	memmove(&s->col[i + 1], &s->col[i], (s->ncol - i) * sizeof s->col[0]);
+	s->ncol++;
+	memset(&s->col[i], 0, sizeof s->col[i]);
+	s->col[i].win[0] = w;
+	s->col[i].n = 1;
+	s->col[i].w = width;
+	return 1;
+}
+
+/* The strip made to match the windows: those gone or out of view leave
+ * it, tiled ones not on it yet get a column each right of the column
+ * focused last (in the list's order when the strip was empty, as when the
+ * layout is picked), and dwm's list follows the strip's order. */
+static void
+stripsync(Monitor *m, Strip *s)
+{
+	Client *c, *all[256], *order[256];
+	int i, k, at = -1, n = 0, np = 0, no = 0, slot[256];
+
+	nfresh = 0;
+	for (i = s->ncol - 1; i >= 0; i--)
+		for (k = s->col[i].n - 1; k >= 0; k--)
+			if (!(c = wintoclient(s->col[i].win[k])) || c->mon != m || !ISVISIBLE(c))
+				stripremove(s, i, k);
+	for (c = m->stack; c && s->ncol && at < 0; c = c->snext)
+		at = stripfind(s, c->win, NULL);
+	for (c = nexttiled(m->clients); c; c = nexttiled(c->next)) {
+		if (stripfind(s, c->win, NULL) >= 0)
+			continue;
+		if (at < 0)
+			at = s->ncol - 1;
+		if (stripinsert(s, at + 1, c->win, newcolw))
+			at++;
+		else if (s->col[MAXCOLS - 1].n < MAXROWS)   /* the strip is full: the last column takes it */
+			s->col[MAXCOLS - 1].win[s->col[MAXCOLS - 1].n++] = c->win;
+		if (nfresh < (int)LENGTH(fresh))
+			fresh[nfresh++] = c->win;
+	}
+	for (c = m->clients; c && n < (int)LENGTH(all); c = c->next) {
+		if (stripfind(s, c->win, NULL) >= 0)
+			slot[np++] = n;
+		all[n++] = c;
+	}
+	if (c || !n)   /* too many to sort */
+		return;
+	for (i = 0; i < s->ncol; i++)
+		for (k = 0; k < s->col[i].n; k++)
+			if ((c = wintoclient(s->col[i].win[k])))
+				order[no++] = c;
+	if (no != np)
+		return;
+	for (i = 0; i < np; i++)
+		all[slot[i]] = order[i];
+	m->clients = all[0];
+	for (i = 0; i < n; i++)
+		all[i]->next = i + 1 < n ? all[i + 1] : NULL;
+}
+
+/* A column's px from its share: two halves and a gap fill the area. */
+static int
+colpx(float w, int aw, int g)
+{
+	return MAX(1, MIN(aw, (int)(w * (aw + g) + 0.5f) - g));
+}
+
+/* Where a box of the strip at x goes: there, unless it lies wholly past
+ * m's edges, where it waits just beyond them, so a column scrolling in
+ * slides in from the edge; or where dwm hides windows, if it would be on
+ * another monitor. */
+static int
+stripx(Monitor *m, int x, int y, int W, int H)
+{
+	Monitor *o;
+
+	if (x >= m->mx + m->mw)
+		x = m->mx + m->mw;
+	else if (x + W <= m->mx)
+		x = m->mx - W;
+	for (o = mons; o; o = o->next)
+		if (o != m && x < o->mx + o->mw && x + W > o->mx && y < o->my + o->mh && y + H > o->my)
+			return -2 * W;
+	return x;
+}
+
+static void
+sethome(Window w, int x, int y, int wd, int ht, int rx, int whole)
+{
+	int i;
+
+	for (i = 0; i < nhomes && homes[i].win != w; i++);
+	if (i == nhomes) {
+		if (nhomes == (int)LENGTH(homes))
+			return;
+		nhomes++;
+	}
+	homes[i].win = w;
+	homes[i].x = x;
+	homes[i].y = y;
+	homes[i].w = wd;
+	homes[i].h = ht;
+	homes[i].rx = rx;
+	homes[i].whole = whole;
+}
+
+/* For _SXN_CLIENT_GEOMETRY: where the strip puts c, past the screen's
+ * edges too, so an overview keeps the columns' order. */
+static void
+striphome(Client *c, long v[4])
+{
+	int i;
+
+	if (!isscroll(c->mon) || !ISVISIBLE(c) || c->isfloating)
+		return;
+	for (i = 0; i < nhomes; i++)
+		if (homes[i].win == c->win) {
+			v[0] = homes[i].x;
+			v[1] = homes[i].y;
+			v[2] = homes[i].w;
+			v[3] = homes[i].h;
+			return;
+		}
+}
+
+static long
+msnow(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000L + t.tv_nsec / 1000000;
+}
+
+static Bool
+ispress(Display *d, XEvent *e, XPointer seen)
+{
+	if (e->type == KeyPress || e->type == ButtonPress)
+		*(int *)seen = 1;
+	return False;   /* only looking */
+}
+
+/* Puts each window cs[i] where the strip has it, to[i] (x, y, width,
+ * height, before stripx()), gliding those on m before or after from where
+ * the strip had them, from[i]; one changing size takes its new size first.
+ * The strip glides as one: each frame takes every window's place on it,
+ * then stripx(). A window that was hidden, or has just appeared, is put
+ * in its place. */
+static void
+stripapply(Monitor *m, Client **cs, int (*from)[2], int (*to)[4], int n, int glide)
+{
+	int i, k, x, y, W, H, seen = 0, moving = 0, on[MAXCOLS * MAXROWS], at[MAXCOLS * MAXROWS][2];
+	long t0, t;
+	double e;
+	XEvent ev;
+	Client *c;
+	struct timespec frame = { 0, 1000000000L / refreshrate };
+
+	for (i = 0; i < n; i++) {
+		c = cs[i];
+		W = to[i][2] + 2 * c->bw;
+		H = to[i][3] + 2 * c->bw;
+		on[i] = glide && (from[i][0] != to[i][0] || from[i][1] != to[i][1])
+			&& from[i][0] != -2 * WIDTH(c)
+			&& ((from[i][0] < m->mx + m->mw && from[i][0] + WIDTH(c) > m->mx)
+			    || (to[i][0] < m->mx + m->mw && to[i][0] + W > m->mx));
+		for (k = 0; on[i] && k < nfresh; k++)
+			on[i] = fresh[k] != c->win;
+		x = stripx(m, to[i][0], to[i][1], W, H);
+		if (on[i]) {
+			moving = 1;
+			if (c->w != to[i][2] || c->h != to[i][3])
+				resizeclient(c, stripx(m, from[i][0], from[i][1], W, H), from[i][1], to[i][2], to[i][3]);
+		} else if (c->x != x || c->y != to[i][1] || c->w != to[i][2] || c->h != to[i][3]) {
+			resizeclient(c, x, to[i][1], to[i][2], to[i][3]);
+		}
+		at[i][0] = c->x;
+		at[i][1] = c->y;
+	}
+	if (!moving)
+		return;
+	for (i = 0; i < n; i++)   /* a frame from floating doesn't follow a glide: it goes now */
+		if ((k = clientindex(cs[i])) >= 0) {
+			hidetitle(k);
+			hidehandles(k);
+		}
+	for (t0 = msnow(); (t = msnow() - t0) < scrollms; nanosleep(&frame, NULL)) {
+		XCheckIfEvent(dpy, &ev, ispress, (XPointer)&seen);
+		if (seen)
+			break;
+		e = 1.0 - (double)t / scrollms;
+		e = 1.0 - e * e * e;
+		for (i = 0; i < n; i++) {
+			if (!on[i])
+				continue;
+			y = from[i][1] + (int)((to[i][1] - from[i][1]) * e);
+			x = stripx(m, from[i][0] + (int)((to[i][0] - from[i][0]) * e), y, WIDTH(cs[i]), HEIGHT(cs[i]));
+			if (x != at[i][0] || y != at[i][1])
+				XMoveWindow(dpy, cs[i]->win, x, y);
+			at[i][0] = x;
+			at[i][1] = y;
+		}
+		XSync(dpy, False);
+	}
+	for (i = 0; i < n; i++)
+		if (on[i])
+			resizeclient(cs[i], stripx(m, to[i][0], to[i][1], WIDTH(cs[i]), HEIGHT(cs[i])),
+				to[i][1], to[i][2], to[i][3]);
+	/* the windows moved under the pointer: that isn't the pointer moving */
+	while (XCheckMaskEvent(dpy, EnterWindowMask, &ev));
+}
+
+static void
+scrolling(Monitor *m)
+{
+	Strip *s = stripof(m);
+	Client *c, *cs[MAXCOLS * MAXROWS], *sel = m->sel;
+	int g = gaps ? gappx : 0, ax = m->wx + g, ay = m->wy + g, aw = m->ww - 2 * g, ah = m->wh - 2 * g;
+	int cx[MAXCOLS], cw[MAXCOLS], to[MAXCOLS * MAXROWS][4], from[MAXCOLS * MAXROWS][2];
+	int i, k, j, l, n = 0, nt, pos = 0, total, fi, x, y, h, whole = 0;
+
+	stripsync(m, s);
+	for (i = 0; i < s->ncol; i++) {
+		cw[i] = coltiled(m, &s->col[i]) ? colpx(s->col[i].w, aw, g) : 0;
+		cx[i] = pos;
+		if (cw[i])
+			pos += cw[i] + g;
+	}
+	total = pos ? pos - g : 0;
+	for (i = 0; i < nhomes; i++)   /* forget windows that are gone */
+		if (!wintoclient(homes[i].win))
+			homes[i--] = homes[--nhomes];
+	/* The focused column stays where it was in the area, as sizes change
+	 * (the gaps, the bar, the screen) and columns come and go beside it;
+	 * one that was whole in view stays whole. */
+	if (!scrollhold && sel && !sel->isfloating && ISVISIBLE(sel) && (fi = stripfind(s, sel->win, NULL)) >= 0) {
+		for (l = 0; l < nhomes && homes[l].win != sel->win; l++);
+		if (l < nhomes) {
+			s->off = cx[fi] - homes[l].rx;
+			whole = homes[l].whole;
+		}
+	}
+	if (!scrollhold && sel && !sel->isfloating && ISVISIBLE(sel)) {
+		if ((fi = stripfind(s, sel->win, NULL)) >= 0
+		    && (sel->win != revealed(m) || whole || cx[fi] + cw[fi] <= s->off || cx[fi] >= s->off + aw)) {
+			if (cx[fi] < s->off)
+				s->off = cx[fi];
+			else if (cx[fi] + cw[fi] > s->off + aw)
+				s->off = cx[fi] + cw[fi] - aw;
+		}
+		revealed(m) = sel->win;
+	}
+	if (!scrollhold)
+		s->off = total <= aw ? -(aw - total) / 2 : MAX(0, MIN(s->off, total - aw));
+	for (i = 0; i < s->ncol; i++) {
+		if (!cw[i])
+			continue;
+		for (k = nt = 0; k < s->col[i].n; k++)
+			if ((c = stripclient(m, s->col[i].win[k])) && !c->isfloating)
+				nt++;
+		x = ax + cx[i] - s->off;
+		for (k = j = 0, y = ay; k < s->col[i].n && nt; k++) {
+			if (!(c = stripclient(m, s->col[i].win[k])) || c->isfloating)
+				continue;
+			h = j == nt - 1 ? ay + ah - y : (ah - g * (nt - 1)) / nt;
+			cs[n] = c;
+			to[n][0] = x;
+			to[n][1] = y;
+			to[n][2] = MAX(1, cw[i] - 2 * c->bw);
+			to[n][3] = MAX(1, h - 2 * c->bw);
+			/* where it is on the strip: where the strip put it last, if
+			 * that's where it is, else where it is */
+			from[n][0] = c->x;
+			from[n][1] = c->y;
+			for (l = 0; l < nhomes && homes[l].win != c->win; l++);
+			if (l < nhomes && homes[l].w == c->w && homes[l].h == c->h && homes[l].y == c->y
+			    && stripx(m, homes[l].x, homes[l].y, WIDTH(c), HEIGHT(c)) == c->x)
+				from[n][0] = homes[l].x;
+			sethome(c->win, to[n][0], to[n][1], to[n][2], to[n][3], cx[i] - s->off,
+				cx[i] >= s->off && cx[i] + cw[i] <= s->off + aw);
+			n++;
+			j++;
+			y += h + g;
+		}
+	}
+	stripapply(m, cs, from, to, n, !scrollhold);
+}
+
+/* Mission Control's _SXN_SWAP: two windows trade places on the strip too. */
+static void
+stripswap(Client *a, Client *b)
+{
+	Strip *s = stripof(a->mon);
+	int i, j, k, l;
+
+	if ((i = stripfind(s, a->win, &k)) < 0 || (j = stripfind(s, b->win, &l)) < 0)
+		return;
+	s->col[i].win[k] = b->win;
+	s->col[j].win[l] = a->win;
+}
+
+/* After a change on the strip: the view shows the focused column again. */
+static void
+stripchanged(Monitor *m)
+{
+	revealed(m) = 0;
+	arrange(m);
+}
+
 /* layout(s): Super + L cycles through them in this order */
 static const Layout layouts[] = {
 	/* symbol     arrange function */
@@ -286,6 +731,7 @@ static const Layout layouts[] = {
 	{ "[]=",      tilegaps },    /* dwm's main-and-stack */
 	{ "[M]",      monoclegaps },
 	{ "[#]",      zones },       /* drawn in Mission Control's Layout mode */
+	{ "[S]",      scrolling },   /* columns on a strip the screen scrolls along */
 	{ "><>",      NULL },        /* no layout function means floating behavior */
 };
 
@@ -644,8 +1090,8 @@ edgeat(int x, int y, int *edges)
 		if (y < t || y >= b)
 			continue;
 		e = x < l && x >= l - bordergrab ? EdgeL : x >= r && x < r + bordergrab ? EdgeR : 0;
-		if (e && ismainsplit(c, e)) {
-			*edges = EdgeSplit;
+		if (e && (ismainsplit(c, e) || (e == EdgeR && isscroll(c->mon)))) {
+			*edges = EdgeSplit;   /* in scrolling, the column's width */
 			return c;
 		}
 	}
@@ -1466,6 +1912,59 @@ dragsplit(Monitor *m)
 	while (XCheckMaskEvent(dpy, EnterWindowMask, &ev));
 }
 
+/* The scrolling layout's widths by the pointer: c's column's right edge
+ * moves as it does, or with fromleft its left edge, the right one staying
+ * put. The view holds still meanwhile, and moves to show the column when
+ * it's let go. */
+static void
+dragcolumn(Client *c, int fromleft)
+{
+	Monitor *m = c->mon;
+	Strip *s = stripof(m);
+	int g = gaps ? gappx : 0, aw = m->ww - 2 * g, w0 = WIDTH(c), x0, y0, i, pw, old;
+	Time lasttime = 0;
+	XEvent ev;
+
+	if (stripfind(s, c->win, NULL) < 0 || !getrootptr(&x0, &y0) || XGrabPointer(dpy, root, False, MOUSEMASK, GrabModeAsync,
+		GrabModeAsync, None, edgecursor(EdgeSplit), CurrentTime) != GrabSuccess)
+		return;
+	if (c != selmon->sel) {
+		focus(c);
+		restack(m);
+	}
+	revealed(m) = c->win;
+	scrollhold = 1;
+	do {
+		XMaskEvent(dpy, MOUSEMASK|ExposureMask|SubstructureRedirectMask, &ev);
+		switch (ev.type) {
+		case ConfigureRequest:
+		case Expose:
+		case MapRequest:
+			handler[ev.type](&ev);
+			break;
+		case MotionNotify:
+		case ButtonRelease:   /* where it ends, though motion was skipped */
+			if (ev.type == MotionNotify && (ev.xmotion.time - lasttime) <= (1000 / refreshrate))
+				continue;
+			lasttime = ev.xmotion.time;
+			if ((i = stripfind(s, c->win, NULL)) < 0)
+				break;
+			pw = w0 + (fromleft ? x0 - ev.xmotion.x_root : ev.xmotion.x_root - x0);
+			old = colpx(s->col[i].w, aw, g);
+			s->col[i].w = MAX(0.1f, MIN(1.0f, (float)(pw + g) / (aw + g)));
+			s->col[i].wasw = 0;
+			if (fromleft)
+				s->off += colpx(s->col[i].w, aw, g) - old;
+			arrange(m);
+			break;
+		}
+	} while (ev.type != ButtonRelease);
+	XUngrabPointer(dpy, CurrentTime);
+	scrollhold = 0;
+	stripchanged(m);
+	while (XCheckMaskEvent(dpy, EnterWindowMask, &ev));
+}
+
 /* Drags c's given edges, the opposite ones staying put. A tiled window
  * becomes floating once pulled past snap, as with dwm's resizemouse(). */
 static void
@@ -1761,7 +2260,7 @@ static void
 titleenter(XEvent *e)
 {
 	XCrossingEvent *ev = &e->xcrossing;
-	Client *c;
+	Client *c, *was = selmon->sel;
 	int i;
 
 	if (titlehover(e)) {
@@ -1778,6 +2277,15 @@ titleenter(XEvent *e)
 		enternotify(e);
 	}
 	titlefocus();
+	/* The scrolling layout: focus the pointer moved leaves the view where
+	 * it is. While the window isn't whole in view a click on it is dwm's
+	 * to see first, as an unfocused window's is, and brings it in
+	 * (ewmhevent()). */
+	if ((c = selmon->sel) && c != was && isscroll(c->mon) && !c->isfloating) {
+		revealed(c->mon) = c->win;
+		if (c->x < c->mon->wx || c->x + WIDTH(c) > c->mon->wx + c->mon->ww)
+			grabbuttons(c, 0);
+	}
 }
 
 static void
@@ -1827,6 +2335,10 @@ resizeedge(const Arg *arg)
 
 	if (!c || c->isfullscreen || !getrootptr(&px, &py))
 		return;
+	if (isscroll(c->mon) && !floatlike(c)) {   /* a column: its width, from the nearer side */
+		dragcolumn(c, px < c->x + WIDTH(c) / 2);
+		return;
+	}
 	restack(selmon);
 	fx = 3 * (px - c->x) / MAX(1, WIDTH(c));   /* 0, 1 or 2: which third */
 	fy = 3 * (py - c->y) / MAX(1, HEIGHT(c));
@@ -1852,7 +2364,9 @@ edgebuttonpress(XEvent *e)
 	if (ev->button == Button1 && !CLEANMASK(ev->state) &&
 	    ((edges = handleof(ev->window, &c)) ? c != NULL :
 	     ev->window == root && (c = edgeat(ev->x_root, ev->y_root, &edges)))) {
-		if (edges == EdgeSplit) {
+		if (edges == EdgeSplit && isscroll(c->mon)) {
+			dragcolumn(c, 0);
+		} else if (edges == EdgeSplit) {
 			dragsplit(c->mon);
 		} else {
 			if (c->mon != selmon) {
@@ -1986,6 +2500,266 @@ cyclelayout(const Arg *arg)
 	for (i = 0; i < n && &layouts[i] != selmon->lt[selmon->sellt]; i++);
 	next.v = &layouts[(i + n + arg->i) % n];
 	setlayout(&next);
+}
+
+/* The scrolling layout's keys (see "Scrolling" above). Outside it, Super +
+ * the arrows walk the windows as before and Super + minus / equal size the
+ * main area; the others do nothing. */
+
+/* The focused window's place on m's strip, or, with a floating window
+ * focused, the place of the tiled one focused last. */
+static Client *
+stripfocus(Monitor *m, Strip *s, int *col, int *row)
+{
+	Client *c;
+
+	for (c = m->stack; c; c = c->snext)
+		if (stripclient(m, c->win) && !c->isfloating && (*col = stripfind(s, c->win, row)) >= 0)
+			return c;
+	return NULL;
+}
+
+/* The window of a column focused last. */
+static Client *
+colfocus(Monitor *m, Column *col)
+{
+	Client *c;
+	int k;
+
+	for (c = m->stack; c; c = c->snext)
+		for (k = 0; k < col->n; k++)
+			if (col->win[k] == c->win && stripclient(m, c->win) && !c->isfloating)
+				return c;
+	return NULL;
+}
+
+/* The next column from i in the direction d with a window laid out; -1 for none. */
+static int
+nextcol(Monitor *m, Strip *s, int i, int d)
+{
+	for (i += d; i >= 0 && i < s->ncol; i += d)
+		if (colfocus(m, &s->col[i]))
+			return i;
+	return -1;
+}
+
+static int
+stripready(Monitor *m, Strip **s, Client **c, int *col, int *row)
+{
+	if (!isscroll(m) || (m->sel && m->sel->isfullscreen && lockfullscreen))
+		return 0;
+	*s = stripof(m);
+	return (*c = stripfocus(m, *s, col, row)) != NULL;
+}
+
+/* Super + Left / Right: the column beside. */
+static void
+scrollcolumn(const Arg *arg)
+{
+	Strip *s;
+	Client *c;
+	int i, r;
+
+	if (!isscroll(selmon)) {
+		focusstack(arg);
+		return;
+	}
+	if (stripready(selmon, &s, &c, &i, &r) && (i = nextcol(selmon, s, i, arg->i)) >= 0) {
+		focus(colfocus(selmon, &s->col[i]));
+		stripchanged(selmon);
+	}
+}
+
+/* Super + Up / Down: the window above or below in the column. */
+static void
+scrollrow(const Arg *arg)
+{
+	Strip *s;
+	Client *c, *to;
+	int i, r, k;
+
+	if (!isscroll(selmon)) {
+		focusstack(arg);
+		return;
+	}
+	if (!stripready(selmon, &s, &c, &i, &r))
+		return;
+	for (k = r + arg->i; k >= 0 && k < s->col[i].n; k += arg->i)
+		if ((to = stripclient(selmon, s->col[i].win[k])) && !to->isfloating) {
+			focus(to);
+			stripchanged(selmon);
+			return;
+		}
+}
+
+/* Super + Home / End: the first or last column. */
+static void
+scrollend(const Arg *arg)
+{
+	Strip *s;
+	Client *c;
+	int i, r;
+
+	if (stripready(selmon, &s, &c, &i, &r) &&
+	    (i = nextcol(selmon, s, arg->i < 0 ? -1 : s->ncol, arg->i < 0 ? 1 : -1)) >= 0) {
+		focus(colfocus(selmon, &s->col[i]));
+		stripchanged(selmon);
+	}
+}
+
+/* Super + Shift + Left / Right: the column changes places with the one
+ * beside it. */
+static void
+scrollmovecolumn(const Arg *arg)
+{
+	Strip *s;
+	Client *c;
+	Column t;
+	int i, r, j;
+
+	if (!stripready(selmon, &s, &c, &i, &r) || (j = nextcol(selmon, s, i, arg->i)) < 0)
+		return;
+	t = s->col[i];
+	if (j > i)
+		memmove(&s->col[i], &s->col[i + 1], (j - i) * sizeof t);
+	else
+		memmove(&s->col[j + 1], &s->col[j], (i - j) * sizeof t);
+	s->col[j] = t;
+	stripchanged(selmon);
+}
+
+/* Super + Shift + Up / Down: the window changes places with the one above
+ * or below it in its column. */
+static void
+scrollmoverow(const Arg *arg)
+{
+	Strip *s;
+	Client *c, *to;
+	int i, r, k;
+
+	if (!stripready(selmon, &s, &c, &i, &r))
+		return;
+	for (k = r + arg->i; k >= 0 && k < s->col[i].n; k += arg->i)
+		if ((to = stripclient(selmon, s->col[i].win[k])) && !to->isfloating) {
+			s->col[i].win[k] = c->win;
+			s->col[i].win[r] = to->win;
+			stripchanged(selmon);
+			return;
+		}
+}
+
+/* Super + [ and ]: a window sharing its column leaves it for a column of
+ * its own on that side; a window alone goes into the column on that side,
+ * at its foot. */
+static void
+scrollconsume(const Arg *arg)
+{
+	Strip *s;
+	Client *c;
+	int i, r, j;
+	float w;
+
+	if (!stripready(selmon, &s, &c, &i, &r))
+		return;
+	if (coltiled(selmon, &s->col[i]) > 1) {
+		w = s->col[i].w;
+		stripremove(s, i, r);
+		stripinsert(s, arg->i < 0 ? i : i + 1, c->win, w);
+	} else {
+		if ((j = nextcol(selmon, s, i, arg->i)) < 0 || s->col[j].n == MAXROWS)
+			return;
+		s->col[j].win[s->col[j].n++] = c->win;
+		stripremove(s, i, r);
+	}
+	stripchanged(selmon);
+}
+
+static Column *
+focuscolumn(void)
+{
+	Strip *s;
+	Client *c;
+	int i, r;
+
+	return stripready(selmon, &s, &c, &i, &r) ? &s->col[i] : NULL;
+}
+
+/* Super + R: the next width of colwidths[]; with Alt the one before. */
+static void
+scrollwidth(const Arg *arg)
+{
+	Column *col = focuscolumn();
+	int n = LENGTH(colwidths), i;
+
+	if (!col)
+		return;
+	if (arg->i > 0) {
+		for (i = 0; i < n && colwidths[i] <= col->w + 0.01f; i++);
+		i %= n;
+	} else {
+		for (i = n - 1; i >= 0 && colwidths[i] >= col->w - 0.01f; i--);
+		i = i < 0 ? n - 1 : i;
+	}
+	col->w = colwidths[i];
+	col->wasw = 0;
+	stripchanged(selmon);
+}
+
+/* Super + Alt + F: the column as wide as the screen, and back. */
+static void
+scrollfill(const Arg *arg)
+{
+	Column *col = focuscolumn();
+
+	if (!col)
+		return;
+	if (col->wasw > 0) {
+		col->w = col->wasw;
+		col->wasw = 0;
+	} else {
+		col->wasw = col->w;
+		col->w = 1;
+	}
+	stripchanged(selmon);
+}
+
+/* Super + minus / equal: here the column's width, elsewhere the main
+ * area's. */
+static void
+sizemain(const Arg *arg)
+{
+	Column *col;
+
+	if (!isscroll(selmon)) {
+		setmfact(arg);
+		return;
+	}
+	if (!(col = focuscolumn()))
+		return;
+	col->w = MAX(0.1f, MIN(1.0f, col->w + arg->f));
+	col->wasw = 0;
+	stripchanged(selmon);
+}
+
+/* Super + Shift + wheel, Super + a sideways scroll: a column a step, at
+ * most one each wheelms, from the column in view (dwm has just focused the
+ * window under the pointer, which isn't where a step starts from). */
+static void
+scrollwheel(const Arg *arg)
+{
+	static const long wheelms = 150;
+	static long last;
+	Client *from = wintoclient(revealed(selmon));
+	long now = msnow();
+
+	if (!isscroll(selmon))
+		return;
+	if (from && from != selmon->sel && stripclient(selmon, from->win) && !from->isfloating)
+		focus(from);
+	if (now - last < wheelms)
+		return;
+	last = now;
+	scrollcolumn(arg);
 }
 
 static void
@@ -2368,6 +3142,7 @@ swapclients(Client *a, Client *b)
 	a->next = b->next;
 	b->next = t;
 	swapzoneprop(a, b);
+	stripswap(a, b);
 	arrange(a->mon);
 }
 
@@ -2471,6 +3246,7 @@ setgeometry(Client *c)
 	unsigned long n = 0, extra;
 	long *old = NULL, v[4] = { c->x, c->y, c->w, c->h };
 
+	striphome(c, v);
 	if (XGetWindowProperty(dpy, c->win, clientgeom, 0L, 4L, False, XA_CARDINAL, &real, &format,
 		&n, &extra, (unsigned char **)&old) == Success && old) {
 		same = n == 4;
@@ -2612,11 +3388,19 @@ syncbar(void)
 static void
 ewmhevent(XEvent *e)
 {
-	Client *hc;
+	Client *hc, *c;
 
 	if (ewmhnext[e->type])
 		ewmhnext[e->type](e);
 	synctaglayout();
+	/* The scrolling layout: focus moved by anything but the pointer, or a
+	 * click on a window not whole in view, brings its column in. */
+	if (e->type == ButtonPress && e->xbutton.button <= Button3 && (c = wintoclient(e->xbutton.window))
+	    && c == selmon->sel && isscroll(c->mon) && !c->isfloating
+	    && (c->x < c->mon->wx || c->x + WIDTH(c) > c->mon->wx + c->mon->ww))
+		revealed(c->mon) = 0;
+	if (isscroll(selmon) && (c = selmon->sel) && !c->isfloating && ISVISIBLE(c) && c->win != revealed(selmon))
+		arrange(selmon);
 	syncewmh();
 	syncbar();
 	/* the handles' own moves come back as ConfigureNotify: not again */
@@ -2782,19 +3566,38 @@ static const Key keys[] = {
 	{ MODKEY,                    XK_d,                     toggletitles,     {0} }, /* the floating windows' title bars */
 	{ MODKEY,                    XK_f,                     togglefullscreen, {0} },
 	{ MODKEY,                    XK_j,                     zoom,             {0} }, /* swap with the main window */
-	{ MODKEY,                    XK_Left,                  focusstack,       {.i = -1} },
-	{ MODKEY,                    XK_Up,                    focusstack,       {.i = -1} },
-	{ MODKEY,                    XK_Right,                 focusstack,       {.i = +1} },
-	{ MODKEY,                    XK_Down,                  focusstack,       {.i = +1} },
+	/* The arrows walk the windows; in the scrolling layout Left and Right
+	 * go a column, Up and Down a window in it */
+	{ MODKEY,                    XK_Left,                  scrollcolumn,     {.i = -1} },
+	{ MODKEY,                    XK_Up,                    scrollrow,        {.i = -1} },
+	{ MODKEY,                    XK_Right,                 scrollcolumn,     {.i = +1} },
+	{ MODKEY,                    XK_Down,                  scrollrow,        {.i = +1} },
 	{ ALT,                       XK_Tab,                   focusstack,       {.i = +1} },
 	{ ALT|SHIFT,                 XK_Tab,                   focusstack,       {.i = -1} },
 
-	/* Sizes: Super + minus / equal resize the main area, Shift changes how
-	 * many windows share it. Alt makes the step smaller. */
-	{ MODKEY,                    XK_minus,                 setmfact,         {.f = -0.05} },
-	{ MODKEY,                    XK_equal,                 setmfact,         {.f = +0.05} },
-	{ MODKEY|ALT,                XK_minus,                 setmfact,         {.f = -0.01} },
-	{ MODKEY|ALT,                XK_equal,                 setmfact,         {.f = +0.01} },
+	/* The scrolling layout: Shift and the arrows move the column or the
+	 * window, Home and End go to the ends, the brackets take a window into
+	 * the column beside or out of its own, R steps the column's width and
+	 * Alt + F fills the screen with it */
+	{ MODKEY|SHIFT,              XK_Left,                  scrollmovecolumn, {.i = -1} },
+	{ MODKEY|SHIFT,              XK_Right,                 scrollmovecolumn, {.i = +1} },
+	{ MODKEY|SHIFT,              XK_Up,                    scrollmoverow,    {.i = -1} },
+	{ MODKEY|SHIFT,              XK_Down,                  scrollmoverow,    {.i = +1} },
+	{ MODKEY,                    XK_Home,                  scrollend,        {.i = -1} },
+	{ MODKEY,                    XK_End,                   scrollend,        {.i = +1} },
+	{ MODKEY,                    XK_bracketleft,           scrollconsume,    {.i = -1} },
+	{ MODKEY,                    XK_bracketright,          scrollconsume,    {.i = +1} },
+	{ MODKEY,                    XK_r,                     scrollwidth,      {.i = +1} },
+	{ MODKEY|ALT,                XK_r,                     scrollwidth,      {.i = -1} },
+	{ MODKEY|ALT,                XK_f,                     scrollfill,       {0} },
+
+	/* Sizes: Super + minus / equal resize the main area (in the scrolling
+	 * layout the column), Shift changes how many windows share it. Alt
+	 * makes the step smaller. */
+	{ MODKEY,                    XK_minus,                 sizemain,         {.f = -0.05} },
+	{ MODKEY,                    XK_equal,                 sizemain,         {.f = +0.05} },
+	{ MODKEY|ALT,                XK_minus,                 sizemain,         {.f = -0.01} },
+	{ MODKEY|ALT,                XK_equal,                 sizemain,         {.f = +0.01} },
 	{ MODKEY|SHIFT,              XK_minus,                 incnmaster,       {.i = -1} },
 	{ MODKEY|SHIFT,              XK_equal,                 incnmaster,       {.i = +1} },
 
@@ -2945,4 +3748,13 @@ static const Button buttons[] = {
 	{ ClkRootWin,           MODKEY,         Button5,        shiftview,      {.i = +1} },
 	{ ClkTagBar,            0,              Button4,        shiftview,      {.i = -1} },
 	{ ClkTagBar,            0,              Button5,        shiftview,      {.i = +1} },
+	/* In the scrolling layout, with Shift too, or sideways, along the columns */
+	{ ClkClientWin,         MODKEY|SHIFT,   Button4,        scrollwheel,    {.i = -1} },
+	{ ClkClientWin,         MODKEY|SHIFT,   Button5,        scrollwheel,    {.i = +1} },
+	{ ClkRootWin,           MODKEY|SHIFT,   Button4,        scrollwheel,    {.i = -1} },
+	{ ClkRootWin,           MODKEY|SHIFT,   Button5,        scrollwheel,    {.i = +1} },
+	{ ClkClientWin,         MODKEY,         6,              scrollwheel,    {.i = -1} },
+	{ ClkClientWin,         MODKEY,         7,              scrollwheel,    {.i = +1} },
+	{ ClkRootWin,           MODKEY,         6,              scrollwheel,    {.i = -1} },
+	{ ClkRootWin,           MODKEY,         7,              scrollwheel,    {.i = +1} },
 };

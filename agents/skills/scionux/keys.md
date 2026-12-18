@@ -113,13 +113,29 @@ the outline its border), and gets it back when it is tiled again.
 
 `layouts[]`, cycled with Super + L in that order: dwindle (the one every
 workspace starts in),
-dwm's main and stack, monocle, zones, floating. The bar shows the glyph for each
+dwm's main and stack, monocle, zones, scrolling, floating. The bar shows the glyph for each
 symbol, from `layoutglyphs[]` in `$scionux/bar/config.h`: a new layout's symbol
 needs a glyph there too. Mission Control picks a layout by its place in
 `layouts[]` (`builtins[]` and `zoneslayout` in `$scionux/mission/config.h`):
 keep the two in step when the order changes. Each workspace keeps its own
 layout (`viewtag()` and `synctaglayout()` in `config.h`), saved in
 `~/.local/state/scionux/layouts` (a symbol a tag) for the next login.
+
+Scrolling (`[S]`) stands windows in columns on a strip that runs past the
+screen's edges, and the screen glides along it to the focused column
+("Scrolling" in `config.h`). Each workspace keeps its own strip: columns, each
+with its windows top to bottom and a width (a share of the screen: Super + R
+steps a third, a half, two thirds; Super + Alt + F fills it), and how far it's
+scrolled. New windows open in a column right of the focused one, half wide
+(`newcolw`); the widths Super + R steps through are `colwidths[]`, the glide's
+length `scrollms`. In it, Super + Left / Right go a column and Up / Down a
+window in it, Home / End to the ends, Shift moves instead, Super + [ and ]
+take a window into the column beside or out into its own, Super + minus /
+equal size the column. The strips are dwm's memory only: they start again at
+the next login. dwl has the same layout, keys and names in
+`$scionux/wm/dwl/config.h` (its "Scrolling" section, `colwidths[]`,
+`newcolw`, `scrollms`); change both, or say which session was changed. dwl
+keeps one layout a monitor, not one a workspace.
 
 Zones (`[#]`) is a layout the user draws: Mission Control's Layout mode (E, or
 Edit layout) gives each workspace its own zones, from presets (`presets[]` in

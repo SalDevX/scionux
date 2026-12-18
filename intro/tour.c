@@ -30,7 +30,8 @@ enum { FOCUS, SWAP, RESIZE, LAYOUT, FLOAT, FULL,            /* windows */
        PANEL,                                               /* a panel under the bar */
        SWITCH, CONSOLE, ASK, DICTATE,                       /* agents */
        THEMES, CARD, MAP,
-       SNAP, DOTS, DESK };                                  /* Xfce's windows */
+       SNAP, DOTS, DESK,                                    /* Xfce's windows */
+       ROLL, ALONG, MOVECOL, STACK, WIDEN, FILL, WHEEL };   /* the scrolling layout */
 
 typedef struct {
 	int mods;
@@ -58,6 +59,18 @@ static const Page dwmpages[] = {
 		{ SUPER, XK_l, 0, "L", NULL, "Another layout", "One by one, side by side, or one at a time", "Each workspace remembers its own.", LAYOUT, NULL, 4.4 },
 		{ SUPER, XK_t, 0, "T", NULL, "Let it float", "Or let one float free", "Hold the key and drag it anywhere; drag with the right button to resize.", FLOAT, NULL, 3.4 },
 		{ SUPER, XK_f, 0, "F", NULL, "Full screen", "The whole screen, and back", "The same key again puts it back in its place.", FULL, NULL, 3.2 },
+	} },
+	{ "Scrolling", "More windows than the screen can hold? Stand them on a long strip, and let the screen slide along it.", {
+		{ SUPER, XK_l, 0, "L", NULL, "Roll them out", "Like a roll of film",
+		  "Each window gets a column of its own. Press it until they stand in a row.", ROLL, NULL, 5.6 },
+		{ SUPER, XK_Right, XK_Left, "← →", NULL, "Along the strip", "The screen goes where you go",
+		  "Up and down go between windows that share a column.", ALONG, NULL, 5.0 },
+		{ SUPER | SHIFT, XK_Right, XK_Left, "← →", NULL, "Move the column", "Put them in your own order", "Shift takes the column along.", MOVECOL, NULL, 4.2 },
+		{ SUPER, XK_bracketleft, XK_bracketright, "[ ]", NULL, "Share a column", "Two that belong together", "Into the column beside it, and out again into one of its own.", STACK, NULL, 4.2 },
+		{ SUPER, XK_r, 0, "R", NULL, "How wide", "A third, a half, two thirds", "Or drag the gap beside a column with the pointer.", WIDEN, NULL, 4.0 },
+		{ SUPER | ALT, XK_f, 0, "F", NULL, "Fill the screen", "The whole width, and back", "The others wait past the edges.", FILL, NULL, 3.6 },
+		{ 0, 0, 0, NULL, "\U000f07f8", "On the trackpad", "Or slide along with two fingers",
+		  "Hold Super and go sideways. With a mouse, it's Super, Shift and the wheel.", WHEEL, NULL, 4.8 },
 	} },
 	{ "Workspaces", "Nine desks, one key each. Keep the browser on one and your work on another.", {
 		{ SUPER, XK_2, 0, "1 – 9", NULL, "Go to one", "A desk for each thing you're doing", "The bar at the top shows where you are.", GO, NULL, 3.2 },
@@ -413,23 +426,26 @@ mix(Box a, Box b, double p)
 	return (Box){ lerp(a.x, b.x, p), lerp(a.y, b.y, p), lerp(a.w, b.w, p), lerp(a.h, b.h, p), b.top };
 }
 
-/* A window with something in it: 0 code, 1 a terminal, 2 a page. */
+/* A window with something in it: 0 code, 1 a terminal, 2 a page; 3 more is
+ * another of the same. */
 static void
 window(cairo_t *cr, int kind, Box b, int focused)
 {
 	static const double cols[][3] = { { 0.48, 0.64, 0.97 }, { 0.62, 0.81, 0.42 }, { 0.73, 0.60, 0.97 }, { 0.88, 0.69, 0.41 }, { 0.75, 0.79, 0.96 } };
-	int i, n;
+	int i, n, other = kind / 3, seed = other * 1000;
 	double x, y;
 
 	if (b.w < 8 || b.h < 8)
 		return;
+	kind %= 3;
 	cairo_save(cr);
 	dv_roundrect(cr, b.x, b.y, b.w, b.h, 8);
 	cairo_set_source_rgb(cr, 0.102, 0.106, 0.149);
 	cairo_fill_preserve(cr);
 	cairo_clip(cr);
 	if (kind == 2) {
-		static const double sky[2][3] = { { 0.16, 0.22, 0.42 }, { 0.75, 0.42, 0.46 } };
+		static const double skies[2][2][3] = { { { 0.16, 0.22, 0.42 }, { 0.75, 0.42, 0.46 } }, { { 0.20, 0.45, 0.55 }, { 0.90, 0.78, 0.58 } } };
+		const double (*sky)[3] = skies[other & 1];
 		cairo_pattern_t *p = cairo_pattern_create_linear(0, b.y, 0, b.y + b.h * 0.55);
 
 		cairo_pattern_add_color_stop_rgb(p, 0, sky[0][0], sky[0][1], sky[0][2]);
@@ -439,21 +455,21 @@ window(cairo_t *cr, int kind, Box b, int focused)
 		cairo_fill(cr);
 		cairo_pattern_destroy(p);
 		for (i = 0; i < 5; i++)
-			dv_box(cr, (DvRect){ b.x + 18, b.y + b.h * 0.55 + 18 + i * 15, (b.w - 36) * (0.5 + 0.5 * noise(i + 300)), 6 }, 3, light, i ? 0.25 : 0.7, 0);
+			dv_box(cr, (DvRect){ b.x + 18, b.y + b.h * 0.55 + 18 + i * 15, (b.w - 36) * (0.5 + 0.5 * noise(i + 300 + seed)), 6 }, 3, light, i ? 0.25 : 0.7, 0);
 	} else
 		for (n = 0, y = b.y + 18; y < b.y + b.h - 10 && n < 40; y += 15, n++) {
-			x = b.x + 18 + (kind == 0 ? 16 * (int)(3 * noise(n * 5 + 11)) : 0);
+			x = b.x + 18 + (kind == 0 ? 16 * (int)(3 * noise(n * 5 + 11 + seed)) : 0);
 			if (kind == 1) {
 				dv_box(cr, (DvRect){ x, y, 22, 6 }, 3, blue, 0.9, 0);
-				dv_box(cr, (DvRect){ x + 30, y, 60 + 170 * noise(n + 70), 6 }, 3, light, 0.45, 0);
+				dv_box(cr, (DvRect){ x + 30, y, 60 + 170 * noise(n + 70 + seed), 6 }, 3, light, 0.45, 0);
 				continue;
 			}
-			if (noise(n * 3 + 5) < 0.14)
+			if (noise(n * 3 + 5 + seed) < 0.14)
 				continue;
-			for (i = 0; i < 1 + (int)(3 * noise(n + 20)); i++) {
-				double w = 22 + 70 * noise(n * 7 + i);
+			for (i = 0; i < 1 + (int)(3 * noise(n + 20 + seed)); i++) {
+				double w = 22 + 70 * noise(n * 7 + i + seed);
 
-				dv_box(cr, (DvRect){ x, y, w, 6 }, 3, cols[(int)(4.99 * noise(n * 11 + i * 3))], 0.75, 0);
+				dv_box(cr, (DvRect){ x, y, w, 6 }, 3, cols[(int)(4.99 * noise(n * 11 + i * 3 + seed))], 0.75, 0);
 				x += w + 8;
 			}
 		}
@@ -500,6 +516,21 @@ moved(double t, double at)
 	return dv_easeout(part(t, at, 0.45));
 }
 
+/* The bare desktop without its dock, which hides when windows need the
+ * room: the wallpaper just above it, over it. */
+static void
+undocked(cairo_t *cr, DvRect d)
+{
+	const double share = 0.10;
+
+	drawpic(cr, pic(book->desk), d.x, d.y, d.w, d.h, 0, 1);
+	cairo_save(cr);
+	cairo_rectangle(cr, d.x, d.y + d.h * (1 - share), d.w, d.h * share);
+	cairo_clip(cr);
+	drawpic(cr, pic(book->desk), d.x, d.y + d.h * share, d.w, d.h, 0, 1);
+	cairo_restore(cr);
+}
+
 /* A desktop doing what the row's key does; t since the row began. */
 static void
 desktop(cairo_t *cr, DvRect d, int act, double t)
@@ -511,7 +542,7 @@ desktop(cairo_t *cr, DvRect d, int act, double t)
 	cairo_save(cr);
 	dv_roundrect(cr, d.x, d.y, d.w, d.h, 10);
 	cairo_clip(cr);
-	drawpic(cr, pic(book->desk), d.x, d.y, d.w, d.h, 0, 1);
+	undocked(cr, d);
 	if (act == RESIZE)
 		for (i = 0; i < 3; i++)
 			m += 0.055 * moved(t, 0.5 + i * 0.3) - 0.055 * moved(t, 2.1 + i * 0.25);
@@ -567,6 +598,139 @@ desktop(cairo_t *cr, DvRect d, int act, double t)
 	if (act == FLOAT && t > 1.3 && t < 2.6)           /* the pointer that drags it */
 		pointer(cr, b[2].x + b[2].w * 0.5, b[2].y + 20, 1);
 	cairo_restore(cr);
+}
+
+/* a screen's outline */
+static void
+framed(cairo_t *cr, DvRect d, double alpha)
+{
+	dv_roundrect(cr, d.x + 0.5, d.y + 0.5, d.w - 1, d.h - 1, 10);
+	dv_rgba(cr, light, 0.16 * alpha);
+	cairo_set_line_width(cr, 1);
+	cairo_stroke(cr);
+}
+
+/* ------------------------------------------------------------- scrolling */
+
+/* The strip at one moment: its columns left to right, each its windows top
+ * to bottom, how wide each is (1 a third of the screen, 2 a half, 3 two
+ * thirds, 4 all of it) and the window in use. */
+typedef struct {
+	double at;                       /* when it starts to become this */
+	const char *cols, *wide;
+	int focus;
+} Roll;
+
+static const Roll rolls[][8] = {
+	[ROLL - ROLL] = { { 1.1, "0 1 2 3 4", "22222", 0 }, { 2.7, "0 1 2 3 4", "22222", 2 }, { 3.5, "0 1 2 3 4", "22222", 3 }, { 4.3, "0 1 2 3 4", "22222", 4 } },
+	[ALONG - ROLL] = { { 0, "0 1 2 3 4", "22222", 0 }, { 0.6, "0 1 2 3 4", "22222", 1 }, { 1.2, "0 1 2 3 4", "22222", 2 }, { 1.9, "0 1 2 3 4", "22222", 3 },
+	                   { 2.6, "0 1 2 3 4", "22222", 4 }, { 3.3, "0 1 2 3 4", "22222", 3 }, { 3.8, "0 1 2 3 4", "22222", 2 } },
+	[MOVECOL - ROLL] = { { 0, "0 1 2 3 4", "22222", 1 }, { 0.8, "0 2 1 3 4", "22222", 1 }, { 1.7, "0 2 3 1 4", "22222", 1 }, { 3.0, "0 2 1 3 4", "22222", 1 } },
+	[STACK - ROLL] = { { 0, "0 1 2 3 4", "22222", 1 }, { 0, "0 1 2 3 4", "22222", 2 }, { 0.8, "0 12 3 4", "2222", 2 }, { 2.7, "0 1 2 3 4", "22222", 2 } },
+	[WIDEN - ROLL] = { { 0, "0 1 2 3 4", "22222", 1 }, { 0.7, "0 1 2 3 4", "23222", 1 }, { 1.7, "0 1 2 3 4", "21222", 1 }, { 2.7, "0 1 2 3 4", "22222", 1 } },
+	[FILL - ROLL] = { { 0, "0 1 2 3 4", "22222", 2 }, { 0.7, "0 1 2 3 4", "22422", 2 }, { 2.4, "0 1 2 3 4", "22222", 2 } },
+	[WHEEL - ROLL] = { { 0, "0 1 2 3 4", "22222", 1 }, { 0.7, "0 1 2 3 4", "22222", 2 }, { 1.1, "0 1 2 3 4", "22222", 3 }, { 1.5, "0 1 2 3 4", "22222", 4 },
+	                   { 2.9, "0 1 2 3 4", "22222", 3 }, { 3.3, "0 1 2 3 4", "22222", 2 }, { 3.7, "0 1 2 3 4", "22222", 1 } },
+};
+
+/* Where the strip has its windows at k, on the screen d or past its edges;
+ * off is how far it was scrolled, and is now: by the least that shows the
+ * column in use whole, as the layout does. */
+static void
+rolled(const Roll *k, DvRect d, double *off, Box *b)
+{
+	static const double shares[] = { 1.0 / 3, 0.5, 2.0 / 3, 1 };
+	double g = 7, aw = d.w - 2 * g, ah = d.h - 27 - g, x = 0, w, h, fx = 0, fw = 0;
+	const char *p = k->cols;
+	int i, j, n;
+
+	for (i = 0; *p; i++) {
+		w = shares[k->wide[i] - '1'] * (aw + g) - g;
+		n = strcspn(p, " ");
+		h = (ah - g * (n - 1)) / n;
+		for (j = 0; j < n; j++) {
+			b[p[j] - '0'] = (Box){ d.x + g + x, d.y + 27 + j * (h + g), w, h, p[j] - '0' == k->focus };
+			if (p[j] - '0' == k->focus) {
+				fx = x;
+				fw = w;
+			}
+		}
+		x += w + g;
+		p += n + (p[n] == ' ');
+	}
+	*off = clamp((fx < *off ? fx : MAX(*off, fx + fw - aw)) / (x - g - aw)) * (x - g - aw);
+	for (i = 0; i < 5; i++)
+		b[i].x -= *off;
+}
+
+/* The scrolling layout doing what the row's key does: a screen in the middle
+ * of the tile, and the strip running on past it, faint, to the tile's edges. */
+static void
+film(cairo_t *cr, DvRect r, DvRect full, int act, double t)
+{
+	static const int kinds[] = { 0, 2, 1, 5, 3 };
+	const Roll *k = rolls[act - ROLL];
+	DvRect d = { full.x + full.w * 0.16, full.y + full.h * 0.16, full.w * 0.68, full.h * 0.68 };
+	Box b[5], to[5];
+	double off = 0, g = 7;
+	int i, n, focus = k->focus, pass;
+	cairo_pattern_t *fade;
+
+	if (act == ROLL) {               /* squeezed in first, as dwindle does */
+		Box a = { d.x + g, d.y + 27, d.w - 2 * g, d.h - 27 - g, 0 };
+
+		for (i = 0; i < 5; i++) {
+			b[i] = a;
+			if (i < 4 && i % 2 == 0) {
+				b[i].w = (a.w - g) / 2;
+				a.x += b[i].w + g;
+				a.w = b[i].w;
+			} else if (i < 4) {
+				b[i].h = (a.h - g) / 2;
+				a.y += b[i].h + g;
+				a.h = b[i].h;
+			}
+		}
+	} else
+		rolled(k, d, &off, b);
+	for (n = act == ROLL ? 0 : 1; n < LEN(rolls[0]) && k[n].cols; n++) {
+		rolled(&k[n], d, &off, to);
+		for (i = 0; i < 5; i++)
+			b[i] = mix(b[i], to[i], k[n].at > 0 ? moved(t, k[n].at) : 1);
+		if (t >= k[n].at)
+			focus = k[n].focus;
+	}
+	/* past the screen's edges, then on the screen; the one in use last */
+	for (pass = 0; pass < 2; pass++) {
+		cairo_save(cr);
+		if (pass) {
+			dv_roundrect(cr, d.x, d.y, d.w, d.h, 10);
+			cairo_clip(cr);
+			undocked(cr, d);
+		} else {
+			cairo_rectangle(cr, r.x, d.y, r.w, d.h);
+			cairo_clip(cr);
+			cairo_push_group(cr);
+		}
+		for (n = 0; n < 2; n++)
+			for (i = 0; i < 5; i++)
+				if ((i == focus) == n && b[i].x < r.x + r.w && b[i].x + b[i].w > r.x)
+					window(cr, kinds[i], b[i], i == focus);
+		if (!pass) {
+			cairo_pop_group_to_source(cr);
+			fade = cairo_pattern_create_linear(r.x, 0, r.x + r.w, 0);
+			cairo_pattern_add_color_stop_rgba(fade, 0.01, 0, 0, 0, 0);
+			cairo_pattern_add_color_stop_rgba(fade, (d.x - r.x) / r.w, 0, 0, 0, 0.5);
+			cairo_pattern_add_color_stop_rgba(fade, (d.x + d.w - r.x) / r.w, 0, 0, 0, 0.5);
+			cairo_pattern_add_color_stop_rgba(fade, 0.99, 0, 0, 0, 0);
+			cairo_mask(cr, fade);
+			cairo_pattern_destroy(fade);
+		}
+		cairo_restore(cr);
+		if (!pass)
+			shadow(cr, d.x, d.y, d.w, d.h, 0.8);
+	}
+	framed(cr, d, 1.6);
 }
 
 /* ---------------------------------------------------- Xfce's small desktop */
@@ -844,15 +1008,6 @@ slide(cairo_t *cr, DvRect d, const char *a, const char *b, double e)
 	cairo_restore(cr);
 }
 
-static void
-framed(cairo_t *cr, DvRect d, double alpha)
-{
-	dv_roundrect(cr, d.x + 0.5, d.y + 0.5, d.w - 1, d.h - 1, 10);
-	dv_rgba(cr, light, 0.16 * alpha);
-	cairo_set_line_width(cr, 1);
-	cairo_stroke(cr);
-}
-
 /* The fingers of a swipe on a trackpad, n of them, going dx, dy by p. */
 static void
 trackpad(cairo_t *cr, double x, double y, int n, double dx, double dy, double p, double alpha)
@@ -987,6 +1142,16 @@ drawrow(cairo_t *cr, DvRect r, const Row *w, double t)
 	case SNAP: case DOTS: case DESK:
 		xdesktop(cr, d, w->act, t);
 		framed(cr, d, 1);
+		break;
+	case ROLL: case ALONG: case MOVECOL: case STACK: case WIDEN: case FILL: case WHEEL:
+		film(cr, r, d, w->act, t);
+		if (w->act != WHEEL)
+			break;
+		/* two fingers one way, then the other */
+		if (t < 2.4)
+			trackpad(cr, d.x + d.w / 2, d.y + d.h - 90, 2, -110, 0, part(t, 0.45, 1.4), a);
+		else
+			trackpad(cr, d.x + d.w / 2, d.y + d.h - 90, 2, 110, 0, part(t, 2.65, 1.4), 1 - part(t, 4.4, 0.3));
 		break;
 	case GO:
 		e = inout(part(t, 0.7, 0.55)) - inout(part(t, 2.2, 0.55));

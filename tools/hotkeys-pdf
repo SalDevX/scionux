@@ -77,6 +77,18 @@ FUNCTIONS = {
     "view~0": "All work- spaces", "tag~0": "Move to all", "focusmon": "Other monitor", "tagmon": "Window to monitor",
     "quit": "Quit " + SESSION, "toggleconsole": "Agent console", "togglebar": "Bar on/off",
     "toggletitles": "Title bars on/off",
+    # the arrows; in the scrolling layout, a column or a window in it
+    "scrollcolumn+": "Next window", "scrollcolumn-": "Previous window",
+    "scrollrow+": "Next window", "scrollrow-": "Previous window",
+    "scrollstack+": "Next window", "scrollstack-": "Previous window",   # Alt + Tab under dwl
+    "sizemain+": "Wider", "sizemain-": "Narrower",
+    # the scrolling layout's own
+    "scrollmovecolumn+": "Column right", "scrollmovecolumn-": "Column left",
+    "scrollmoverow+": "Window down in column", "scrollmoverow-": "Window up in column",
+    "scrollend-": "First column", "scrollend+": "Last column",
+    "scrollconsume-": "Into or out of column, left", "scrollconsume+": "Into or out of column, right",
+    "scrollwidth+": "Column width", "scrollwidth-": "Column width back",
+    "scrollfill": "Column fills width",
 }
 
 
@@ -237,16 +249,18 @@ def draw_key(ctx, x, y, w, h, legend, held, main, variant, media=None):
     text(ctx, legend, x + pad + 3.5, y + pad + 9, 7.2 if len(legend) > 2 else 8.5, legend_color, bold=held)
     if media:
         text(ctx, media, x + w - pad - 3.5, y + pad + 9, 6.2, MUTED, align="right")
-    ty = y + pad + 19
+    ty = y + pad + 18
     if main:
         for line in wrap(ctx, main, inner, 6.6, bold=True)[:3]:
             text(ctx, line, x + pad + 3.5, ty, 6.6, INK, bold=True)
             ty += 7.6
     if variant:
-        ty = max(ty + 1, y + h - pad - 4 - 7.0 * min(2, len(wrap(ctx, variant, inner, 5.8))))
-        for line in wrap(ctx, variant, inner, 5.8)[:2]:
+        # at the key's bottom; two lines of each just fit
+        lines = wrap(ctx, variant, inner, 5.8)[:2]
+        ty = max(ty - 0.6, y + h - pad - 4.4 - 6.4 * len(lines))
+        for line in lines:
             text(ctx, line, x + pad + 3.5, ty + 6, 5.8, ACCENT_DARK)
-            ty += 7.0
+            ty += 6.4
 
 
 def page(ctx, W, H, title, blurb, base, variant_mods, bindings, used):
@@ -316,7 +330,8 @@ def page(ctx, W, H, title, blurb, base, variant_mods, bindings, used):
         else:
             name = OFFBOARD.get(bk) or {"Tab": "tab", "BackSpace": "delete", "space": "space", "Return": "return",
                                         "comma": ",", "minus": "-", "equal": "=", "grave": "`",
-                                        "Left": "◀", "Right": "▶", "Up": "▲", "Down": "▼"}.get(bk, bk)
+                                        "Left": "◀", "Right": "▶", "Up": "▲", "Down": "▼",
+                                        "Home": "fn ◀", "End": "fn ▶"}.get(bk, bk)
         extras.append((combo(bm), name, label, bk in OFFBOARD))
         used.add(i)
 

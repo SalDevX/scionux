@@ -161,6 +161,562 @@ togglegaps(const Arg *arg)
 		arrange(selmon);
 }
 
+/* Scrolling: windows stand in columns on a strip that runs on past the
+ * screen's edges, like a roll of film, and the screen scrolls along it
+ * instead of squeezing every window into view; dwm's "Scrolling"
+ * (wm/dwm/config.h), which says how it behaves and what its keys do. The
+ * rules are the same here; what differs is how dwl does it:
+ *
+ * A column past the screen's edges is hidden by switching its scene node
+ * off, as dwl does a hidden tag's windows, since resize() pulls a window
+ * that is wholly off its monitor back onto it (its geom is then wherever
+ * that put it; its place on the strip is kept here). So is one that would
+ * show on the monitor beside.
+ *
+ * A glide never blocks: a window's geom is at once where it's going, and
+ * each frame of the monitor's output puts its scene node a bit nearer, just
+ * before dwl draws it. A new target in mid-glide carries on from there.
+ *
+ * Focus that follows the pointer moves nothing: our own listeners stand
+ * either side of dwl's for the pointer (setupfilms), so a focus change in
+ * between them is the pointer's. Any other brings its column into view once
+ * the event is dealt with. A click brings in the column it's on when the
+ * button is let go, not pressed, so the window doesn't slide away under a
+ * press and take it for a drag.
+ *
+ * dwl's list of windows isn't kept in the strip's order, as dwl walks it
+ * while it arranges; Alt + Tab walks the strip instead, and the list takes
+ * its order when the layout is left. */
+#define MAXCOLS 64
+#define MAXROWS 8
+
+typedef struct {
+	Client *win[MAXROWS];  /* top to bottom */
+	int n;
+	float w;               /* share of the area's width */
+	float wasw;            /* its width before it filled the screen; 0 when it doesn't */
+} Column;
+
+typedef struct {
+	Column col[MAXCOLS];   /* left to right */
+	int ncol;
+	int off;               /* how far the strip is scrolled past the area's left edge */
+} Strip;
+
+/* A monitor's strips, one a tag (the lowest in view), and its glide. */
+typedef struct {
+	struct wl_list link;
+	Monitor *mon;
+	Strip strip[TAGCOUNT];
+	Client *shown;         /* the focused window the view last moved to show, or that the pointer focused */
+	uint32_t view;         /* the tags in view when it was last laid out */
+	long t0;               /* when the glide began; 0 when nothing moves */
+	struct wl_listener frame, destroy;
+} Film;
+
+/* A window's place on a strip, off the screen or not. */
+typedef struct {
+	struct wl_list link;
+	Client *c;
+	int x, y, w, h;        /* where the strip has it */
+	int fx, fy;            /* where the glide took it from */
+	int cx, cy;            /* where it is now, while laying out */
+	int rx;                /* x from the area's edge, what the view is anchored to */
+	int whole;             /* its column was whole in view */
+	int on;                /* laid out by the strip */
+	int fresh;             /* just put on it: it appears where it goes */
+	struct wlr_box geom;   /* what resize() made of it */
+	struct wl_listener unmap;
+} Place;
+
+static const float colwidths[] = { 1.0f / 3, 0.5f, 2.0f / 3 };   /* Super + R */
+static const float newcolw = 0.5f;   /* a new column's */
+static const int scrollms = 180;     /* a glide */
+static struct wl_list films = { &films, &films };
+static struct wl_list places = { &places, &places };
+static struct { Client *c; double x0; int w0, left; } coldrag;   /* a width being dragged: the view holds still and nothing glides */
+static Client *clicked;              /* the window a button went down on */
+static int bypointer;                /* the pointer is being dealt with */
+static struct wl_event_source *looking;   /* an idle callback waiting: lookagain */
+static int layall;                    /* it lays out every strip, not only where focus has moved */
+
+static void scrolling(Monitor *m);
+static Film *filmof(Monitor *m);
+static int laidout(Monitor *m, Client *c);
+/* client.h's, which comes after this file */
+static inline struct wlr_surface *client_surface(Client *c);
+static inline void client_get_size_hints(Client *c, struct wlr_box *max, struct wlr_box *min);
+
+static int
+isscroll(Monitor *m)
+{
+	return m && m->lt[m->sellt]->arrange == scrolling;
+}
+
+static long
+msnow(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000L + t.tv_nsec / 1000000;
+}
+
+/* Once dwl is done with the event: a strip whose focused column hasn't
+ * been shown since focus went there is laid out, or every one. */
+static void
+lookedagain(void *data)
+{
+	Monitor *m;
+	Client *c;
+	int all = layall;
+
+	looking = NULL;
+	layall = 0;
+	wl_list_for_each(m, &mons, link)
+		if (isscroll(m) && (all || ((c = focustop(m)) && laidout(m, c) && c != filmof(m)->shown)))
+			arrange(m);
+}
+
+static void
+lookagain(int all)
+{
+	layall |= all;
+	if (!looking)
+		looking = wl_event_loop_add_idle(event_loop, lookedagain, NULL);
+}
+
+/* The column c is in, and its row; -1 when it isn't on the strip. */
+static int
+stripfind(Strip *s, Client *c, int *row)
+{
+	int i, k;
+
+	for (i = 0; i < s->ncol; i++)
+		for (k = 0; k < s->col[i].n; k++)
+			if (s->col[i].win[k] == c) {
+				if (row)
+					*row = k;
+				return i;
+			}
+	return -1;
+}
+
+static void
+stripremove(Strip *s, int i, int k)
+{
+	Column *col = &s->col[i];
+
+	memmove(&col->win[k], &col->win[k + 1], (col->n - k - 1) * sizeof(col->win[0]));
+	if (--col->n == 0) {
+		memmove(&s->col[i], &s->col[i + 1], (s->ncol - i - 1) * sizeof(s->col[0]));
+		s->ncol--;
+	}
+}
+
+static int
+stripinsert(Strip *s, int i, Client *c, float width)
+{
+	if (s->ncol == MAXCOLS)
+		return 0;
+	memmove(&s->col[i + 1], &s->col[i], (s->ncol - i) * sizeof(s->col[0]));
+	s->ncol++;
+	memset(&s->col[i], 0, sizeof(s->col[i]));
+	s->col[i].win[0] = c;
+	s->col[i].n = 1;
+	s->col[i].w = width;
+	return 1;
+}
+
+/* A window closing leaves every strip, the hidden tags' too. dwl has taken
+ * it off its own lists by now. */
+static void
+placegone(struct wl_listener *l, void *data)
+{
+	Place *p = wl_container_of(l, p, unmap);
+	Film *f;
+	int t, i, k;
+
+	wl_list_for_each(f, &films, link) {
+		if (f->shown == p->c)
+			f->shown = NULL;
+		for (t = 0; t < TAGCOUNT; t++)
+			if ((i = stripfind(&f->strip[t], p->c, &k)) >= 0)
+				stripremove(&f->strip[t], i, k);
+	}
+	if (coldrag.c == p->c)
+		coldrag.c = NULL;
+	if (clicked == p->c)
+		clicked = NULL;
+	wl_list_remove(&p->unmap.link);
+	wl_list_remove(&p->link);
+	free(p);
+}
+
+static Place *
+placeof(Client *c)
+{
+	Place *p;
+
+	wl_list_for_each(p, &places, link)
+		if (p->c == c)
+			return p;
+	p = ecalloc(1, sizeof(*p));
+	p->c = c;
+	p->fresh = 1;
+	wl_list_insert(&places, &p->link);
+	LISTEN(&client_surface(c)->events.unmap, &p->unmap, placegone);
+	return p;
+}
+
+/* Where p is at now, gliding or not. */
+static void
+placeat(Film *f, Place *p, long now, int *x, int *y)
+{
+	double e = f->t0 ? (double)(now - f->t0) / scrollms : 1.0;
+
+	e = e >= 1.0 ? 0.0 : 1.0 - e;
+	e = e * e * e;   /* what's left of the way, eased out */
+	*x = p->x + (int)lround((p->fx - p->x) * e);
+	*y = p->y + (int)lround((p->fy - p->y) * e);
+}
+
+/* Whether b would show on an output other than m's. */
+static int
+onother(Monitor *m, struct wlr_box *b)
+{
+	struct wlr_scene_output *so;
+	struct wlr_box o, part;
+
+	wl_list_for_each(so, &scene->outputs, link) {
+		if (so->output == m->wlr_output || !so->output->enabled)
+			continue;
+		o.x = so->x;
+		o.y = so->y;
+		wlr_output_effective_resolution(so->output, &o.width, &o.height);
+		if (wlr_box_intersection(&part, b, &o))
+			return 1;
+	}
+	return 0;
+}
+
+/* An output is being unplugged: dwl has let go of it (cleanupmon), but the
+ * scene still draws it, and the windows that have come onto it are taken
+ * off it next. The scene only does that for windows that are on: one
+ * switched off in between stays on the dead output, and wlroots ends the
+ * session over it. */
+static int
+unplugging(void)
+{
+	struct wlr_scene_output *so;
+
+	wl_list_for_each(so, &scene->outputs, link)
+		if (!so->output->data)
+			return 1;
+	return 0;
+}
+
+/* Puts every window of the strip in view where it is at now; 0 once the
+ * glide is over. One not in the window area, or that would show on another
+ * monitor, is off. */
+static int
+filmput(Film *f, long now)
+{
+	Monitor *m = f->mon;
+	struct wlr_box b, part;
+	Place *p;
+	int show;
+
+	if (unplugging()) {   /* nothing is hidden now; again once it's gone, before anything is drawn */
+		lookagain(1);
+		return f->t0 != 0;
+	}
+	wl_list_for_each(p, &places, link) {
+		if (!p->on || p->c->mon != m)
+			continue;
+		placeat(f, p, now, &b.x, &b.y);
+		b.width = p->c->geom.width;
+		b.height = p->c->geom.height;
+		show = wlr_box_intersection(&part, &b, &m->w) && !onother(m, &b);
+		wlr_scene_node_set_enabled(&p->c->scene->node, show);
+		if (show)
+			wlr_scene_node_set_position(&p->c->scene->node, b.x, b.y);
+	}
+	return f->t0 && now - f->t0 < scrollms;
+}
+
+/* Ends m's glide and gives its windows back to dwl, where their geom says. */
+static void
+filmleave(Film *f)
+{
+	Place *p;
+
+	f->t0 = 0;
+	wl_list_for_each(p, &places, link)
+		if (p->on && p->c->mon == f->mon) {
+			p->on = 0;
+			wlr_scene_node_set_position(&p->c->scene->node, p->c->geom.x, p->c->geom.y);
+		}
+}
+
+/* The monitor is about to draw: our listener runs before dwl's. */
+static void
+filmframe(struct wl_listener *l, void *data)
+{
+	Film *f = wl_container_of(l, f, frame);
+
+	if (!f->t0)
+		return;
+	if (!isscroll(f->mon)) {
+		filmleave(f);
+		return;
+	}
+	if (filmput(f, msnow()))
+		wlr_output_schedule_frame(f->mon->wlr_output);
+	else
+		f->t0 = 0;
+	/* the windows moved under the pointer, which isn't the pointer moving */
+	motionnotify(0, NULL, 0, 0, 0, 0);
+}
+
+static void
+filmgone(struct wl_listener *l, void *data)
+{
+	Film *f = wl_container_of(l, f, destroy);
+
+	wl_list_remove(&f->frame.link);
+	wl_list_remove(&f->destroy.link);
+	wl_list_remove(&f->link);
+	free(f);
+}
+
+static Film *
+filmof(Monitor *m)
+{
+	Film *f;
+
+	wl_list_for_each(f, &films, link)
+		if (f->mon == m)
+			return f;
+	f = ecalloc(1, sizeof(*f));
+	f->mon = m;
+	wl_list_insert(&films, &f->link);
+	f->frame.notify = filmframe;
+	wl_list_insert(&m->wlr_output->events.frame.listener_list, &f->frame.link);   /* first in line */
+	LISTEN(&m->wlr_output->events.destroy, &f->destroy, filmgone);
+	return f;
+}
+
+static Strip *
+stripof(Film *f)
+{
+	uint32_t tags = f->mon->tagset[f->mon->seltags] & TAGMASK;
+
+	return &f->strip[tags ? __builtin_ctz(tags) : 0];
+}
+
+/* c takes room on m's strip: tiled and in view, fullscreen or not; and it
+ * is laid out there: not while it's fullscreen. */
+static int
+onstrip(Monitor *m, Client *c)
+{
+	return VISIBLEON(c, m) && !c->isfloating;
+}
+
+static int
+laidout(Monitor *m, Client *c)
+{
+	return onstrip(m, c) && !c->isfullscreen;
+}
+
+/* The windows of a column there is room for. */
+static int
+coltiled(Monitor *m, Column *col)
+{
+	int k, n = 0;
+
+	for (k = 0; k < col->n; k++)
+		n += onstrip(m, col->win[k]);
+	return n;
+}
+
+/* The strip made to match the windows: those out of view leave it, tiled
+ * ones not on it yet get a column each right of the column focused last (in
+ * dwl's order when the strip was empty, as when the layout is picked). */
+static void
+stripsync(Monitor *m, Strip *s)
+{
+	Client *c;
+	int i, k, at = -1;
+
+	for (i = s->ncol - 1; i >= 0; i--)
+		for (k = s->col[i].n - 1; k >= 0; k--)
+			if (!VISIBLEON(s->col[i].win[k], m))
+				stripremove(s, i, k);
+	wl_list_for_each(c, &fstack, flink)
+		if ((at = stripfind(s, c, NULL)) >= 0)
+			break;
+	wl_list_for_each(c, &clients, link) {
+		if (!onstrip(m, c) || stripfind(s, c, NULL) >= 0)
+			continue;
+		if (at < 0)
+			at = s->ncol - 1;
+		if (stripinsert(s, at + 1, c, newcolw))
+			at++;
+		else if (s->col[MAXCOLS - 1].n < MAXROWS)   /* the strip is full: the last column takes it */
+			s->col[MAXCOLS - 1].win[s->col[MAXCOLS - 1].n++] = c;
+		placeof(c)->fresh = 1;
+	}
+}
+
+/* A width from a column's share: two halves and a gap fill the area. */
+static int
+colpx(float w, int aw, int g)
+{
+	return MAX(1, MIN(aw, (int)(w * (aw + g) + 0.5f) - g));
+}
+
+/* A column's width: its share, or what its windows say they need. */
+static int
+colwidth(Monitor *m, Column *col, int aw, int g)
+{
+	struct wlr_box max, min;
+	int k, w = colpx(col->w, aw, g);
+
+	for (k = 0; k < col->n; k++)
+		if (laidout(m, col->win[k])) {
+			memset(&max, 0, sizeof(max));
+			memset(&min, 0, sizeof(min));
+			client_get_size_hints(col->win[k], &max, &min);
+			w = MAX(w, min.width + 2 * (int)col->win[k]->bw);
+		}
+	return MIN(w, aw);
+}
+
+static void
+scrolling(Monitor *m)
+{
+	Film *f = filmof(m);
+	Strip *s = stripof(f);
+	struct wlr_box a = gaparea(m);
+	Client *c, *sel = focustop(m);
+	Place *p;
+	int g = gaps ? gappx : 0, hold = coldrag.c && coldrag.c->mon == m;
+	int jump = f->view != m->tagset[m->seltags], changed = 0, moving = 0;
+	int cx[MAXCOLS], cw[MAXCOLS], i, k, j, n, was, pos = 0, total, x, y, h;
+	long now = msnow();
+
+	stripsync(m, s);
+	/* Where each window is, in mid-glide or not: where the strip has it,
+	 * unless something else has moved it since. */
+	wl_list_for_each(p, &places, link) {
+		if (p->c->mon != m)
+			continue;
+		if (p->on && wlr_box_equal(&p->geom, &p->c->geom)) {
+			placeat(f, p, now, &p->cx, &p->cy);
+		} else {
+			p->cx = p->c->geom.x;
+			p->cy = p->c->geom.y;
+		}
+		if (p->on)   /* one that leaves the strip now is where its geom says */
+			wlr_scene_node_set_position(&p->c->scene->node, p->c->geom.x, p->c->geom.y);
+	}
+	for (i = 0; i < s->ncol; i++) {
+		cw[i] = coltiled(m, &s->col[i]) ? colwidth(m, &s->col[i], a.width, g) : 0;
+		cx[i] = pos;
+		if (cw[i])
+			pos += cw[i] + g;
+	}
+	total = pos ? pos - g : 0;
+	/* The focused column stays where it was in the area, as sizes change
+	 * and columns come and go beside it, unless the view moves to show it
+	 * (or to keep it whole): by the least that shows it whole. */
+	if (!hold && sel && laidout(m, sel) && (i = stripfind(s, sel, NULL)) >= 0) {
+		p = placeof(sel);
+		if (!p->fresh)
+			s->off = cx[i] - p->rx;
+		if (sel != f->shown || (p->whole && !p->fresh) || cx[i] + cw[i] <= s->off || cx[i] >= s->off + a.width) {
+			if (cx[i] < s->off)
+				s->off = cx[i];
+			else if (cx[i] + cw[i] > s->off + a.width)
+				s->off = cx[i] + cw[i] - a.width;
+		}
+		f->shown = sel;
+	}
+	if (!hold)
+		s->off = total <= a.width ? -(a.width - total) / 2 : MAX(0, MIN(s->off, total - a.width));
+	wl_list_for_each(p, &places, link)
+		if (p->c->mon == m && p->on && (!laidout(m, p->c) || stripfind(s, p->c, NULL) < 0))
+			p->on = 0;
+	for (i = 0; i < s->ncol; i++) {
+		for (k = n = 0; k < s->col[i].n; k++)
+			n += laidout(m, s->col[i].win[k]);
+		x = a.x + cx[i] - s->off;
+		for (k = j = 0, y = a.y; k < s->col[i].n && n; k++) {
+			if (!laidout(m, (c = s->col[i].win[k])))
+				continue;
+			h = j == n - 1 ? a.y + a.height - y : (a.height - g * (n - 1)) / n;
+			p = placeof(c);
+			was = p->on;
+			changed |= !was || p->x != x || p->y != y;
+			if (p->fresh || jump) {
+				p->cx = x;
+				p->cy = y;
+			}
+			resize(c, (struct wlr_box){ .x = x, .y = y, .width = cw[i], .height = h }, 0);
+			p->geom = c->geom;
+			p->x = x;
+			p->y = y;
+			p->w = cw[i];
+			p->h = h;
+			p->rx = cx[i] - s->off;
+			p->whole = p->rx >= 0 && p->rx + cw[i] <= a.width;
+			p->on = 1;
+			p->fresh = 0;
+			j++;
+			y += h + g;
+		}
+	}
+	/* A glide already on its way to the same places goes on as it is. */
+	if (changed || jump) {
+		wl_list_for_each(p, &places, link) {
+			if (!p->on || p->c->mon != m)
+				continue;
+			p->fx = p->cx;
+			p->fy = p->cy;
+			moving |= p->fx != p->x || p->fy != p->y;
+		}
+		f->t0 = moving && !hold ? now : 0;
+	}
+	f->view = m->tagset[m->seltags];
+	filmput(f, now);
+	if (f->t0 && m->wlr_output->data == m)
+		wlr_output_schedule_frame(m->wlr_output);
+}
+
+/* Mission Control's picture of c: where the strip has it, past the screen's
+ * edges too, so the columns keep their order. */
+static struct wlr_box
+stripbox(Client *c)
+{
+	Place *p;
+
+	/* one on a hidden tag too, while nothing else has moved it */
+	if (isscroll(c->mon) && !c->isfloating && !c->isfullscreen)
+		wl_list_for_each(p, &places, link)
+			if (p->c == c && !p->fresh && wlr_box_equal(&p->geom, &c->geom))
+				return (struct wlr_box){ .x = p->x, .y = p->y, .width = p->w, .height = p->h };
+	return c->geom;
+}
+
+/* After a change on the strip: the view shows the focused column again. */
+static void
+stripchanged(Monitor *m)
+{
+	filmof(m)->shown = NULL;
+	arrange(m);
+}
+
 /* Theme. sxn-theme renders the theme's colours to
  * ~/.local/state/scionux/theme/dwl-colors, one "<name> 0xRRGGBBAA" a line, and
  * writes theme.name beside it last. dwl watches that directory and recolours
@@ -259,6 +815,7 @@ static const Layout layouts[] = {
 	{ "[@]",      dwindle },     /* the default */
 	{ "[]=",      tilegaps },    /* dwm's main-and-stack */
 	{ "[M]",      monoclegaps },
+	{ "[S]",      scrolling },   /* columns on a strip the screen scrolls along */
 	{ "><>",      NULL },        /* no layout function means floating behavior */
 };
 
@@ -383,6 +940,24 @@ shiftview(const Arg *arg)
 	view(&next);
 }
 
+/* Scrolling left for another layout: its glide ends, and dwl's list of
+ * windows takes the strip's order, so they tile as they stood. */
+static void
+leavescrolling(Monitor *m)
+{
+	Strip *s = stripof(filmof(m));
+	Client *c;
+	int i, k;
+
+	filmleave(filmof(m));
+	for (i = 0; i < s->ncol; i++)
+		for (k = 0; k < s->col[i].n; k++) {
+			c = s->col[i].win[k];
+			wl_list_remove(&c->link);
+			wl_list_insert(clients.prev, &c->link);
+		}
+}
+
 /* Steps through the layouts above, wrapping around (Super + L). */
 static void
 cyclelayout(const Arg *arg)
@@ -392,9 +967,476 @@ cyclelayout(const Arg *arg)
 
 	if (!selmon)
 		return;
+	if (isscroll(selmon))
+		leavescrolling(selmon);
 	for (i = 0; i < n && &layouts[i] != selmon->lt[selmon->sellt]; i++);
 	next.v = &layouts[(i + n + arg->i) % n];
 	setlayout(&next);
+}
+
+/* The scrolling layout's keys (see "Scrolling" above). Outside it, Super +
+ * the arrows walk the windows as before and Super + minus / equal size the
+ * main area; the others do nothing. */
+
+/* The focused window's place on the strip, or, with a floating window
+ * focused, the place of the tiled one focused last. */
+static int
+stripready(Strip **s, Client **c, int *col, int *row)
+{
+	Client *sel = focustop(selmon), *i;
+
+	if (!isscroll(selmon) || !sel || sel->isfullscreen)
+		return 0;
+	*s = stripof(filmof(selmon));
+	wl_list_for_each(i, &fstack, flink)
+		if (laidout(selmon, i) && (*col = stripfind(*s, i, row)) >= 0) {
+			*c = i;
+			return 1;
+		}
+	return 0;
+}
+
+/* The window of a column focused last. */
+static Client *
+colfocus(Monitor *m, Column *col)
+{
+	Client *c;
+	int k;
+
+	wl_list_for_each(c, &fstack, flink)
+		for (k = 0; k < col->n; k++)
+			if (col->win[k] == c && laidout(m, c))
+				return c;
+	return NULL;
+}
+
+/* The next column from i in the direction d with a window laid out; -1 for none. */
+static int
+nextcol(Monitor *m, Strip *s, int i, int d)
+{
+	for (i += d; i >= 0 && i < s->ncol; i += d)
+		if (colfocus(m, &s->col[i]))
+			return i;
+	return -1;
+}
+
+static void
+stripgo(Client *c)
+{
+	focusclient(c, 1);
+	stripchanged(selmon);
+}
+
+/* Super + Left / Right: the column beside. */
+static void
+scrollcolumn(const Arg *arg)
+{
+	Strip *s;
+	Client *c;
+	int i, r;
+
+	if (!isscroll(selmon))
+		focusstack(arg);
+	else if (stripready(&s, &c, &i, &r) && (i = nextcol(selmon, s, i, arg->i)) >= 0)
+		stripgo(colfocus(selmon, &s->col[i]));
+}
+
+/* Super + Up / Down: the window above or below in the column. */
+static void
+scrollrow(const Arg *arg)
+{
+	Strip *s;
+	Client *c;
+	int i, r, k;
+
+	if (!isscroll(selmon)) {
+		focusstack(arg);
+		return;
+	}
+	if (!stripready(&s, &c, &i, &r))
+		return;
+	for (k = r + arg->i; k >= 0 && k < s->col[i].n; k += arg->i)
+		if (laidout(selmon, s->col[i].win[k])) {
+			stripgo(s->col[i].win[k]);
+			return;
+		}
+}
+
+/* Super + Home / End: the first or last column. */
+static void
+scrollend(const Arg *arg)
+{
+	Strip *s;
+	Client *c;
+	int i, r;
+
+	if (stripready(&s, &c, &i, &r) &&
+			(i = nextcol(selmon, s, arg->i < 0 ? -1 : s->ncol, arg->i < 0 ? 1 : -1)) >= 0)
+		stripgo(colfocus(selmon, &s->col[i]));
+}
+
+/* Alt + Tab: the windows in the strip's order, then the floating ones. */
+static void
+scrollstack(const Arg *arg)
+{
+	Client *c, *sel = focustop(selmon), *all[256];
+	Strip *s;
+	int i, k, n = 0, at = 0;
+
+	if (!isscroll(selmon)) {
+		focusstack(arg);
+		return;
+	}
+	if (!sel || sel->isfullscreen)
+		return;
+	s = stripof(filmof(selmon));
+	for (i = 0; i < s->ncol; i++)
+		for (k = 0; k < s->col[i].n && n < (int)LENGTH(all); k++)
+			if (laidout(selmon, s->col[i].win[k]))
+				all[n++] = s->col[i].win[k];
+	wl_list_for_each(c, &clients, link)
+		if (VISIBLEON(c, selmon) && !laidout(selmon, c) && n < (int)LENGTH(all))
+			all[n++] = c;
+	for (i = 0; i < n; i++)
+		if (all[i] == sel)
+			at = i;
+	if (n)
+		stripgo(all[(at + n + arg->i) % n]);
+}
+
+/* Super + Shift + Left / Right: the column changes places with the one
+ * beside it. */
+static void
+scrollmovecolumn(const Arg *arg)
+{
+	Strip *s;
+	Client *c;
+	Column t;
+	int i, r, j;
+
+	if (!stripready(&s, &c, &i, &r) || (j = nextcol(selmon, s, i, arg->i)) < 0)
+		return;
+	t = s->col[i];
+	if (j > i)
+		memmove(&s->col[i], &s->col[i + 1], (j - i) * sizeof(t));
+	else
+		memmove(&s->col[j + 1], &s->col[j], (i - j) * sizeof(t));
+	s->col[j] = t;
+	stripchanged(selmon);
+}
+
+/* Super + Shift + Up / Down: the window changes places with the one above
+ * or below it in its column. */
+static void
+scrollmoverow(const Arg *arg)
+{
+	Strip *s;
+	Client *c;
+	int i, r, k;
+
+	if (!stripready(&s, &c, &i, &r))
+		return;
+	for (k = r + arg->i; k >= 0 && k < s->col[i].n; k += arg->i)
+		if (laidout(selmon, s->col[i].win[k])) {
+			s->col[i].win[r] = s->col[i].win[k];
+			s->col[i].win[k] = c;
+			stripchanged(selmon);
+			return;
+		}
+}
+
+/* Super + [ and ]: a window sharing its column leaves it for a column of
+ * its own on that side; a window alone goes into the column on that side,
+ * at its foot. */
+static void
+scrollconsume(const Arg *arg)
+{
+	Strip *s;
+	Client *c;
+	int i, r, j;
+	float w;
+
+	if (!stripready(&s, &c, &i, &r))
+		return;
+	if (coltiled(selmon, &s->col[i]) > 1) {
+		if (s->ncol == MAXCOLS)
+			return;
+		w = s->col[i].w;
+		stripremove(s, i, r);
+		stripinsert(s, arg->i < 0 ? i : i + 1, c, w);
+	} else {
+		if ((j = nextcol(selmon, s, i, arg->i)) < 0 || s->col[j].n == MAXROWS)
+			return;
+		s->col[j].win[s->col[j].n++] = c;
+		stripremove(s, i, r);
+	}
+	stripchanged(selmon);
+}
+
+static Column *
+focuscolumn(void)
+{
+	Strip *s;
+	Client *c;
+	int i, r;
+
+	return stripready(&s, &c, &i, &r) ? &s->col[i] : NULL;
+}
+
+/* Super + R: the next width of colwidths[]; with Alt the one before. */
+static void
+scrollwidth(const Arg *arg)
+{
+	Column *col = focuscolumn();
+	int n = LENGTH(colwidths), i;
+
+	if (!col)
+		return;
+	if (arg->i > 0) {
+		for (i = 0; i < n && colwidths[i] <= col->w + 0.01f; i++);
+		i %= n;
+	} else {
+		for (i = n - 1; i >= 0 && colwidths[i] >= col->w - 0.01f; i--);
+		i = i < 0 ? n - 1 : i;
+	}
+	col->w = colwidths[i];
+	col->wasw = 0;
+	stripchanged(selmon);
+}
+
+/* Super + Alt + F: the column as wide as the screen, and back. */
+static void
+scrollfill(const Arg *arg)
+{
+	Column *col = focuscolumn();
+
+	if (!col)
+		return;
+	if (col->wasw > 0) {
+		col->w = col->wasw;
+		col->wasw = 0;
+	} else {
+		col->wasw = col->w;
+		col->w = 1;
+	}
+	stripchanged(selmon);
+}
+
+/* Super + minus / equal: here the column's width, elsewhere the main
+ * area's. */
+static void
+sizemain(const Arg *arg)
+{
+	Column *col;
+
+	if (!isscroll(selmon)) {
+		setmfact(arg);
+		return;
+	}
+	if (!(col = focuscolumn()))
+		return;
+	col->w = MAX(0.1f, MIN(1.0f, col->w + arg->f));
+	col->wasw = 0;
+	stripchanged(selmon);
+}
+
+/* Super + Shift + wheel, Super + a sideways scroll: a column for each notch
+ * of the wheel, or as far on a trackpad, at most one each wheelms. */
+static double wheeled;   /* what the axis event being dealt with scrolled */
+
+static void
+scrollwheel(const Arg *arg)
+{
+	static const long wheelms = 150;
+	static const double notch = 15;
+	static long last, seen;
+	static double sum;
+	long now = msnow();
+
+	if (!isscroll(selmon) || wheeled == 0)
+		return;
+	if (now - seen > 300 || (wheeled > 0) != (sum > 0))
+		sum = 0;
+	seen = now;
+	sum += wheeled;
+	if (fabs(sum) < notch || now - last < wheelms)
+		return;
+	sum = 0;
+	last = now;
+	scrollcolumn(arg);
+}
+
+/* A drag on c's column sets its width, from its left edge or its right:
+ * Super + right drag on a window, or a drag in the gap right of one. */
+static void
+dragcolumn(Client *c, int left)
+{
+	struct wlr_box a = gaparea(c->mon);
+	int i = stripfind(stripof(filmof(c->mon)), c, NULL);
+
+	if (i < 0)
+		return;
+	coldrag.c = c;
+	coldrag.x0 = cursor->x;
+	coldrag.w0 = colwidth(c->mon, &stripof(filmof(c->mon))->col[i], a.width, gaps ? gappx : 0);
+	coldrag.left = left;
+}
+
+static void
+dragcolumnto(double x)
+{
+	Monitor *m = coldrag.c->mon;
+	struct wlr_box a = gaparea(m);
+	Strip *s = stripof(filmof(m));
+	int i = stripfind(s, coldrag.c, NULL), g = gaps ? gappx : 0, old;
+	double w = coldrag.w0 + (coldrag.left ? coldrag.x0 - x : x - coldrag.x0);
+
+	if (i < 0)
+		return;
+	old = colwidth(m, &s->col[i], a.width, g);
+	s->col[i].w = MAX(0.1f, MIN(1.0f, (float)(w + g) / (a.width + g)));
+	s->col[i].wasw = 0;
+	if (coldrag.left)   /* the right edge stays put */
+		s->off += colwidth(m, &s->col[i], a.width, g) - old;
+	arrange(m);
+}
+
+/* Super + right drag: a column's width here, dwl's resize elsewhere. */
+static void
+resizedrag(const Arg *arg)
+{
+	Client *c = NULL;
+
+	xytonode(cursor->x, cursor->y, NULL, &c, NULL, NULL, NULL);
+	if (c && c->mon == selmon && isscroll(c->mon) && laidout(c->mon, c))
+		dragcolumn(c, cursor->x < c->geom.x + c->geom.width / 2);
+	else
+		moveresize(arg);
+}
+
+/* The window whose column the pointer is just right of, in the gap (or on
+ * the borders beside it), nothing lying over it there. */
+static Client *
+gapat(double x, double y)
+{
+	struct wlr_surface *surface = NULL;
+	Monitor *m = xytomon(x, y);
+	Place *p;
+
+	if (locked || !isscroll(m) || filmof(m)->t0)
+		return NULL;
+	xytonode(x, y, &surface, NULL, NULL, NULL, NULL);
+	if (surface || seat->drag)
+		return NULL;
+	wl_list_for_each(p, &places, link)
+		if (p->on && p->c->mon == m && y >= p->y && y < p->y + p->h
+				&& x >= p->x + p->w - (int)p->c->bw
+				&& x < p->x + p->w + (gaps ? gappx : 0) + (int)p->c->bw)
+			return p->c;
+	return NULL;
+}
+
+/* Focus has gone elsewhere: by the pointer, where it is; otherwise the
+ * column it's in comes into view. */
+static void
+focuschanged(struct wl_listener *l, void *data)
+{
+	if (!isscroll(selmon))
+		return;
+	if (bypointer)
+		filmof(selmon)->shown = focustop(selmon);
+	else
+		lookagain(0);
+}
+
+static void
+pointerbefore(struct wl_listener *l, void *data)
+{
+	bypointer = 1;
+}
+
+static void
+axisbefore(struct wl_listener *l, void *data)
+{
+	wheeled = ((struct wlr_pointer_axis_event *)data)->delta;
+}
+
+static void
+motionafter(struct wl_listener *l, void *data)
+{
+	bypointer = 0;
+	if (coldrag.c)
+		dragcolumnto(cursor->x);
+	if (coldrag.c || (cursor_mode == CurNormal && gapat(cursor->x, cursor->y)))
+		wlr_cursor_set_xcursor(cursor, cursor_mgr, "ew-resize");
+}
+
+static void
+buttonafter(struct wl_listener *l, void *data)
+{
+	struct wlr_pointer_button_event *e = data;
+	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
+	Client *c = NULL, *gap;
+	Monitor *m;
+
+	bypointer = 0;
+	if (locked || !isscroll(selmon)) {
+		coldrag.c = clicked = NULL;
+		return;
+	}
+	if (e->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+		if (coldrag.c || (keyboard && (wlr_keyboard_get_modifiers(keyboard) & WLR_MODIFIER_LOGO)))
+			return;
+		if (e->button == BTN_LEFT && (gap = gapat(cursor->x, cursor->y))) {
+			dragcolumn(gap, 0);
+			return;
+		}
+		xytonode(cursor->x, cursor->y, NULL, &c, NULL, NULL, NULL);
+		clicked = e->button == BTN_LEFT || e->button == BTN_RIGHT || e->button == BTN_MIDDLE ? c : NULL;
+	} else if ((c = coldrag.c)) {
+		m = c->mon;
+		coldrag.c = NULL;
+		focusclient(c, 1);
+		stripchanged(m);
+	} else if (clicked) {
+		if (clicked == focustop(selmon) && laidout(selmon, clicked) && !seat->drag)
+			stripchanged(selmon);
+		clicked = NULL;
+	}
+}
+
+static struct wl_listener focuslistener = { .notify = focuschanged };
+static struct wl_listener seatlistener;
+static struct wl_listener pointerlisteners[] = {
+	{ .notify = pointerbefore }, { .notify = pointerbefore }, { .notify = pointerbefore }, { .notify = axisbefore },
+	{ .notify = motionafter },   { .notify = motionafter },   { .notify = buttonafter },
+};
+
+/* wlroots wants nothing listening to a seat that goes. */
+static void
+seatgone(struct wl_listener *l, void *data)
+{
+	wl_list_remove(&focuslistener.link);
+	wl_list_remove(&seatlistener.link);
+}
+
+/* Listens to the pointer before dwl (at the head of its signals) and after
+ * it (at their tail), and to the keyboard's focus. */
+static void
+setupfilms(void)
+{
+	struct wl_signal *before[] = { &cursor->events.motion, &cursor->events.motion_absolute,
+		&cursor->events.button, &cursor->events.axis };
+	struct wl_signal *after[] = { &cursor->events.motion, &cursor->events.motion_absolute,
+		&cursor->events.button };
+	size_t i, n = 0;
+
+	for (i = 0; i < LENGTH(before); i++)
+		wl_list_insert(&before[i]->listener_list, &pointerlisteners[n++].link);
+	for (i = 0; i < LENGTH(after); i++)
+		wl_signal_add(after[i], &pointerlisteners[n++]);
+	wl_signal_add(&seat->keyboard_state.events.focus_change, &focuslistener);
+	LISTEN(&seat->events.destroy, &seatlistener, seatgone);
 }
 
 /* Requests from the bar (bar/sxn-bar) and the dock (dock/sxn-dock), what
@@ -469,12 +1511,14 @@ cycle(char *ids)
  * tags in view, then the selected monitor's box, then a line a window,
  * bottom to top (the least recently focused first), as
  *   identifier TAB tags TAB x y w h TAB border TAB floating fullscreen TAB title
- * boxes in layout coordinates, the border included. Replaced whole. */
+ * boxes in layout coordinates, the border included, a scrolling column's
+ * past the screen's edges too. Replaced whole. */
 static void
 writewindows(void)
 {
 	const char *run = getenv("XDG_RUNTIME_DIR"), *display = getenv("WAYLAND_DISPLAY");
 	char path[PATH_MAX], tmp[PATH_MAX + 8], *t;
+	struct wlr_box b;
 	Client *c;
 	FILE *f;
 
@@ -489,8 +1533,9 @@ writewindows(void)
 	wl_list_for_each_reverse(c, &fstack, flink) {
 		if (!c->foreign_toplevel_handle || !c->foreign_toplevel_handle->identifier || !c->mon)
 			continue;
+		b = stripbox(c);
 		fprintf(f, "%s\t%u\t%d %d %d %d\t%u\t%d %d\t", c->foreign_toplevel_handle->identifier, c->tags,
-			c->geom.x, c->geom.y, c->geom.width, c->geom.height, c->bw, c->isfloating, c->isfullscreen);
+			b.x, b.y, b.width, b.height, c->bw, c->isfloating, c->isfullscreen);
 		for (t = c->foreign_toplevel_handle->title; t && *t; t++)
 			fputc(*t == '\t' || *t == '\n' ? ' ' : *t, f);
 		fputc('\n', f);
@@ -689,6 +1734,7 @@ setuprequests(void *data)
 
 	/* the cursor exists by now, as it doesn't when setuptheme() runs */
 	setupgestures();
+	setupfilms();
 	if (!run || !display || strchr(display, '/'))
 		return;
 	snprintf(path, sizeof(path), "%s/sxn-%s", run, display);
@@ -836,19 +1882,33 @@ static const Key keys[] = {
 	{ MODKEY,                    XKB_KEY_t,                togglefloating,   {0} },
 	{ MODKEY,                    XKB_KEY_f,                togglefullscreen, {0} },
 	{ MODKEY,                    XKB_KEY_j,                zoom,             {0} }, /* swap with the main window */
-	{ MODKEY,                    XKB_KEY_Left,             focusstack,       {.i = -1} },
-	{ MODKEY,                    XKB_KEY_Up,               focusstack,       {.i = -1} },
-	{ MODKEY,                    XKB_KEY_Right,            focusstack,       {.i = +1} },
-	{ MODKEY,                    XKB_KEY_Down,             focusstack,       {.i = +1} },
-	{ ALT,                       XKB_KEY_Tab,              focusstack,       {.i = +1} },
-	{ ALT|SHIFT,                 XKB_KEY_Tab,              focusstack,       {.i = -1} },
+	{ MODKEY,                    XKB_KEY_Left,             scrollcolumn,     {.i = -1} }, /* in scrolling a column, elsewhere a window */
+	{ MODKEY,                    XKB_KEY_Up,               scrollrow,        {.i = -1} }, /* the window above in its column; elsewhere as Left */
+	{ MODKEY,                    XKB_KEY_Right,            scrollcolumn,     {.i = +1} },
+	{ MODKEY,                    XKB_KEY_Down,             scrollrow,        {.i = +1} },
+	{ ALT,                       XKB_KEY_Tab,              scrollstack,      {.i = +1} },
+	{ ALT|SHIFT,                 XKB_KEY_Tab,              scrollstack,      {.i = -1} },
 
-	/* Sizes: Super + minus / equal resize the main area, Shift changes how
-	 * many windows share it. Alt makes the step smaller. */
-	{ MODKEY,                    XKB_KEY_minus,            setmfact,         {.f = -0.05f} },
-	{ MODKEY,                    XKB_KEY_equal,            setmfact,         {.f = +0.05f} },
-	{ MODKEY|ALT,                XKB_KEY_minus,            setmfact,         {.f = -0.01f} },
-	{ MODKEY|ALT,                XKB_KEY_equal,            setmfact,         {.f = +0.01f} },
+	/* The scrolling layout: these do nothing in the others */
+	{ MODKEY|SHIFT,              XKB_KEY_Left,             scrollmovecolumn, {.i = -1} },
+	{ MODKEY|SHIFT,              XKB_KEY_Right,            scrollmovecolumn, {.i = +1} },
+	{ MODKEY|SHIFT,              XKB_KEY_Up,               scrollmoverow,    {.i = -1} },
+	{ MODKEY|SHIFT,              XKB_KEY_Down,             scrollmoverow,    {.i = +1} },
+	{ MODKEY,                    XKB_KEY_Home,             scrollend,        {.i = -1} },
+	{ MODKEY,                    XKB_KEY_End,              scrollend,        {.i = +1} },
+	{ MODKEY,                    XKB_KEY_bracketleft,      scrollconsume,    {.i = -1} }, /* into the column beside, or out of a shared one */
+	{ MODKEY,                    XKB_KEY_bracketright,     scrollconsume,    {.i = +1} },
+	{ MODKEY,                    XKB_KEY_r,                scrollwidth,      {.i = +1} }, /* a third, a half, two thirds */
+	{ MODKEY|ALT,                XKB_KEY_r,                scrollwidth,      {.i = -1} },
+	{ MODKEY|ALT,                XKB_KEY_f,                scrollfill,       {0} },
+
+	/* Sizes: Super + minus / equal resize the main area (a column, in
+	 * scrolling), Shift changes how many windows share it. Alt makes the
+	 * step smaller. */
+	{ MODKEY,                    XKB_KEY_minus,            sizemain,         {.f = -0.05f} },
+	{ MODKEY,                    XKB_KEY_equal,            sizemain,         {.f = +0.05f} },
+	{ MODKEY|ALT,                XKB_KEY_minus,            sizemain,         {.f = -0.01f} },
+	{ MODKEY|ALT,                XKB_KEY_equal,            sizemain,         {.f = +0.01f} },
 	{ MODKEY|SHIFT,              XKB_KEY_minus,            incnmaster,       {.i = -1} },
 	{ MODKEY|SHIFT,              XKB_KEY_equal,            incnmaster,       {.i = +1} },
 
@@ -920,11 +1980,16 @@ static const Key keys[] = {
 static const Button buttons[] = {
 	{ MODKEY, BTN_LEFT,   moveresize,     {.ui = CurMove} },
 	{ MODKEY, BTN_MIDDLE, togglefloating, {0} },
-	{ MODKEY, BTN_RIGHT,  moveresize,     {.ui = CurResize} },
+	{ MODKEY, BTN_RIGHT,  resizedrag,     {.ui = CurResize} },
 };
 
-/* Super + scroll steps through the tags */
+/* Super + scroll steps through the tags; with Shift, or sideways, through
+ * the scrolling layout's columns */
 static const Axis axes[] = {
-	{ MODKEY, AxisUp,   shiftview, {.i = -1} },
-	{ MODKEY, AxisDown, shiftview, {.i = +1} },
+	{ MODKEY,       AxisUp,    shiftview,   {.i = -1} },
+	{ MODKEY,       AxisDown,  shiftview,   {.i = +1} },
+	{ MODKEY|SHIFT, AxisUp,    scrollwheel, {.i = -1} },
+	{ MODKEY|SHIFT, AxisDown,  scrollwheel, {.i = +1} },
+	{ MODKEY,       AxisLeft,  scrollwheel, {.i = -1} },
+	{ MODKEY,       AxisRight, scrollwheel, {.i = +1} },
 };
