@@ -1,37 +1,43 @@
 /* sxn-mission: Mission Control, for the dwm and dwl sessions.
  *
- *   sxn-mission     open it, or close it if it's open
+ *   sxn-mission            open it, or close it if it's open
+ *   sxn-mission --restore  at login: the zones drawn for dwm's zones layout
  *
  * The windows on the workspace in view spread out side by side, live and
  * rounded as picom draws them, over the blurred, dimmed wallpaper; the
  * workspaces run along the top as small live pictures, with a "+" for the
- * next empty one; minimized windows wait, dimmed, along the bottom. A click
- * on a window goes to it, on a workspace goes there, on nothing closes; "+"
- * adds a workspace and the ✕ on the last one added takes it away (its windows
- * go to the one before; the first five stay), as macOS's Mission Control
- * does, and the count is kept in the root's _SXN_WORKSPACES, which the bar
- * and the swipes follow, and in ~/.local/state/scionux/workspaces; a
- * window dragged onto a workspace moves there; the middle button, or the ✕ on
- * a hovered window, closes it. The arrows (or h j k l) and Tab move, Enter
- * goes, 1 to 9 pick a workspace, Delete closes the window selected, and
- * Escape or F3 closes. It opens by flying the windows from where they are to
- * their places, and closes by flying them back.
+ * next empty one; minimized windows wait, dimmed, along the bottom. It opens
+ * by flying the windows from where they are to their places, and closes by
+ * flying them back.
  *
- * Layout mode (E, or Edit layout beside the workspaces) draws the workspace's
- * zones for dwm's zones layout ([#]): pick a preset (1 to 9) or one of dwm's
- * own layouts, split a zone side by side (S) or stacked (V), remove one (X),
- * drag the dividers between them, and drag windows into them (Shift + arrows
- * moves the one selected). Every change is dwm's at once: the zones go on the
- * root as _SXN_ZONES, each window's as _SXN_ZONE, the layout is set with
- * _SXN_SET_LAYOUT, and the trees are kept in ~/.local/state/scionux/zones,
- * which --restore puts back on the root at login.
+ * Going somewhere: a click on a window goes to it, on a workspace goes there,
+ * on nothing to the workspace shown. The pointer resting on a workspace shows
+ * its windows in place of these, to click, drag or close; the desktop stays
+ * as it is until something is picked, and Escape leaves it so.
+ *
+ * Arranging: a window dragged onto a workspace moves there, and onto another
+ * window trades places with it (marked while it's held there). A workspace
+ * dragged along the top takes another place there with all that's its own,
+ * the window manager renumbering them. The middle button, or the ✕ on a
+ * hovered window, closes it. "+" adds a workspace and the ✕ on the last one
+ * added takes it away (its windows go to the one before; the first five
+ * stay), as macOS's Mission Control does; the count is kept in the root's
+ * _SXN_WORKSPACES, which the bar and the swipes follow, and in
+ * ~/.local/state/scionux/workspaces.
+ *
+ * Keys: the arrows (or h j k l) and Tab pick a window out, with Shift the
+ * arrows trade it, Enter goes; 1 to 9 go to a workspace; Ctrl and Left or
+ * Right show the one beside, with Shift too they move the one shown; Delete
+ * closes the window picked out; Escape or F3 closes.
  *
  * Everything it knows comes from dwm (dwm/config.h): _NET_CLIENT_LIST_STACKING,
  * _NET_CURRENT_DESKTOP, each window's _NET_WM_DESKTOP, _NET_WM_STATE (hidden
- * is minimized, skip-taskbar is left out) and _SXN_CLIENT_GEOMETRY (where
+ * is minimized, skip-taskbar is left out), _SXN_TILED (the monitor whose
+ * layout places it, so what it can trade with) and _SXN_CLIENT_GEOMETRY (where
  * dwm lays it out: windows on hidden tags are parked off the screen). It asks
- * dwm with _NET_ACTIVE_WINDOW (source 2), _NET_CURRENT_DESKTOP, _NET_WM_DESKTOP
- * and _NET_CLOSE_WINDOW. The pictures are the windows' own composite pixmaps,
+ * dwm with _NET_ACTIVE_WINDOW (source 2), _NET_CURRENT_DESKTOP, _NET_WM_DESKTOP,
+ * _SXN_SWAP, _SXN_MOVE_WORKSPACE (when _NET_SUPPORTED has it) and
+ * _NET_CLOSE_WINDOW. The pictures are the windows' own composite pixmaps,
  * redrawn when X Damage says a window changed; nothing polls.
  *
  * Under dwl (WAYLAND_DISPLAY set) it is an overlay layer surface below the
@@ -40,9 +46,8 @@
  * (asked again when the compositor's window list or dwl's state changes);
  * the pictures come from ext-image-copy-capture (dv_wcapture), the content
  * without dwl's border; the requests are view, cycle (going to a window),
- * send and close. The wallpaper is sxn-background's file. Layout mode is
- * dwm's alone (dwl has no zones layout), and a second run asks this one to
- * close through the folder's "mission-request" FIFO.
+ * send, swap, reorder and close. The wallpaper is sxn-background's file. A second run
+ * asks this one to close through the folder's "mission-request" FIFO.
  */
 #define _GNU_SOURCE
 #include <X11/Xlib.h>
@@ -83,6 +88,7 @@ typedef struct {
 	Window id;
 	int desk;                  /* its workspace; -1 is every one */
 	int hidden;                /* minimized */
+	int tiled;                 /* the monitor whose layout places it, from 1; 0 floating; -1 not told */
 	Box home;                  /* where dwm has it, in our window's coordinates */
 	Pixmap pix;                /* its composite pixmap, border and all */
 	cairo_surface_t *surf;
@@ -96,13 +102,18 @@ typedef struct {
 	int area, wasarea;
 	double vw, vh;             /* its size for the layout, evened out */
 	Box from, to, now;         /* the move under way, and where it was last drawn */
+	double vis0, vis;          /* coming into view: how far it had, and has */
 	char tid[64];              /* Wayland: the compositor's identifier for it */
 	DvWcapture *cap;           /* Wayland: its pictures, w->surf the last one */
 	char *capkey;              /* the capture's way back to it: its identifier */
-	int znode;                 /* Layout mode: the zone it's in, a leaf of the tree; -1 not known */
 } Win;
 
-typedef struct { Box b; int tag, plus, removable; } Tile;
+typedef struct {
+	Box b;                     /* its place */
+	int tag, plus, removable;
+	double fx, fy, tx;         /* it goes from here to tx (and b.y) */
+	double nx, ny;             /* where it was last drawn */
+} Tile;
 
 static Display *dpy;
 static int screen;
@@ -130,10 +141,11 @@ static int count_ = 5;             /* workspaces there are, as the bar shows the
 static int hovertileclose;
 static Atom a_stacking, a_current, a_ndesk, a_desktop, a_state, a_hidden, a_skiptaskbar, a_active,
             a_close, a_name, a_utf8, a_geometry, a_barstate, a_rootpmap, a_mission, a_opacity,
-            a_zones, a_zone, a_setlayout, a_layout, a_swap;
+            a_swap, a_tiled, a_movews;
 
 static Win wins[MAXWIN];
 static int nwins, cur, ndesk = 9;
+static int ws;                     /* the workspace shown: the one in view, cur, or one picked out along the top */
 static Tile tiles[MAXTAGS];
 static int ntiles;
 /* Each workspace's picture, drawn on the server once and again only when one
@@ -161,6 +173,11 @@ static int pressed = -1, pressx, pressy, dragging, mousex, mousey;
 static double dragfx, dragfy;
 static Window goto_ = None;        /* to activate once closed */
 static int front = -1;             /* drawn above the rest while closing */
+static int tiledrag = -1, tileto;  /* a workspace being dragged, and the place it would take */
+static int canmove;                /* the window manager moves workspaces */
+static long long peekat;           /* when the workspace the pointer rests on, peektag, is shown */
+static int peektag;
+static long long changedat, lastchange;   /* window properties changed: read once they've settled */
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -217,6 +234,21 @@ cardinal(Window w, Atom a, long def)
 	if (v)
 		XFree(v);
 	return r;
+}
+
+/* Whether dwm says it knows a message. */
+static int
+supported(Atom a)
+{
+	unsigned long n, i;
+	long *v = cardinals(root, XInternAtom(dpy, "_NET_SUPPORTED", False), &n);
+	int found = 0;
+
+	for (i = 0; v && i < n; i++)
+		found |= (Atom)v[i] == a;
+	if (v)
+		XFree(v);
+	return found;
 }
 
 static int
@@ -569,6 +601,7 @@ loadmodel(void)
 		if ((unsigned int)cardinal(id, a_desktop, 0) == 0xFFFFFFFFu)
 			w->desk = -1;
 		w->hidden = hasstate(id, a_hidden);
+		w->tiled = (int)cardinal(id, a_tiled, -1);
 		w->home = homeof(id);
 		/* the workspaces it left and came to are drawn again; the rest keep */
 		if (!found || was.desk != w->desk || was.hidden != w->hidden ||
@@ -663,6 +696,8 @@ wloadmodel(void)
 		was = *w;
 		w->desk = (tags & 0x1ff) == 0x1ff ? -1 : lowbit(tags);
 		w->hidden = 0;
+		if (sscanf(f[4], "%*d %*d %d", &w->tiled) != 1)
+			w->tiled = -1;
 		/* the picture is the content alone: dwl's border isn't in it */
 		w->home = (Box){ x - mx + bw - winx, y - my + bw - winy, ww - 2 * bw, hh - 2 * bw };
 		w->bw = 0;
@@ -712,260 +747,99 @@ reload(void)
 	Window h = hover >= 0 && hover < nwins ? wins[hover].id : None;
 	Window s = selected >= 0 && selected < nwins ? wins[selected].id : None;
 	Window p = pressed >= 0 && pressed < nwins ? wins[pressed].id : None;
+	int was = cur;
 
 	if (wl)
 		wloadmodel();
 	else
 		loadmodel();
+	if (cur != was)
+		ws = cur;   /* gone to some other way: a swipe, a key */
 	hover = h ? find(h) : -1;
 	selected = s ? find(s) : -1;
 	if (pressed >= 0 && (pressed = find(p)) < 0)
 		dragging = 0, pressed = -1;
 }
 
-/* -------------------------------------------------------------- zone trees */
+/* ------------------------------------------------------------------- zones */
 
-/* Layout mode edits a workspace's zones as a tree: a zone is a leaf, and a
- * split divides its box side by side (Across) or stacked (Down) at r. The
- * leaves in order are dwm's zones 0, 1, 2…; dwm gets their boxes in
- * _SXN_ZONES and each window its zone's number in _SXN_ZONE. Nodes keep
- * their place in the array while edited, so a window's znode stays good
- * through splits and removals. */
-#define MAXNODE 64
+/* dwm's zones layout ([#]) tiles into zones kept in
+ * ~/.local/state/scionux/zones, a line per workspace: "<tag> <tree>", the tag
+ * from 0. A tree is L, a zone, or a split and its two parts: H<n> side by
+ * side or V<n> stacked, the first part n thousandths. Halves are
+ * "H500 L L", a main area and two stacked "H600 L V500 L L". */
 #define MAXZONE 16   /* dwm's MAXZONES */
 #define DWMTAGS 9    /* dwm's tags, each with its zones in _SXN_ZONES */
 
-enum { Free, Leaf, Across, Down };
-
-typedef struct { int kind, a, b, parent; double r; } Node;
-typedef struct { Node n[MAXNODE]; int root; } Tree;
-
-static char *trees[DWMTAGS];       /* each workspace's tree, as written */
-static char ltsym[16];             /* dwm's layout, _SXN_LAYOUT */
-static Tree edit_;                 /* the one in view, being edited */
-static int edittag = -1;
-static Box ebox[MAXNODE];          /* each node's box, 0 to 1 */
-
+/* The zones of the tree at *s, which divides b, added to out after its first
+ * n; how many there are then, or -1 when it isn't a tree. */
 static int
-newnode(Tree *t)
-{
-	int i;
-
-	for (i = 0; i < MAXNODE; i++)
-		if (t->n[i].kind == Free) {
-			t->n[i] = (Node){ Leaf, -1, -1, -1, 0.5 };
-			return i;
-		}
-	return -1;
-}
-
-static int
-parsenode(Tree *t, const char **s, int parent, int depth)
+parsezones(const char **s, Box b, int depth, Box *out, int n)
 {
 	char tok[16];
-	int i, len;
-
-	while (**s == ' ')
-		(*s)++;
-	if (depth > 24 || sscanf(*s, "%15s%n", tok, &len) != 1)
-		return -1;
-	*s += len;
-	if ((i = newnode(t)) < 0)
-		return -1;
-	t->n[i].parent = parent;
-	if (!strcmp(tok, "L"))
-		return i;
-	if ((tok[0] != 'H' && tok[0] != 'V') || tok[1] < '0' || tok[1] > '9')
-		return -1;
-	t->n[i].kind = tok[0] == 'H' ? Across : Down;
-	t->n[i].r = MAX(minratio, MIN(1 - minratio, atoi(tok + 1) / 1000.0));
-	if ((t->n[i].a = parsenode(t, s, i, depth + 1)) < 0 || (t->n[i].b = parsenode(t, s, i, depth + 1)) < 0)
-		return -1;
-	return i;
-}
-
-static int
-leaves(Tree *t, int i, int *out, int n)
-{
-	if (t->n[i].kind == Leaf) {
-		if (out && n < MAXZONE)
-			out[n] = i;
-		return n + 1;
-	}
-	return leaves(t, t->n[i].b, out, leaves(t, t->n[i].a, out, n));
-}
-
-static int
-parsetree(Tree *t, const char *s)
-{
-	memset(t, 0, sizeof *t);
-	if (!s || (t->root = parsenode(t, &s, -1, 0)) < 0)
-		return 0;
-	while (*s == ' ' || *s == '\n')
-		s++;
-	return !*s && leaves(t, t->root, NULL, 0) <= MAXZONE;
-}
-
-static void
-sernode(Tree *t, int i, GString *g)
-{
-	Node *n = &t->n[i];
-
-	if (n->kind == Leaf) {
-		g_string_append_c(g, 'L');
-		return;
-	}
-	g_string_append_printf(g, "%c%ld ", n->kind == Across ? 'H' : 'V', lround(n->r * 1000));
-	sernode(t, n->a, g);
-	g_string_append_c(g, ' ');
-	sernode(t, n->b, g);
-}
-
-static char *
-treestring(Tree *t)
-{
-	GString *g = g_string_new(NULL);
-
-	sernode(t, t->root, g);
-	return g_string_free(g, FALSE);
-}
-
-static void
-treeboxes(Tree *t, int i, Box b, Box *out)
-{
-	Node *n = &t->n[i];
+	int len;
 	double k;
 
-	out[i] = b;
-	if (n->kind == Leaf)
-		return;
-	if (n->kind == Across) {
-		k = b.w * n->r;
-		treeboxes(t, n->a, (Box){ b.x, b.y, k, b.h }, out);
-		treeboxes(t, n->b, (Box){ b.x + k, b.y, b.w - k, b.h }, out);
-	} else {
-		k = b.h * n->r;
-		treeboxes(t, n->a, (Box){ b.x, b.y, b.w, k }, out);
-		treeboxes(t, n->b, (Box){ b.x, b.y + k, b.w, b.h - k }, out);
+	if (n < 0 || depth > 24 || sscanf(*s, "%15s%n", tok, &len) != 1)
+		return -1;
+	*s += len;
+	if (!strcmp(tok, "L")) {
+		if (n == MAXZONE)
+			return -1;
+		out[n] = b;
+		return n + 1;
 	}
-}
-
-static int
-firstleaf(Tree *t, int i)
-{
-	while (t->n[i].kind != Leaf)
-		i = t->n[i].a;
-	return i;
+	if ((tok[0] != 'H' && tok[0] != 'V') || tok[1] < '0' || tok[1] > '9')
+		return -1;
+	k = MAX(0.1, MIN(0.9, atoi(tok + 1) / 1000.0));
+	if (tok[0] == 'H') {
+		k *= b.w;
+		n = parsezones(s, (Box){ b.x, b.y, k, b.h }, depth + 1, out, n);
+		return parsezones(s, (Box){ b.x + k, b.y, b.w - k, b.h }, depth + 1, out, n);
+	}
+	k *= b.h;
+	n = parsezones(s, (Box){ b.x, b.y, b.w, k }, depth + 1, out, n);
+	return parsezones(s, (Box){ b.x, b.y + k, b.w, b.h - k }, depth + 1, out, n);
 }
 
 /* Every workspace's zones on the root, for dwm, as its readzones() takes
  * them: per tag a count, then x, y, width and height in ten-thousandths. */
 static void
-writezones(void)
+restorezones(void)
 {
-	long v[DWMTAGS * (1 + 4 * MAXZONE)];
-	int n = 0, t, k, z, lv[MAXZONE];
-	Box bx[MAXNODE];
-	Tree tr;
-
-	for (t = 0; t < DWMTAGS; t++) {
-		if (!trees[t] || !parsetree(&tr, trees[t])) {
-			v[n++] = 0;
-			continue;
-		}
-		z = leaves(&tr, tr.root, lv, 0);
-		treeboxes(&tr, tr.root, (Box){ 0, 0, 1, 1 }, bx);
-		v[n++] = z;
-		for (k = 0; k < z; k++) {
-			Box b = bx[lv[k]];
-			long x0 = lround(b.x * 10000), y0 = lround(b.y * 10000);
-
-			v[n++] = x0;
-			v[n++] = y0;
-			v[n++] = lround((b.x + b.w) * 10000) - x0;
-			v[n++] = lround((b.y + b.h) * 10000) - y0;
-		}
-	}
-	XChangeProperty(dpy, root, a_zones, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)v, n);
-	XFlush(dpy);
-}
-
-static char *
-zonesfile(void)
-{
-	return g_build_filename(g_get_user_state_dir(), "scionux", "zones", NULL);
-}
-
-/* ~/.local/state/scionux/zones: a line per workspace drawn, "<tag> <tree>". */
-static void
-loadtrees(void)
-{
-	char *path = zonesfile(), *data = NULL, **lines, *sp;
-	int i, t;
-	Tree tr;
+	char *path = g_build_filename(g_get_user_state_dir(), "scionux", "zones", NULL), *data = NULL, **lines;
+	long v[DWMTAGS * (1 + 4 * MAXZONE)], x, y;
+	Box zones[DWMTAGS][MAXZONE], b[MAXZONE];
+	int cnt[DWMTAGS] = { 0 }, n = 0, i, t, z;
+	const char *s;
 
 	if (g_file_get_contents(path, &data, NULL, NULL)) {
 		lines = g_strsplit(data, "\n", -1);
-		for (i = 0; lines[i]; i++)
-			if ((sp = strchr(lines[i], ' ')) && sscanf(lines[i], "%d", &t) == 1 && t >= 0 && t < DWMTAGS &&
-			    parsetree(&tr, sp + 1)) {
-				g_free(trees[t]);
-				trees[t] = g_strdup(sp + 1);
-			}
+		for (i = 0; lines[i]; i++) {
+			if (!(s = strchr(lines[i], ' ')) || sscanf(lines[i], "%d", &t) != 1 || t < 0 || t >= DWMTAGS)
+				continue;
+			if ((z = parsezones(&s, (Box){ 0, 0, 1, 1 }, 0, b, 0)) < 0 || s[strspn(s, " ")])
+				continue;
+			memcpy(zones[t], b, sizeof b);
+			cnt[t] = z;
+		}
 		g_strfreev(lines);
 		g_free(data);
 	}
 	g_free(path);
+	for (t = 0; t < DWMTAGS; t++) {
+		v[n++] = cnt[t];
+		for (z = 0; z < cnt[t]; z++) {
+			b[0] = zones[t][z];
+			v[n++] = x = lround(b[0].x * 10000);
+			v[n++] = y = lround(b[0].y * 10000);
+			v[n++] = lround((b[0].x + b[0].w) * 10000) - x;
+			v[n++] = lround((b[0].y + b[0].h) * 10000) - y;
+		}
+	}
+	XChangeProperty(dpy, root, XInternAtom(dpy, "_SXN_ZONES", False), XA_CARDINAL, 32, PropModeReplace,
+	                (unsigned char *)v, n);
 }
-
-static void
-savetrees(void)
-{
-	char *path = zonesfile(), *dir = g_path_get_dirname(path);
-	GString *g = g_string_new(NULL);
-	int t;
-
-	for (t = 0; t < DWMTAGS; t++)
-		if (trees[t])
-			g_string_append_printf(g, "%d %s\n", t, trees[t]);
-	g_mkdir_with_parents(dir, 0755);
-	g_file_set_contents(path, g->str, -1, NULL);
-	g_string_free(g, TRUE);
-	g_free(dir);
-	g_free(path);
-}
-
-/* dwm's layout, by its symbol. */
-static void
-readlayout(void)
-{
-	Atom type;
-	int format;
-	unsigned long n, after;
-	unsigned char *data = NULL;
-
-	ltsym[0] = 0;
-	if (XGetWindowProperty(dpy, root, a_layout, 0, 4, False, a_utf8, &type, &format, &n, &after, &data) == Success &&
-	    data)
-		snprintf(ltsym, sizeof ltsym, "%s", (char *)data);
-	if (data)
-		XFree(data);
-}
-
-/* Layout mode's state. */
-static int editing;
-static Box editbtn, canvas, hintbox;
-static double ck;                  /* the canvas's scale: canvas px per screen px */
-typedef struct { Box b; int preset, builtin; } Chip;   /* -1 where it isn't one */
-static Chip chips[32];
-static int nchips;
-static int hovereditbtn, hoverchip = -1, hoverzone = -1, hoverzbtn, hoverdiv = -1;
-static int pressedchip = -1, pressedzone = -1, pressedzbtn, pressededit, divdrag = -1;
-static Cursor arrowcursor, hcursor, vcursor;
-static int edithover(int x, int y);
-static Box dividerbox(int i, int grab);
-static Box zonebtnbox(int z, int which);
-static int zonebtns(int z);
 
 /* ------------------------------------------------------------------- layout */
 
@@ -980,6 +854,29 @@ byplace(const void *a, const void *b)
 	return (p->home.x + p->home.w / 2) < (q->home.x + q->home.w / 2) ? -1 : 1;
 }
 
+/* The place along the top tile i goes to: its own, or beside it while the
+ * one dragged takes a place between. */
+static int
+tileslot(int i)
+{
+	if (tiledrag < 0 || tiles[i].plus)
+		return i;
+	if (i == tiledrag)
+		return tileto;
+	if (tiledrag < i && i <= tileto)
+		return i - 1;
+	return tileto <= i && i < tiledrag ? i + 1 : i;
+}
+
+static void
+aimtiles(void)
+{
+	int i;
+
+	for (i = 0; i < ntiles; i++)
+		tiles[i].tx = tiles[tileslot(i)].b.x;
+}
+
 /* Workspaces along the top, the ones the bar shows (bar/config.h's
  * mintags): the first five always, and any other with windows, in view or
  * urgent, as dwm's _SXN_BAR_STATE has them. Then a "+" for the first one
@@ -989,8 +886,9 @@ layoutstrip(void)
 {
 	unsigned long n, used = 0;
 	long *state = wl ? NULL : cardinals(root, a_barstate, &n);
-	int i, plus = -1;
+	int i, k, plus = -1, nold = ntiles;
 	double total, x, room;
+	Tile old[MAXTAGS];
 
 	if (state && n >= 4)
 		used = (unsigned long)state[1] | (unsigned long)state[2] | (unsigned long)state[3];
@@ -1020,29 +918,38 @@ layoutstrip(void)
 	}
 	tileh = round(monh * tilefrac);
 	tilew = round(tileh * monw / monh);
+	memcpy(old, tiles, sizeof old);
 	ntiles = 0;
 	for (i = 0; i < ndesk && ntiles < MAXTAGS - 1; i++) {
 		if (i < count_ || (used & (1ul << i)))
-			tiles[ntiles++] = (Tile){ { 0 }, i, 0, i == count_ - 1 && count_ > mintags };
+			tiles[ntiles++] = (Tile){ .tag = i, .removable = i == count_ - 1 && count_ > mintags };
 		else if (plus < 0)
 			plus = i;
 	}
 	if (plus >= 0)
-		tiles[ntiles++] = (Tile){ { 0 }, plus, 1, 0 };
+		tiles[ntiles++] = (Tile){ .tag = plus, .plus = 1 };
 	total = ntiles * tilew + (ntiles - 1) * tilegap;
-	room = winw - 2 * margin - 2 * (editbtnw + tilegap);   /* the Edit layout button on the right */
+	room = winw - 2 * margin;
 	if (total > room) {   /* many in use: smaller, to fit */
 		tilew = floor((room - (ntiles - 1) * tilegap) / (double)ntiles);
 		tileh = round(tilew * monh / monw);
 		total = ntiles * tilew + (ntiles - 1) * tilegap;
 	}
 	x = round((winw - total) / 2);
-	for (i = 0; i < ntiles; i++, x += tilew + tilegap)
+	for (i = 0; i < ntiles; i++, x += tilew + tilegap) {
 		tiles[i].b = (Box){ x, stripmargin, tilew, tileh };
+		tiles[i].fx = tiles[i].nx = x;
+		tiles[i].fy = tiles[i].ny = stripmargin;
+		for (k = 0; k < nold; k++)   /* from where it was */
+			if (old[k].plus == tiles[i].plus && (tiles[i].plus || old[k].tag == tiles[i].tag)) {
+				tiles[i].fx = tiles[i].nx = old[k].nx;
+				tiles[i].fy = tiles[i].ny = old[k].ny;
+			}
+	}
+	if (tiledrag >= ntiles || tileto >= ntiles || (tiledrag >= 0 && tiles[tiledrag].plus))
+		tiledrag = -1;
+	aimtiles();
 	stripbottom = stripmargin + tileh + labelgap + labelsize + 4;
-	editbtn = (Box){ winw - margin - editbtnw, stripmargin + round((tileh - pillh) / 2), editbtnw, pillh };
-	if (wl)
-		editbtn = (Box){ -1, -1, 0, 0 }; /* layout mode is dwm's */
 }
 
 /* Minimized windows in a row along the bottom. */
@@ -1085,7 +992,7 @@ layoutwindows(void)
 	double bests = 0, s, rowh, sumh, sumw, y, x, aw, ah;
 
 	for (i = 0; i < nwins; i++)
-		if (!wins[i].hidden && (wins[i].desk == cur || wins[i].desk == -1))
+		if (!wins[i].hidden && (wins[i].desk == ws || wins[i].desk == -1))
 			idx[n++] = i;
 	nshown = n;
 	if (!n)
@@ -1156,150 +1063,6 @@ layoutwindows(void)
 	}
 }
 
-/* A zone's box on the canvas: where dwm puts it, gaps and all, scaled. */
-static Box
-zonepx(Box z)
-{
-	double g = zonegap * ck, ax = canvas.x + g, ay = canvas.y + g, aw = canvas.w - 2 * g, ah = canvas.h - 2 * g;
-	double x0 = ax + aw * z.x, x1 = ax + aw * (z.x + z.w), y0 = ay + ah * z.y, y1 = ay + ah * (z.y + z.h);
-
-	if (z.x > 1e-6)
-		x0 += g / 2;
-	if (z.x + z.w < 1 - 1e-6)
-		x1 -= g / 2;
-	if (z.y > 1e-6)
-		y0 += g / 2;
-	if (z.y + z.h < 1 - 1e-6)
-		y1 -= g / 2;
-	return (Box){ x0, y0, MAX(1, x1 - x0), MAX(1, y1 - y0) };
-}
-
-static int
-zoneat(double x, double y)
-{
-	int lv[MAXZONE], n = MIN(MAXZONE, leaves(&edit_, edit_.root, lv, 0)), k;
-
-	for (k = 0; k < n; k++)
-		if (inbox(zonepx(ebox[lv[k]]), x, y))
-			return lv[k];
-	return -1;
-}
-
-static int
-onworkspace(Win *w)
-{
-	return !w->hidden && (w->desk == cur || w->desk == -1);
-}
-
-/* The zone a window is in now: the one under its middle, where dwm has it. */
-static int
-inferzone(Win *w)
-{
-	int lv[MAXZONE], n = MIN(MAXZONE, leaves(&edit_, edit_.root, lv, 0)), k;
-	double cx = (w->home.x + w->home.w / 2) / winw, cy = (w->home.y + w->home.h / 2) / winh;
-
-	for (k = 0; k < n; k++) {
-		Box b = ebox[lv[k]];
-
-		if (cx >= b.x && cx < b.x + b.w && cy >= b.y && cy < b.y + b.h)
-			return lv[k];
-	}
-	return lv[0];
-}
-
-/* The workspace in view's tree, or the default for one never drawn. */
-static void
-loadedit(void)
-{
-	int i;
-
-	if (cur < 0 || cur >= DWMTAGS || !parsetree(&edit_, trees[cur]))
-		parsetree(&edit_, defaulttree);
-	edittag = cur;
-	treeboxes(&edit_, edit_.root, (Box){ 0, 0, 1, 1 }, ebox);
-	for (i = 0; i < nwins; i++)
-		wins[i].znode = -1;
-}
-
-/* Layout mode: the presets and dwm's layouts in a row under the workspaces,
- * then the screen's working area as a canvas with the zones on it, and each
- * window filling its zone (its share of it) as dwm will lay it out. */
-static void
-layoutedit(void)
-{
-	cairo_t *cr = cairo_create(bufsurf);
-	int i, j, m, cnt[MAXNODE] = { 0 }, at[MAXNODE] = { 0 }, tw, th;
-	double x, total = 0, top, bottom, aw, ah, s, g, p;
-	PangoLayout *l;
-	Box z;
-
-	if (edittag != cur)
-		loadedit();
-	nchips = 0;
-	for (i = 0; i < (int)LENGTH(presets) && nchips < 32; i++)
-		chips[nchips++] = (Chip){ { 0, 0, chipw, chiph }, i, -1 };
-	for (i = 0; i < (int)LENGTH(builtins) && nchips < 32; i++) {
-		l = text(cr, builtins[i].name, titlesize, PANGO_WEIGHT_NORMAL, 0);
-		pango_layout_get_pixel_size(l, &tw, &th);
-		g_object_unref(l);
-		chips[nchips++] = (Chip){ { 0, 0, tw + 2 * pillpad, chiph }, -1, i };
-	}
-	cairo_destroy(cr);
-	for (i = 0; i < nchips; i++)
-		total += chips[i].b.w + (i ? chipgap : 0);
-	total += 2 * chipgap;   /* between the presets and dwm's own */
-	x = round((winw - total) / 2);
-	for (i = 0; i < nchips; i++) {
-		if (i == (int)LENGTH(presets))
-			x += 2 * chipgap;
-		chips[i].b.x = x;
-		chips[i].b.y = stripbottom + toolgap;
-		x += chips[i].b.w + chipgap;
-	}
-
-	top = stripbottom + toolgap + chiph + 18;
-	bottom = winh - margin / 2.0 - labelsize - 14;
-	hintbox = (Box){ margin, bottom + 10, winw - 2 * margin, labelsize + 6 };
-	aw = winw - 2 * margin;
-	ah = bottom - top;
-	s = MIN(aw / winw, ah / winh);
-	canvas = (Box){ round((winw - winw * s) / 2), round(top + (ah - winh * s) / 2), round(winw * s), round(winh * s) };
-	ck = s;
-	treeboxes(&edit_, edit_.root, (Box){ 0, 0, 1, 1 }, ebox);
-
-	nshown = 0;
-	for (i = 0; i < nwins; i++) {
-		Win *w = &wins[i];
-
-		if (!onworkspace(w))
-			continue;
-		if (w->znode < 0 || w->znode >= MAXNODE || edit_.n[w->znode].kind != Leaf)
-			w->znode = inferzone(w);
-		cnt[w->znode]++;
-		nshown++;
-	}
-	g = zonegap * ck;
-	for (i = 0; i < nwins; i++) {
-		Win *w = &wins[i];
-
-		if (!onworkspace(w))
-			continue;
-		z = zonepx(ebox[w->znode]);
-		m = cnt[w->znode];
-		j = at[w->znode]++;
-		/* sharing as dwm does: side by side in a wide zone, stacked in a tall one */
-		if (z.w >= z.h) {
-			p = (z.w - g * (m - 1)) / m;
-			z = (Box){ z.x + j * (p + g), z.y, p, z.h };
-		} else {
-			p = (z.h - g * (m - 1)) / m;
-			z = (Box){ z.x, z.y + j * (p + g), z.w, p };
-		}
-		w->area = Shown;
-		w->to = (Box){ round(z.x), round(z.y), round(z.w), round(z.h) };
-	}
-}
-
 static void
 layout(void)
 {
@@ -1310,10 +1073,6 @@ layout(void)
 		wins[i].area = Off;
 	}
 	layoutstrip();
-	if (editing) {
-		layoutedit();
-		return;
-	}
 	mins = layoutminimized();
 	area_.x = margin;
 	area_.y = stripbottom + margin / 2.0;
@@ -1335,22 +1094,72 @@ animate(int ms, double target)
 	dirty = 1;
 }
 
+/* From where everything was last drawn; a window coming into view does so in
+ * its place, growing a little. */
+static void
+depart(void)
+{
+	int i;
+
+	for (i = 0; i < nwins; i++) {
+		Win *w = &wins[i];
+		Box b = w->to;
+
+		if (w->area == Shown && w->wasarea == Shown) {
+			w->from = w->now;
+			w->vis0 = w->vis;
+		} else if (w->area == Shown) {
+			w->from = w->now = (Box){ b.x + b.w * (1 - growfrom) / 2, b.y + b.h * (1 - growfrom) / 2,
+			                          b.w * growfrom, b.h * growfrom };
+			w->vis0 = w->vis = 0;
+		} else if (w->area != Off) {
+			w->from = w->to;
+		}
+	}
+}
+
 /* Everything moves from where it was last drawn to its new place. */
 static void
 relayout(void)
 {
+	layout();
+	depart();
+	animate(movems, sto);
+}
+
+/* The workspaces move along the top, and what was moving goes on. */
+static void
+slidetiles(void)
+{
 	int i;
 
-	layout();
-	for (i = 0; i < nwins; i++) {
-		Win *w = &wins[i];
-
-		if (w->area == Shown && w->wasarea == Shown)
-			w->from = w->now;
-		else if (w->area != Off)
-			w->from = w->to;
+	aimtiles();
+	for (i = 0; i < ntiles; i++) {
+		tiles[i].fx = tiles[i].nx;
+		tiles[i].fy = tiles[i].ny;
 	}
+	for (i = 0; i < nwins; i++)
+		wins[i].wasarea = wins[i].area;
+	depart();
 	animate(movems, sto);
+}
+
+/* Another workspace's windows in place of those shown, without going there:
+ * the desktop stays as it is until something is picked. */
+static void
+show(int tag)
+{
+	int i;
+
+	peekat = 0;
+	if (tag == ws)
+		return;
+	ws = tag;
+	relayout();
+	selected = -1;
+	for (i = nwins - 1; i >= 0 && selected < 0; i--)
+		if (wins[i].area == Shown)
+			selected = i;
 }
 
 static void
@@ -1360,11 +1169,18 @@ beginclose(void)
 
 	if (closing)
 		return;
+	if (ws != cur) {   /* back to the one in view, where nothing has changed */
+		ws = cur;
+		layout();
+		depart();
+	}
 	closing = 1;
 	dragging = 0;
 	pressed = -1;
+	tiledrag = -1;
 	for (i = 0; i < nwins; i++) {
 		wins[i].from = wins[i].now;
+		wins[i].vis0 = wins[i].vis;
 		if (wins[i].area == Shown)
 			wins[i].to = wins[i].home;
 	}
@@ -1485,13 +1301,16 @@ tilepic(Tile *t)
 	return *pic;
 }
 
+/* Tile i at b: ringed when it's the one shown (or what's dragged would go
+ * there), its number in the accent when it's the one in view. */
 static void
-drawtile(cairo_t *cr, Tile *t, int target)
+drawtile(cairo_t *cr, int i, Box b, int target)
 {
-	Box b = t->b;
+	Tile *t = &tiles[i];
 	PangoLayout *l;
 	char num[16];
-	int tw, th, on = t->tag == cur && !t->plus, hot = hovertile == t - tiles;
+	int tw, th, on = t->tag == ws && !t->plus, here = t->tag == cur && !t->plus;
+	int hot = hovertile == i && tiledrag < 0;
 
 	cairo_save(cr);
 	dv_roundrect(cr, b.x, b.y, b.w, b.h, tileradius);
@@ -1523,7 +1342,7 @@ drawtile(cairo_t *cr, Tile *t, int target)
 		cairo_set_line_width(cr, border);
 	} else {
 		dv_roundrect(cr, b.x - 0.5, b.y - 0.5, b.w + 1, b.h + 1, tileradius);
-		dv_rgba(cr, theme.fg, hot ? 0.5 : edgealpha);
+		dv_rgba(cr, here ? theme.accent : theme.fg, hot ? 0.5 : here ? 0.6 : edgealpha);
 		cairo_set_line_width(cr, 1);
 	}
 	cairo_stroke(cr);
@@ -1551,13 +1370,13 @@ drawtile(cairo_t *cr, Tile *t, int target)
 		cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
 	}
 	if (!t->plus) {
-		snprintf(num, sizeof num, "%d", t->tag + 1);
-		l = text(cr, num, labelsize, on ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL, 0);
+		snprintf(num, sizeof num, "%d", tiles[tileslot(i)].tag + 1);
+		l = text(cr, num, labelsize, on || here ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL, 0);
 		pango_layout_get_pixel_size(l, &tw, &th);
-		if (on)
+		if (here)
 			dv_rgba(cr, theme.accent, 1);
 		else
-			dv_rgba(cr, theme.fg, hot ? 0.9 : 0.55);
+			dv_rgba(cr, theme.fg, hot || on ? 0.9 : 0.55);
 		cairo_move_to(cr, b.x + (b.w - tw) / 2, b.y + b.h + labelgap);
 		pango_cairo_show_layout(cr, l);
 		g_object_unref(l);
@@ -1584,7 +1403,7 @@ drawchrome(cairo_t *cr, Win *w, int withclose)
 		pw = tw + 2 * pillpad;
 		px = round(b.x + (b.w - pw) / 2);
 		py = b.y + b.h + ringgap + pillgap;
-		if (py + pillh > winh - 4 || editing)   /* in Layout mode, inside: the hints are below */
+		if (py + pillh > winh - 4)
 			py = b.y + b.h - pillh - 10;
 		px = MAX(8, MIN(winw - pw - 8, px));
 		dv_roundrect(cr, px, py, pw, pillh, pillh / 2.0);
@@ -1621,228 +1440,6 @@ drawchrome(cairo_t *cr, Win *w, int withclose)
 	cairo_line_to(cr, cx - closesize * 0.17, cy + closesize * 0.17);
 	cairo_stroke(cr);
 	cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
-}
-
-/* A small layout icon: the frame and its splits, as on the presets. */
-static void
-drawminitree(cairo_t *cr, Tree *t, Box b, int filled)
-{
-	Box bx[MAXNODE];
-	int lv[MAXZONE], n = MIN(MAXZONE, leaves(t, t->root, lv, 0)), k;
-	double g = 2;
-
-	treeboxes(t, t->root, (Box){ 0, 0, 1, 1 }, bx);
-	for (k = 0; k < n; k++) {
-		Box z = bx[lv[k]];
-		double x0 = b.x + b.w * z.x + (z.x > 1e-6 ? g / 2 : 0), x1 = b.x + b.w * (z.x + z.w) - (z.x + z.w < 1 - 1e-6 ? g / 2 : 0);
-		double y0 = b.y + b.h * z.y + (z.y > 1e-6 ? g / 2 : 0), y1 = b.y + b.h * (z.y + z.h) - (z.y + z.h < 1 - 1e-6 ? g / 2 : 0);
-
-		dv_roundrect(cr, x0, y0, x1 - x0, y1 - y0, 2);
-		if (filled) {
-			cairo_fill(cr);
-		} else {
-			cairo_set_line_width(cr, 1);
-			cairo_stroke(cr);
-		}
-	}
-}
-
-static void
-drawpill(cairo_t *cr, Box b, int hot, int on)
-{
-	dv_roundrect(cr, b.x, b.y, b.w, b.h, MIN(b.h / 2.0, 10));
-	dv_rgba(cr, theme.bg, 0.94);
-	cairo_fill_preserve(cr);
-	if (on)
-		dv_rgba(cr, theme.accent, 0.16), cairo_fill_preserve(cr);
-	else if (hot)
-		dv_rgba(cr, theme.fg, hoveralpha), cairo_fill_preserve(cr);
-	if (on || hot)
-		dv_rgba(cr, theme.accent, on ? 1 : 0.7), cairo_set_line_width(cr, on ? border : 1);
-	else
-		dv_rgba(cr, theme.fg, edgealpha), cairo_set_line_width(cr, 1);
-	cairo_stroke(cr);
-}
-
-/* Edit layout beside the workspaces; Done while editing. */
-static void
-draweditbtn(cairo_t *cr)
-{
-	Box b = editbtn;
-
-	if (wl)
-		return; /* layout mode is dwm's */
-	PangoLayout *l;
-	Tree t;
-	int tw, th;
-	double ix;
-
-	drawpill(cr, b, hovereditbtn, editing);
-	parsetree(&t, "H600 L V500 L L");
-	l = text(cr, editing ? "Done" : "Edit layout", titlesize, PANGO_WEIGHT_NORMAL, 0);
-	pango_layout_get_pixel_size(l, &tw, &th);
-	ix = b.x + (b.w - (18 + 8 + tw)) / 2;
-	dv_rgba(cr, editing ? theme.accent : theme.fg, hovereditbtn || editing ? 1 : 0.8);
-	drawminitree(cr, &t, (Box){ ix, b.y + (b.h - 12) / 2, 18, 12 }, 0);
-	cairo_move_to(cr, ix + 26, b.y + (b.h - th) / 2.0);
-	pango_cairo_show_layout(cr, l);
-	g_object_unref(l);
-}
-
-/* Layout mode under the windows: the presets, the canvas and its zones. */
-static void
-drawedit(cairo_t *cr, double alpha, int dropzone)
-{
-	int i, lv[MAXZONE], n, k, tw, th, has[MAXNODE] = { 0 };
-	char *now = treestring(&edit_), num[8];
-	PangoLayout *l;
-	Tree t;
-
-	cairo_push_group(cr);
-	for (i = 0; i < nchips; i++) {
-		Chip *c = &chips[i];
-		int on, hot = hoverchip == i;
-
-		if (c->preset >= 0) {
-			on = !strcmp(ltsym, "[#]") && !strcmp(now, presets[c->preset].tree);
-			drawpill(cr, c->b, hot, on);
-			parsetree(&t, presets[c->preset].tree);
-			dv_rgba(cr, on ? theme.accent : theme.fg, on ? 0.9 : hot ? 0.75 : 0.5);
-			drawminitree(cr, &t, (Box){ c->b.x + 11, c->b.y + 8, c->b.w - 22, c->b.h - 16 }, 1);
-		} else {
-			on = !strcmp(ltsym, builtins[c->builtin].symbol);
-			drawpill(cr, c->b, hot, on);
-			l = text(cr, builtins[c->builtin].name, titlesize, on ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL, 0);
-			pango_layout_get_pixel_size(l, &tw, &th);
-			dv_rgba(cr, on ? theme.accent : theme.fg, on || hot ? 1 : 0.75);
-			cairo_move_to(cr, c->b.x + (c->b.w - tw) / 2, c->b.y + (c->b.h - th) / 2.0);
-			pango_cairo_show_layout(cr, l);
-			g_object_unref(l);
-		}
-	}
-	g_free(now);
-
-	/* the screen as it is, darkened */
-	cairo_save(cr);
-	dv_roundrect(cr, canvas.x, canvas.y, canvas.w, canvas.h, tileradius);
-	cairo_clip(cr);
-	drawwallpaper(cr, (Box){ canvas.x - (winx - monx) * ck, canvas.y - (winy - mony) * ck, monw * ck, monh * ck }, 1);
-	dv_rgba(cr, theme.bg, 0.55);
-	cairo_paint(cr);
-	cairo_restore(cr);
-	dv_roundrect(cr, canvas.x - 0.5, canvas.y - 0.5, canvas.w + 1, canvas.h + 1, tileradius);
-	dv_rgba(cr, theme.fg, edgealpha);
-	cairo_set_line_width(cr, 1);
-	cairo_stroke(cr);
-
-	for (i = 0; i < nwins; i++)
-		if (onworkspace(&wins[i]) && wins[i].znode >= 0)
-			has[wins[i].znode] = 1;
-	n = MIN(MAXZONE, leaves(&edit_, edit_.root, lv, 0));
-	for (k = 0; k < n; k++) {
-		Box b = zonepx(ebox[lv[k]]);
-		int hot = hoverzone == lv[k], drop = dropzone == lv[k];
-
-		dv_roundrect(cr, b.x, b.y, b.w, b.h, radius * 0.8);
-		dv_rgba(cr, drop ? theme.accent : theme.fg, drop ? 0.22 : hot ? 0.10 : 0.05);
-		cairo_fill_preserve(cr);
-		if (drop || hot)
-			dv_rgba(cr, theme.accent, drop ? 1 : 0.6), cairo_set_line_width(cr, drop ? border : 1);
-		else
-			dv_rgba(cr, theme.fg, 0.22), cairo_set_line_width(cr, 1);
-		cairo_set_dash(cr, (double[]){ 6, 4 }, has[lv[k]] ? 0 : 2, 0);
-		cairo_stroke(cr);
-		cairo_set_dash(cr, NULL, 0, 0);
-		if (!has[lv[k]]) {
-			snprintf(num, sizeof num, "%d", k + 1);
-			l = text(cr, num, MAX(14, MIN(40, (int)(MIN(b.w, b.h) / 3))), PANGO_WEIGHT_BOLD, 0);
-			pango_layout_get_pixel_size(l, &tw, &th);
-			dv_rgba(cr, theme.fg, 0.28);
-			cairo_move_to(cr, b.x + (b.w - tw) / 2, b.y + (b.h - th) / 2.0);
-			pango_cairo_show_layout(cr, l);
-			g_object_unref(l);
-		}
-	}
-	cairo_pop_group_to_source(cr);
-	cairo_paint_with_alpha(cr, alpha);
-}
-
-static void
-drawround(cairo_t *cr, Box b, int hot)
-{
-	cairo_new_path(cr);
-	cairo_arc(cr, b.x + b.w / 2, b.y + b.h / 2, b.w / 2, 0, 2 * M_PI);
-	dv_rgba(cr, theme.bg, 0.94);
-	cairo_fill_preserve(cr);
-	if (hot)
-		dv_rgba(cr, theme.accent, 1), cairo_set_line_width(cr, border);
-	else
-		dv_rgba(cr, theme.fg, 0.25), cairo_set_line_width(cr, 1);
-	cairo_stroke(cr);
-	dv_rgba(cr, theme.fg, hot ? 1 : 0.8);
-	cairo_set_line_width(cr, 1.5);
-}
-
-/* Over the windows: the hovered zone's buttons, the divider under the
- * pointer, and the keys. */
-static void
-drawzoneui(cairo_t *cr, double alpha)
-{
-	PangoLayout *l;
-	int tw, th, k, nb;
-	Box b;
-
-	cairo_push_group(cr);
-	if (divdrag >= 0 || hoverdiv >= 0) {
-		b = dividerbox(divdrag >= 0 ? divdrag : hoverdiv, 0);
-		dv_roundrect(cr, b.x, b.y, b.w, b.h, 1.5);
-		dv_rgba(cr, theme.accent, 1);
-		cairo_fill(cr);
-	}
-	if (hoverzone >= 0 && !dragging && divdrag < 0 && (nb = zonebtns(hoverzone))) {
-		for (k = 1; k <= nb; k++) {
-			double s;
-
-			b = zonebtnbox(hoverzone, k);
-			drawround(cr, b, hoverzbtn == k);
-			s = b.w * 0.2;
-			cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-			if (k == 3) {   /* remove */
-				cairo_move_to(cr, b.x + b.w / 2 - s * 0.8, b.y + b.h / 2 - s * 0.8);
-				cairo_line_to(cr, b.x + b.w / 2 + s * 0.8, b.y + b.h / 2 + s * 0.8);
-				cairo_move_to(cr, b.x + b.w / 2 + s * 0.8, b.y + b.h / 2 - s * 0.8);
-				cairo_line_to(cr, b.x + b.w / 2 - s * 0.8, b.y + b.h / 2 + s * 0.8);
-				cairo_stroke(cr);
-			} else {   /* a box split side by side, or stacked */
-				cairo_set_line_width(cr, 1.3);
-				cairo_rectangle(cr, b.x + b.w / 2 - s * 1.3, b.y + b.h / 2 - s, s * 2.6, s * 2);
-				if (k == 1) {
-					cairo_move_to(cr, b.x + b.w / 2, b.y + b.h / 2 - s);
-					cairo_line_to(cr, b.x + b.w / 2, b.y + b.h / 2 + s);
-				} else {
-					cairo_move_to(cr, b.x + b.w / 2 - s * 1.3, b.y + b.h / 2);
-					cairo_line_to(cr, b.x + b.w / 2 + s * 1.3, b.y + b.h / 2);
-				}
-				cairo_stroke(cr);
-			}
-			cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
-		}
-	}
-	l = text(cr, hoverchip >= 0 ? (chips[hoverchip].preset >= 0 ? presets[chips[hoverchip].preset].name
-	                                                           : builtins[chips[hoverchip].builtin].about)
-	                            : hoverzbtn == 1 ? "Split side by side  (S)"
-	                            : hoverzbtn == 2 ? "Split stacked  (V)"
-	                            : hoverzbtn == 3 ? "Remove this zone  (X)"
-	                            : "Drag windows into zones, or onto another to swap  ·  drag a divider to resize  ·  S split  ·  V stack  "
-	                              "·  X remove  ·  Shift + arrows move  ·  1–9 presets  ·  E done",
-	         labelsize, PANGO_WEIGHT_NORMAL, hintbox.w);
-	pango_layout_get_pixel_size(l, &tw, &th);
-	dv_rgba(cr, theme.fg, hoverchip >= 0 || hoverzbtn ? 0.9 : 0.5);
-	cairo_move_to(cr, hintbox.x + (hintbox.w - tw) / 2, hintbox.y);
-	pango_cairo_show_layout(cr, l);
-	g_object_unref(l);
-	cairo_pop_group_to_source(cr);
-	cairo_paint_with_alpha(cr, alpha);
 }
 
 static Box
@@ -1883,6 +1480,31 @@ tileat(double x, double y)
 	return -1;
 }
 
+/* Whether two windows shown can trade places: both placed by the same
+ * monitor's layout, and not one on the other, as monocle has them. (A window
+ * manager that doesn't tell who places them can't do it out of view.) */
+static int
+tradable(int i, int k)
+{
+	Win *a = &wins[i], *b = &wins[k];
+
+	return k != i && a->area == Shown && b->area == Shown && a->tiled && a->tiled == b->tiled &&
+	       a->desk == b->desk && (a->tiled > 0 || ws == cur) &&
+	       (a->home.x != b->home.x || a->home.y != b->home.y);
+}
+
+/* The window under (x, y) that i would trade places with, or -1. */
+static int
+tradeat(double x, double y, int i)
+{
+	int k;
+
+	for (k = nwins - 1; k >= 0; k--)
+		if (k != i && wins[k].area == Shown && inbox(wins[k].to, x, y))
+			return tradable(i, k) ? k : -1;
+	return -1;
+}
+
 static void
 draw(void)
 {
@@ -1915,16 +1537,17 @@ draw(void)
 		cairo_save(cr);
 		cairo_translate(cr, 0, -(1 - shown) * stripbottom);
 		cairo_push_group(cr);
-		for (i = 0; i < ntiles; i++)
-			drawtile(cr, &tiles[i], i == droptile && (tiles[i].plus || tiles[i].tag != wins[pressed].desk));
-		draweditbtn(cr);
+		for (i = 0; i < ntiles; i++) {
+			tiles[i].nx = tiles[i].fx + (tiles[i].tx - tiles[i].fx) * e;
+			tiles[i].ny = tiles[i].fy + (tiles[i].b.y - tiles[i].fy) * e;
+			if (i != tiledrag)
+				drawtile(cr, i, (Box){ tiles[i].nx, tiles[i].ny, tiles[i].b.w, tiles[i].b.h },
+				         i == droptile && (tiles[i].plus || tiles[i].tag != wins[pressed].desk));
+		}
 		cairo_pop_group_to_source(cr);
 		cairo_paint_with_alpha(cr, shown);
 		cairo_restore(cr);
 	}
-
-	if (editing && shown > 0.01)
-		drawedit(cr, shown, dragging && pressed >= 0 && droptile < 0 ? zoneat(mousex, mousey) : -1);
 
 	/* Minimized windows come up from the bottom, dimmed. */
 	for (i = 0; i < nwins; i++) {
@@ -1949,17 +1572,15 @@ draw(void)
 		if (w->area != Shown)
 			continue;
 		w->now = lerp(w->from, w->to, e);
+		w->vis = w->vis0 + (1 - w->vis0) * e;
 		if (i == front || (dragging && i == pressed))
 			continue;
-		drawwin(cr, w, w->now, 1);
+		drawwin(cr, w, w->now, w->vis);
 	}
 	if (front >= 0 && front < nwins && wins[front].area == Shown)
 		drawwin(cr, &wins[front], wins[front].now, 1);
 
-	if (editing && shown > 0.01)
-		drawzoneui(cr, shown);
-
-	if (!nshown && shown > 0.01 && !editing) {
+	if (!nshown && shown > 0.01) {
 		PangoLayout *l = text(cr, "No windows on this workspace", textsize, PANGO_WEIGHT_NORMAL, 0);
 		int tw, th;
 
@@ -1973,17 +1594,34 @@ draw(void)
 	/* The ring, title and close button, once everything has settled. */
 	deco = keyboard_ ? selected : hover;
 	if (!animating && !closing && !dragging && deco >= 0 && deco < nwins && wins[deco].area != Off)
-		drawchrome(cr, &wins[deco], wins[deco].area == Shown && !keyboard_ && !editing);
+		drawchrome(cr, &wins[deco], wins[deco].area == Shown && !keyboard_);
 
 	if (dragging && pressed >= 0 && pressed < nwins) {
 		Box b = dragbox(&wins[pressed]);
 
-		drawwin(cr, &wins[pressed], b, 1);
-		dv_roundrect(cr, b.x - ringgap, b.y - ringgap, b.w + 2 * ringgap, b.h + 2 * ringgap,
-		          radiusof(&wins[pressed], b) + ringgap);
+		/* over one it would trade places with, it lets that one show through,
+		 * and the mark is there instead */
+		w = &wins[pressed];
+		i = droptile < 0 ? tradeat(mousex, mousey, pressed) : -1;
+		drawwin(cr, w, b, i < 0 ? 1 : dragalpha);
+		if (i >= 0) {
+			w = &wins[i];
+			b = w->now;
+			dv_roundrect(cr, b.x, b.y, b.w, b.h, radiusof(w, b));
+			dv_rgba(cr, theme.accent, dropalpha);
+			cairo_fill(cr);
+		}
+		dv_roundrect(cr, b.x - ringgap, b.y - ringgap, b.w + 2 * ringgap, b.h + 2 * ringgap, radiusof(w, b) + ringgap);
 		dv_rgba(cr, theme.accent, 1);
 		cairo_set_line_width(cr, border);
 		cairo_stroke(cr);
+	}
+
+	/* a workspace being dragged, over everything, under the pointer */
+	if (tiledrag >= 0) {
+		tiles[tiledrag].nx = mousex - dragfx;
+		tiles[tiledrag].ny = mousey - dragfy;
+		drawtile(cr, tiledrag, (Box){ tiles[tiledrag].nx, tiles[tiledrag].ny, tilew, tileh }, 1);
 	}
 
 	cairo_destroy(cr);
@@ -2089,14 +1727,6 @@ finish(void)
 }
 
 static void
-go(int i)
-{
-	goto_ = wins[i].id;
-	front = i;
-	beginclose();
-}
-
-static void
 view(int tag)
 {
 	if (wl)
@@ -2109,7 +1739,31 @@ view(int tag)
 	closing = 1;
 	dragging = 0;
 	pressed = -1;
+	tiledrag = -1;
 	leaving = now();
+}
+
+/* To a window: those of the workspace in view fly back to their places with
+ * it on top; one on another is gone to as that workspace is. */
+static void
+go(int i)
+{
+	goto_ = wins[i].id;
+	front = i;
+	if (!wins[i].hidden && wins[i].desk >= 0 && wins[i].desk != cur)
+		view(wins[i].desk);
+	else
+		beginclose();
+}
+
+/* Away without picking a window: to the workspace shown. */
+static void
+gotoshown(void)
+{
+	if (ws != cur)
+		view(ws);
+	else
+		beginclose();
 }
 
 /* The fade's next step, and the end once it's done. */
@@ -2186,6 +1840,8 @@ removeworkspace(int tag)
 			message(root, a_current, tag - 1, CurrentTime, 0);
 		cur = tag - 1;
 	}
+	if (ws == tag)
+		ws = tag - 1;
 	hovertile = -1;
 	hovertileclose = 0;
 	setcount(tag);
@@ -2207,300 +1863,124 @@ move(int i, int tag)
 	relayout();
 }
 
-/* ------------------------------------------------------------- layout mode */
-
-static int
-zoneindex(int node)
-{
-	int lv[MAXZONE], n = MIN(MAXZONE, leaves(&edit_, edit_.root, lv, 0)), k;
-
-	for (k = 0; k < n; k++)
-		if (lv[k] == node)
-			return k;
-	return 0;
-}
-
-/* The tree as it is now becomes the workspace's: saved, given to dwm with
- * each window's zone, and dwm switched to its zones layout. */
+/* Two windows trade places; the overview follows when their new ones come
+ * back. */
 static void
-apply(void)
+swap(int i, int j)
 {
-	long z;
-	int i;
-
-	if (cur < 0 || cur >= DWMTAGS)
-		return;
-	g_free(trees[cur]);
-	trees[cur] = treestring(&edit_);
-	savetrees();
-	writezones();
-	for (i = 0; i < nwins; i++)
-		if (onworkspace(&wins[i]) && wins[i].znode >= 0) {
-			z = zoneindex(wins[i].znode);
-			XChangeProperty(dpy, wins[i].id, a_zone, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&z, 1);
-		}
-	if (strcmp(ltsym, "[#]"))
-		message(root, a_setlayout, zoneslayout, 0, 0);
-	XFlush(dpy);
-}
-
-/* Windows on screen, left to right and top to bottom, into the preset's
- * zones in order; any more share the largest, as dwm puts them. */
-static void
-pickpreset(int p)
-{
-	int order[MAXWIN], lv[MAXZONE], n = 0, z, k, i, big = 0;
-
-	if (!parsetree(&edit_, presets[p].tree))
-		return;
-	treeboxes(&edit_, edit_.root, (Box){ 0, 0, 1, 1 }, ebox);
-	z = MIN(MAXZONE, leaves(&edit_, edit_.root, lv, 0));
-	for (k = 1; k < z; k++)
-		if (ebox[lv[k]].w * ebox[lv[k]].h > ebox[lv[big]].w * ebox[lv[big]].h + 1e-9)
-			big = k;
-	for (i = 0; i < nwins; i++)
-		if (onworkspace(&wins[i]))
-			order[n++] = i;
-	qsort(order, n, sizeof *order, byplace);
-	for (i = 0; i < n; i++)
-		wins[order[i]].znode = lv[i < z ? i : big];
-	apply();
-	relayout();
-}
-
-static void
-pickbuiltin(int b)
-{
-	message(root, a_setlayout, builtins[b].index, 0, 0);
-	editing = 0;
-	relayout();
-}
-
-/* The zone the keys act on: under the pointer, else the selected window's. */
-static int
-keyzone(void)
-{
-	if (hoverzone >= 0)
-		return hoverzone;
-	if (selected >= 0 && selected < nwins && onworkspace(&wins[selected]))
-		return wins[selected].znode;
-	return -1;
-}
-
-/* A zone into two, side by side or stacked; its windows after the first go
- * to the new half. */
-static void
-splitzone(int z, int kind)
-{
-	int a, b, i, first = 1;
-
-	if (z < 0 || edit_.n[z].kind != Leaf || leaves(&edit_, edit_.root, NULL, 0) >= MAXZONE)
-		return;
-	if ((a = newnode(&edit_)) < 0)
-		return;
-	if ((b = newnode(&edit_)) < 0) {
-		edit_.n[a].kind = Free;
-		return;
-	}
-	edit_.n[a].parent = edit_.n[b].parent = z;
-	edit_.n[z].kind = kind;
-	edit_.n[z].r = 0.5;
-	edit_.n[z].a = a;
-	edit_.n[z].b = b;
-	for (i = 0; i < nwins; i++)
-		if (onworkspace(&wins[i]) && wins[i].znode == z) {
-			wins[i].znode = first ? a : b;
-			first = 0;
-		}
-	apply();
-	relayout();
-	edithover(mousex, mousey);
-}
-
-/* A zone away: the other half of its split takes the space, and its
- * windows go there. */
-static void
-removezone(int z)
-{
-	int p, s, i, to;
-	Node *pn;
-
-	if (z < 0 || edit_.n[z].kind != Leaf || (p = edit_.n[z].parent) < 0)
-		return;
-	pn = &edit_.n[p];
-	s = pn->a == z ? pn->b : pn->a;
-	*pn = (Node){ edit_.n[s].kind, edit_.n[s].a, edit_.n[s].b, pn->parent, edit_.n[s].r };
-	if (pn->kind != Leaf)
-		edit_.n[pn->a].parent = edit_.n[pn->b].parent = p;
-	edit_.n[s].kind = edit_.n[z].kind = Free;
-	to = firstleaf(&edit_, p);
-	for (i = 0; i < nwins; i++)
-		if (wins[i].znode == s)   /* the other half was a zone: it's p now */
-			wins[i].znode = p;
-		else if (wins[i].znode == z)
-			wins[i].znode = to;
-	apply();
-	relayout();
-	edithover(mousex, mousey);
-}
-
-static void
-movetozone(int i, int z)
-{
-	if (i < 0 || i >= nwins || z < 0 || wins[i].znode == z)
-		return;
-	wins[i].znode = z;
-	apply();
-	relayout();
-}
-
-/* Two windows trade zones. */
-static void
-swapzones(int i, int j)
-{
-	int z;
-
-	if (i < 0 || j < 0 || i == j || wins[i].znode < 0 || wins[j].znode < 0)
-		return;
-	z = wins[i].znode;
-	wins[i].znode = wins[j].znode;
-	wins[j].znode = z;
-	apply();
-	relayout();
-}
-
-/* The first window in zone z other than i, or -1. */
-static int
-zonewin(int z, int i)
-{
-	int k;
-
-	for (k = 0; k < nwins; k++)
-		if (k != i && onworkspace(&wins[k]) && wins[k].znode == z)
-			return k;
-	return -1;
-}
-
-/* The window under (x, y) on the workspace other than i, or -1. */
-static int
-otherwinat(double x, double y, int i)
-{
-	int k;
-
-	for (k = nwins - 1; k >= 0; k--)
-		if (k != i && wins[k].area == Shown && inbox(wins[k].to, x, y))
-			return k;
-	return -1;
-}
-
-/* The nearest zone that way from a window's. */
-static int
-zonetoward(int from, int dx, int dy)
-{
-	int lv[MAXZONE], n = MIN(MAXZONE, leaves(&edit_, edit_.root, lv, 0)), k, best = -1;
-	double cx = ebox[from].x + ebox[from].w / 2, cy = ebox[from].y + ebox[from].h / 2, x, y, d, bestd = 1e18;
-
-	for (k = 0; k < n; k++) {
-		if (lv[k] == from)
-			continue;
-		x = ebox[lv[k]].x + ebox[lv[k]].w / 2 - cx;
-		y = ebox[lv[k]].y + ebox[lv[k]].h / 2 - cy;
-		if ((dx && x * dx <= 1e-6) || (dy && y * dy <= 1e-6))
-			continue;
-		d = dx ? fabs(x) + 2 * fabs(y) : fabs(y) + 2 * fabs(x);
-		if (d < bestd) {
-			bestd = d;
-			best = lv[k];
-		}
-	}
-	return best;
-}
-
-/* The divider of split node i, on the canvas: its line and the box that
- * takes it. */
-static Box
-dividerbox(int i, int grab)
-{
-	Node *n = &edit_.n[i];
-	Box a = zonepx(ebox[n->a]), c = zonepx(ebox[n->b]);
-	double g = grab ? divgrab : 1.5;
-
-	if (n->kind == Across) {
-		double x = (a.x + a.w + c.x) / 2;
-
-		return (Box){ x - g, MIN(a.y, c.y), 2 * g, MAX(a.y + a.h, c.y + c.h) - MIN(a.y, c.y) };
+	if (wl) {
+		ask("swap %s %s", wins[i].tid, wins[j].tid);
+		refresh();
 	} else {
-		double y = (a.y + a.h + c.y) / 2;
-
-		return (Box){ MIN(a.x, c.x), y - g, MAX(a.x + a.w, c.x + c.w) - MIN(a.x, c.x), 2 * g };
+		message(root, a_swap, (long)wins[i].id, (long)wins[j].id, 0);
 	}
 }
 
+/* Where tag t is once the workspace at from is taken out and put in at to, as
+ * the window managers have it. */
 static int
-dividerat(double x, double y)
+movedtag(int t, int from, int to)
 {
+	if (t == from)
+		return to;
+	if (from < t && t <= to)
+		return t - 1;
+	return to <= t && t < from ? t + 1 : t;
+}
+
+/* The zones' file, a line per workspace, with the workspaces' new numbers. */
+static void
+movezones(int from, int to)
+{
+	char *path = g_build_filename(g_get_user_state_dir(), "scionux", "zones", NULL), *data = NULL, **lines, *sp;
+	GString *g = g_string_new(NULL);
+	int i, t;
+
+	if (g_file_get_contents(path, &data, NULL, NULL)) {
+		lines = g_strsplit(data, "\n", -1);
+		for (i = 0; lines[i]; i++) {
+			if ((sp = strchr(lines[i], ' ')) && sscanf(lines[i], "%d", &t) == 1 && t >= 0 && t < DWMTAGS)
+				g_string_append_printf(g, "%d%s\n", movedtag(t, from, to), sp);
+			else if (*lines[i])
+				g_string_append_printf(g, "%s\n", lines[i]);
+		}
+		g_file_set_contents(path, g->str, -1, NULL);
+		g_strfreev(lines);
+		g_free(data);
+		restorezones();
+	}
+	g_string_free(g, TRUE);
+	g_free(path);
+}
+
+/* A workspace to another place among them, its windows and all with it. It is
+ * moved here at once, as the window manager will tell. */
+static void
+moveworkspace(int from, int to)
+{
+	cairo_surface_t *pics[MAXTAGS];
+	unsigned long stale = 0;
 	int i;
 
-	for (i = 0; i < MAXNODE; i++)
-		if ((edit_.n[i].kind == Across || edit_.n[i].kind == Down) && inbox(dividerbox(i, 1), x, y))
-			return i;
-	return -1;
-}
-
-/* Dragging divider i to the pointer: its split's share, without animation. */
-static void
-dragdivider(int i, double x, double y)
-{
-	Node *n = &edit_.n[i];
-	Box b = ebox[i];
-	double g = zonegap * ck, aw = canvas.w - 2 * g, ah = canvas.h - 2 * g, r;
-	int k;
-
-	if (n->kind == Across)
-		r = (x - (canvas.x + g + aw * b.x)) / (aw * b.w);
-	else
-		r = (y - (canvas.y + g + ah * b.y)) / (ah * b.h);
-	n->r = MAX(minratio, MIN(1 - minratio, r));
-	layout();
-	for (k = 0; k < nwins; k++)
-		if (wins[k].area == Shown)
-			wins[k].from = wins[k].now = wins[k].to;
-	dirty = 1;
-}
-
-/* The split, stack and remove buttons on a zone's top left corner. */
-static Box
-zonebtnbox(int z, int which)
-{
-	Box b = zonepx(ebox[z]);
-
-	return (Box){ b.x + 10 + (which - 1) * (zonebtn + 6), b.y + 10, zonebtn, zonebtn };
-}
-
-static int
-zonebtns(int z)
-{
-	Box b = zonepx(ebox[z]);
-
-	if (b.w < 3 * zonebtn + 32 || b.h < zonebtn + 20)
-		return 0;
-	return edit_.n[z].parent >= 0 ? 3 : 2;   /* the only zone can't go */
-}
-
-static void
-setediting(int on)
-{
-	editing = on;
-	hoverzone = hoverdiv = hoverchip = -1;
-	hoverzbtn = 0;
-	divdrag = -1;
-	if (on)
-		edittag = -1;   /* read again: another workspace, or changed */
-	XDefineCursor(dpy, win, arrowcursor);
+	if (wl) {
+		ask("reorder %d %d", from, to);
+		refresh();
+	} else {
+		message(root, a_movews, from, to, 0);
+		movezones(from, to);
+	}
+	memcpy(pics, tilepics, sizeof pics);
+	for (i = 0; i < MAXTAGS; i++) {
+		tilepics[movedtag(i, from, to)] = pics[i];
+		if (tilestale & 1ul << i)
+			stale |= 1ul << movedtag(i, from, to);
+	}
+	tilestale = stale;
+	for (i = 0; i < nwins; i++)
+		if (wins[i].desk >= 0)
+			wins[i].desk = movedtag(wins[i].desk, from, to);
+	for (i = 0; i < ntiles; i++)
+		if (!tiles[i].plus)
+			tiles[i].tag = movedtag(tiles[i].tag, from, to);
+	cur = movedtag(cur, from, to);
+	ws = movedtag(ws, from, to);
 	relayout();
 }
 
 /* ---------------------------------------------------------------- the input */
+
+/* The place the workspace dragged would take: the nearest, or its own again
+ * once it's pulled well below them. */
+static void
+dragtile(void)
+{
+	double x = mousex - dragfx, d, best = 1e18;
+	int i, to = tiledrag;
+
+	if (mousey - dragfy < stripbottom + tileh / 2)
+		for (i = 0; i < ntiles; i++)
+			if (!tiles[i].plus && (d = fabs(tiles[i].b.x - x)) < best) {
+				best = d;
+				to = i;
+			}
+	if (to != tileto) {
+		tileto = to;
+		slidetiles();
+	}
+	dirty = 1;
+}
+
+static void
+droptile(void)
+{
+	int from = tiles[tiledrag].tag, to = tiles[tileto].tag;
+
+	tiledrag = -1;
+	if (from != to)
+		moveworkspace(from, to);
+	else
+		slidetiles();
+}
 
 static int
 winat(double x, double y)
@@ -2513,65 +1993,13 @@ winat(double x, double y)
 	return -1;
 }
 
-static int
-chipat(double x, double y)
-{
-	int i;
-
-	for (i = 0; editing && i < nchips; i++)
-		if (inbox(chips[i].b, x, y))
-			return i;
-	return -1;
-}
-
-static void
-setcursor(Cursor c)
-{
-	static Cursor last;
-
-	if (wl)
-		return; /* only layout mode changes it, which is dwm's */
-	if (c != last)
-		XDefineCursor(dpy, win, c);
-	last = c;
-}
-
-/* Layout mode's things under the pointer; whether any is. */
-static int
-edithover(int x, int y)
-{
-	int hc = -1, hz = -1, hb = 0, hd = -1, k;
-
-	if (editing && !inbox(editbtn, x, y) && (hc = chipat(x, y)) < 0) {
-		if ((hz = zoneat(x, y)) >= 0)
-			for (k = 1; k <= zonebtns(hz); k++)
-				if (inbox(zonebtnbox(hz, k), x, y))
-					hb = k;
-		if (!hb)
-			hd = dividerat(x, y);
-	}
-	if (hc != hoverchip || hz != hoverzone || hb != hoverzbtn || hd != hoverdiv) {
-		hoverchip = hc;
-		hoverzone = hz;
-		hoverzbtn = hb;
-		hoverdiv = hd;
-		dirty = 1;
-	}
-	setcursor(hd >= 0 ? (edit_.n[hd].kind == Across ? hcursor : vcursor) : arrowcursor);
-	return hc >= 0 || hb || hd >= 0;
-}
-
 static void
 pointer(int x, int y)
 {
-	int h, c = 0, t, tc, e, busy;
+	int h, c = 0, t, tc;
 
 	mousex = x;
 	mousey = y;
-	if (divdrag >= 0) {
-		dragdivider(divdrag, x, y);
-		return;
-	}
 	if (pressed >= 0 && !dragging && wins[pressed].area == Shown &&
 	    hypot(x - pressx, y - pressy) >= dragstart) {
 		dragging = 1;
@@ -2583,19 +2011,36 @@ pointer(int x, int y)
 		dirty = 1;
 		return;
 	}
-	e = inbox(editbtn, x, y);
-	busy = edithover(x, y) || e;
-	h = busy ? -1 : winat(x, y);
-	if (h >= 0 && wins[h].area == Shown && !editing && inbox(closebox(&wins[h]), x, y))
+	t = -3 - pressed;
+	if (pressed <= -3 && tiledrag < 0 && canmove && t < ntiles && !tiles[t].plus &&
+	    hypot(x - pressx, y - pressy) >= dragstart &&
+	    !(tiles[t].removable && inbox(tileclosebox(&tiles[t]), pressx, pressy))) {
+		tiledrag = tileto = t;
+		dragfx = pressx - tiles[t].b.x;
+		dragfy = pressy - tiles[t].b.y;
+		show(tiles[t].tag);
+	}
+	if (tiledrag >= 0) {
+		dragtile();
+		return;
+	}
+	h = winat(x, y);
+	if (h >= 0 && wins[h].area == Shown && inbox(closebox(&wins[h]), x, y))
 		c = 1;
-	t = h < 0 && !busy ? tileat(x, y) : -1;
+	t = h < 0 ? tileat(x, y) : -1;
 	tc = t >= 0 && tiles[t].removable && inbox(tileclosebox(&tiles[t]), x, y);
-	if (h != hover || c != hoverclose || t != hovertile || tc != hovertileclose || e != hovereditbtn || keyboard_) {
+	/* resting on a workspace shows it; crossing one on the way doesn't */
+	if (t < 0 || tiles[t].plus || tiles[t].tag == ws) {
+		peekat = 0;
+	} else if (!peekat || peektag != tiles[t].tag) {
+		peekat = now() + peekms * 1000;
+		peektag = tiles[t].tag;
+	}
+	if (h != hover || c != hoverclose || t != hovertile || tc != hovertileclose || keyboard_) {
 		hover = h;
 		hoverclose = c;
 		hovertile = t;
 		hovertileclose = tc;
-		hovereditbtn = e;
 		keyboard_ = 0;
 		dirty = 1;
 	}
@@ -2604,34 +2049,10 @@ pointer(int x, int y)
 static void
 press(int x, int y, unsigned int button)
 {
-	int i = winat(x, y), z, k;
+	int i = winat(x, y);
 
 	if (closing)
 		return;
-	if (button == Button1 && inbox(editbtn, x, y)) {
-		pressed = -2;
-		pressededit = 1;
-		return;
-	}
-	if (button == Button1 && editing) {
-		if ((pressedchip = chipat(x, y)) >= 0) {
-			pressed = -2;
-			return;
-		}
-		if ((z = zoneat(x, y)) >= 0)
-			for (k = 1; k <= zonebtns(z); k++)
-				if (inbox(zonebtnbox(z, k), x, y)) {
-					pressedzone = z;
-					pressedzbtn = k;
-					pressed = -2;
-					return;
-				}
-		if ((divdrag = dividerat(x, y)) >= 0) {
-			pressed = -2;
-			dirty = 1;
-			return;
-		}
-	}
 	if (button == Button1) {
 		pressed = i;
 		pressx = x;
@@ -2654,80 +2075,29 @@ release(int x, int y, unsigned int button)
 	if (button != Button1 || closing)
 		return;
 	pressed = -1;
-	if (pressededit) {
-		pressededit = 0;
-		if (inbox(editbtn, x, y))
-			setediting(!editing);
-		return;
-	}
-	if (divdrag >= 0) {
-		divdrag = -1;
-		apply();
-		edithover(x, y);
-		dirty = 1;
-		return;
-	}
-	if (pressedchip >= 0) {
-		t = pressedchip;
-		pressedchip = -1;
-		if (chipat(x, y) == t) {
-			if (chips[t].preset >= 0)
-				pickpreset(chips[t].preset);
-			else
-				pickbuiltin(chips[t].builtin);
-		}
-		return;
-	}
-	if (pressedzbtn) {
-		int z = pressedzone, b = pressedzbtn;
-
-		pressedzbtn = 0;
-		pressedzone = -1;
-		if (zoneat(x, y) == z && inbox(zonebtnbox(z, b), x, y)) {
-			if (b == 3)
-				removezone(z);
-			else
-				splitzone(z, b == 1 ? Across : Down);
-			edithover(x, y);
-		}
+	if (tiledrag >= 0) {
+		mousex = x;
+		mousey = y;
+		dragtile();
+		droptile();
 		return;
 	}
 	if (dragging) {
-		int z;
-
 		dragging = 0;
 		t = tileat(x, y);
 		if (t >= 0 && (tiles[t].plus || tiles[t].tag != wins[i].desk)) {
 			if (tiles[t].plus)
 				setcount(MAX(count_, tiles[t].tag + 1));   /* dropped on "+": a new one */
 			move(i, tiles[t].tag);
-		} else if (editing && t < 0 && (z = zoneat(x, y)) >= 0) {
-			Box b;
-			int o = otherwinat(x, y, i);
-
-			mousex = x;
-			mousey = y;
-			b = dragbox(&wins[i]);
-			if (o >= 0 && wins[o].znode >= 0 && wins[i].znode >= 0 && wins[o].znode != wins[i].znode) {
-				z = wins[o].znode;   /* onto a window: they trade places */
-				wins[o].znode = wins[i].znode;
-			}
-			wins[i].znode = z;
-			apply();
-			relayout();
-			wins[i].from = b;
-			edithover(x, y);
 		} else {
 			Box b;
-			int o = t < 0 ? otherwinat(x, y, i) : -1;
+			int o = t < 0 ? tradeat(x, y, i) : -1;
 
 			mousex = x;
 			mousey = y;
 			b = dragbox(&wins[i]);
-			/* onto another window here: dwm swaps them, and the overview
-			 * follows when their places come back */
-			if (o >= 0 && !editing && wins[o].desk == wins[i].desk && !wins[o].hidden && !wins[i].hidden)
-				message(root, a_swap, (long)wins[i].id, (long)wins[o].id, 0);
+			if (o >= 0)
+				swap(i, o);
 			relayout();
 			wins[i].from = b;
 		}
@@ -2737,11 +2107,7 @@ release(int x, int y, unsigned int button)
 	if (i >= 0) {
 		if (winat(x, y) != i)
 			return;
-		if (editing) {   /* picked for the keys; going there would end the editing */
-			selected = i;
-			keyboard_ = 0;
-			dirty = 1;
-		} else if (wins[i].area == Shown && inbox(closebox(&wins[i]), x, y))
+		if (wins[i].area == Shown && inbox(closebox(&wins[i]), x, y))
 			closewindow(i);
 		else
 			go(i);
@@ -2755,22 +2121,18 @@ release(int x, int y, unsigned int button)
 			/* "+" adds one and stays open, as macOS's does. */
 			setcount(MAX(count_, tiles[t].tag + 1));
 			relayout();
-		} else if (editing) {   /* that workspace's zones, staying open */
-			message(root, a_current, tiles[t].tag, CurrentTime, 0);
 		} else {
 			view(tiles[t].tag);
 		}
 	} else if (i == -2 && winat(x, y) < 0 && tileat(x, y) < 0) {
-		if (!editing)
-			beginclose();
-		else if (!inbox(canvas, x, y))
-			setediting(0);
+		gotoshown();
 	}
 }
 
-/* The nearest window that way from the one selected. */
+/* The arrows: to the nearest window that way from the one selected, or with
+ * trade, the one selected trades places with the nearest it can. */
 static void
-step(int dx, int dy)
+step(int dx, int dy, int trade)
 {
 	int i, best = -1;
 	double cx, cy, d, bestd = 1e18, x, y;
@@ -2787,7 +2149,7 @@ step(int dx, int dy)
 	cx = s->to.x + s->to.w / 2;
 	cy = s->to.y + s->to.h / 2;
 	for (i = 0; i < nwins; i++) {
-		if (i == selected || wins[i].area != Shown)
+		if (i == selected || wins[i].area != Shown || (trade && !tradable(selected, i)))
 			continue;
 		x = wins[i].to.x + wins[i].to.w / 2 - cx;
 		y = wins[i].to.y + wins[i].to.h / 2 - cy;
@@ -2799,7 +2161,9 @@ step(int dx, int dy)
 			best = i;
 		}
 	}
-	if (best >= 0)
+	if (best >= 0 && trade)
+		swap(selected, best);
+	else if (best >= 0)
 		selected = best;
 }
 
@@ -2820,72 +2184,64 @@ cycle(int by)
 	selected = order[(at + by + n) % n];
 }
 
+/* Ctrl and Left or Right: the workspace beside the one shown, or with move,
+ * the one shown to that one's place. */
+static void
+beside(int by, int move)
+{
+	int i, at = -1;
+
+	for (i = 0; i < ntiles; i++)
+		if (!tiles[i].plus && tiles[i].tag == ws)
+			at = i;
+	if (at < 0 || at + by < 0 || at + by >= ntiles || tiles[at + by].plus)
+		return;
+	if (!move)
+		show(tiles[at + by].tag);
+	else if (canmove)
+		moveworkspace(ws, tiles[at + by].tag);
+}
+
 static void
 keyact(KeySym ks, unsigned int state)
 {
 	if (closing)
 		return;
-	if (ks == XF86XK_LaunchA || ks == XK_F3 || (ks == XK_Escape && !editing)) {
+	if (tiledrag >= 0) {   /* Escape puts it back; the rest waits */
+		if (ks == XK_Escape) {
+			tiledrag = -1;
+			pressed = -1;
+			slidetiles();
+		}
+		return;
+	}
+	if (ks == XF86XK_LaunchA || ks == XK_F3 || ks == XK_Escape) {
 		beginclose();
 		return;
-	}
-	if (!editing && ks == XK_e && !wl) { /* layout mode is dwm's */
-		setediting(1);
-		return;
-	}
-	if (editing) {
-		int dx = 0, dy = 0, z;
-
-		switch (ks) {
-		case XK_Escape: case XK_e: case XK_Return: case XK_KP_Enter:
-			setediting(0);
-			return;
-		case XK_s: splitzone(keyzone(), Across); return;
-		case XK_v: splitzone(keyzone(), Down); return;
-		case XK_x: case XK_Delete: case XK_BackSpace: removezone(keyzone()); return;
-		case XK_Left: case XK_h: dx = -1; break;
-		case XK_Right: case XK_l: dx = 1; break;
-		case XK_Up: case XK_k: dy = -1; break;
-		case XK_Down: case XK_j: dy = 1; break;
-		}
-		if (ks >= XK_1 && ks <= XK_9) {
-			if ((int)(ks - XK_1) < (int)LENGTH(presets))
-				pickpreset(ks - XK_1);
-			return;
-		}
-		if ((dx || dy) && (state & ShiftMask) && selected >= 0 && selected < nwins &&
-		    onworkspace(&wins[selected]) && wins[selected].znode >= 0) {
-			if ((z = zonetoward(wins[selected].znode, dx, dy)) >= 0) {
-				int o = zonewin(z, selected);
-
-				if (o >= 0)
-					swapzones(selected, o);
-				else
-					movetozone(selected, z);
-			}
-			keyboard_ = 1;
-			dirty = 1;
-			return;
-		}
 	}
 	if (ks >= XK_1 && ks <= XK_9) {
 		if ((int)(ks - XK_1) < ndesk)
 			view(ks - XK_1);
 		return;
 	}
+	if (state & ControlMask) {
+		if (ks == XK_Left || ks == XK_h || ks == XK_Right || ks == XK_l)
+			beside(ks == XK_Left || ks == XK_h ? -1 : 1, state & ShiftMask);
+		return;
+	}
 	keyboard_ = 1;
 	switch (ks) {
-	case XK_Left: case XK_h: step(-1, 0); break;
-	case XK_Right: case XK_l: step(1, 0); break;
-	case XK_Up: case XK_k: step(0, -1); break;
-	case XK_Down: case XK_j: step(0, 1); break;
+	case XK_Left: case XK_h: step(-1, 0, state & ShiftMask); break;
+	case XK_Right: case XK_l: step(1, 0, state & ShiftMask); break;
+	case XK_Up: case XK_k: step(0, -1, state & ShiftMask); break;
+	case XK_Down: case XK_j: step(0, 1, state & ShiftMask); break;
 	case XK_Tab: cycle(state & ShiftMask ? -1 : 1); break;
 	case XK_ISO_Left_Tab: cycle(-1); break;
 	case XK_Return: case XK_KP_Enter: case XK_space:
 		if (selected >= 0 && wins[selected].area != Off)
 			go(selected);
 		else
-			beginclose();
+			gotoshown();
 		return;
 	case XK_Delete: case XK_BackSpace:
 		if (selected >= 0 && wins[selected].area == Shown)
@@ -2963,12 +2319,11 @@ event(XEvent *ev)
 			break;
 		if (ev->xproperty.window == root ? (ev->xproperty.atom == a_stacking || ev->xproperty.atom == a_current ||
 		                                    ev->xproperty.atom == a_barstate || ev->xproperty.atom == a_workspaces)
-		    : (ev->xproperty.atom == a_desktop || ev->xproperty.atom == a_state || ev->xproperty.atom == a_geometry)) {
-			reload();
-			relayout();
-		} else if (ev->xproperty.window == root && ev->xproperty.atom == a_layout) {
-			readlayout();
-			dirty = 1;
+		    : (ev->xproperty.atom == a_desktop || ev->xproperty.atom == a_state || ev->xproperty.atom == a_geometry ||
+		       ev->xproperty.atom == a_tiled)) {
+			lastchange = now();   /* dwm writes several one after another */
+			if (!changedat)
+				changedat = lastchange;
 		} else if (ev->xproperty.atom == a_name || ev->xproperty.atom == XA_WM_NAME) {
 			if ((i = find(ev->xproperty.window)) >= 0) {
 				free(wins[i].title);
@@ -2982,6 +2337,46 @@ event(XEvent *ev)
 			beginclose();   /* opened again: the key, the gesture or the dock */
 		break;
 	}
+}
+
+/* What is due now, and the ms until the next thing is; -1 when there's none. */
+static int
+tick(void)
+{
+	long long t = now(), due, next = -1;
+
+	if (leaving) {
+		leave();
+		return 16;
+	}
+	if (closing)
+		peekat = changedat = 0;
+	if (changedat) {
+		due = MIN(lastchange + 8000, changedat + 50000);
+		if (t >= due) {
+			changedat = 0;
+			reload();
+			relayout();
+		} else {
+			next = due;
+		}
+	}
+	if (peekat && t >= peekat)
+		show(peektag);
+	else if (peekat)
+		next = next < 0 ? peekat : MIN(next, peekat);
+	if (animating || dirty) {
+		due = lastdraw + 16000;
+		if (now() >= due) {
+			draw();
+			if (!animating && closing)
+				finish();
+			due = now() + 16000;
+		}
+		if (animating || dirty)
+			next = next < 0 ? due : MIN(next, due);
+	}
+	return next < 0 ? -1 : (int)MAX(0, (next - now() + 999) / 1000);
 }
 
 /* ------------------------------------------------------------------ Wayland */
@@ -3019,6 +2414,9 @@ winput(const DvWinput *e, void *data)
 		release((int)e->x, (int)e->y, e->button);
 		break;
 	case DV_WENTER:
+		pointer((int)e->x, (int)e->y);
+		peekat = 0;   /* it opened under the pointer, which hasn't moved */
+		break;
 	case DV_WMOTION:
 		pointer((int)e->x, (int)e->y);
 		break;
@@ -3076,10 +2474,13 @@ wmain(void)
 			break;
 	}
 	wloadmodel();
+	ws = cur;
+	canmove = 1;
 	layout();
 	for (i = 0; i < nwins; i++) {
 		wins[i].from = wins[i].area == Shown ? wins[i].home : wins[i].to;
 		wins[i].now = wins[i].from;
+		wins[i].vis0 = wins[i].vis = 1;
 	}
 	startcaptures();
 	/* the focused window, last in dwl's list, is the one selected */
@@ -3093,22 +2494,7 @@ wmain(void)
 	animate(openms, 1);
 
 	for (;;) {
-		timeout = -1;
-		if (leaving) {
-			leave();
-			timeout = 16;
-		} else if (animating || dirty) {
-			long long since = (now() - lastdraw) / 1000;
-
-			if (since >= 16) {
-				draw();
-				if (!animating && closing)
-					finish();
-				timeout = animating || dirty ? 16 : -1;
-			} else {
-				timeout = 16 - since;
-			}
-		}
+		timeout = tick();
 		pfd[0] = (struct pollfd){ runfd, POLLIN, 0 };
 		pfd[1] = (struct pollfd){ reqfd, POLLIN, 0 };
 		if (dv_wpoll(wl, pfd, 2, timeout) < 0)
@@ -3137,7 +2523,7 @@ main(int argc, char *argv[])
 	Atom sel, type, dialog;
 	Window owner;
 	struct pollfd pfd;
-	int n, i, timeout, composite, cerr;
+	int n, i, composite, cerr;
 	long *bar;
 	unsigned long nbar;
 
@@ -3147,7 +2533,7 @@ main(int argc, char *argv[])
 	}
 	if (getenv("WAYLAND_DISPLAY")) {
 		if (argc == 2)
-			return 0; /* the zones are dwm's */
+			return 0; /* dwl has no zones layout */
 		if (!(wl = dv_wopen())) {
 			fputs("sxn-mission: can't open the Wayland display\n", stderr);
 			return 1;
@@ -3160,16 +2546,9 @@ main(int argc, char *argv[])
 	}
 	screen = DefaultScreen(dpy);
 	root = RootWindow(dpy, screen);
-	a_zones = XInternAtom(dpy, "_SXN_ZONES", False);
-	a_zone = XInternAtom(dpy, "_SXN_ZONE", False);
-	a_setlayout = XInternAtom(dpy, "_SXN_SET_LAYOUT", False);
-	a_swap = XInternAtom(dpy, "_SXN_SWAP", False);
-	a_layout = XInternAtom(dpy, "_SXN_LAYOUT", False);
-	a_utf8 = XInternAtom(dpy, "UTF8_STRING", False);
-	loadtrees();
 	/* At login, before dwm: the zones as they were left, for dwm to read. */
 	if (argc == 2) {
-		writezones();
+		restorezones();
 		XCloseDisplay(dpy);
 		return 0;
 	}
@@ -3206,6 +2585,9 @@ main(int argc, char *argv[])
 	a_rootpmap = XInternAtom(dpy, "_XROOTPMAP_ID", False);
 	a_workspaces = XInternAtom(dpy, "_SXN_WORKSPACES", False);
 	a_opacity = XInternAtom(dpy, "_NET_WM_WINDOW_OPACITY", False);
+	a_swap = XInternAtom(dpy, "_SXN_SWAP", False);
+	a_tiled = XInternAtom(dpy, "_SXN_TILED", False);
+	a_movews = XInternAtom(dpy, "_SXN_MOVE_WORKSPACE", False);
 
 	sw = DisplayWidth(dpy, screen);
 	sh = DisplayHeight(dpy, screen);
@@ -3238,11 +2620,7 @@ main(int argc, char *argv[])
 	type = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
 	dialog = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DIALOG", False);
 	XChangeProperty(dpy, win, type, XA_ATOM, 32, PropModeReplace, (unsigned char *)&dialog, 1);
-	arrowcursor = XCreateFontCursor(dpy, XC_left_ptr);
-	hcursor = XCreateFontCursor(dpy, XC_sb_h_double_arrow);
-	vcursor = XCreateFontCursor(dpy, XC_sb_v_double_arrow);
-	XDefineCursor(dpy, win, arrowcursor);
-	readlayout();
+	XDefineCursor(dpy, win, XCreateFontCursor(dpy, XC_left_ptr));
 	XSetSelectionOwner(dpy, sel, win, CurrentTime);
 	XSelectInput(dpy, root, PropertyChangeMask);
 
@@ -3251,12 +2629,15 @@ main(int argc, char *argv[])
 	gc = XCreateGC(dpy, buf, 0, NULL);
 	loadwallpaper();
 	loadmodel();
+	ws = cur;
+	canmove = supported(a_movews);
 	layout();
 
 	/* It opens from the screen as it is: each window where it stands. */
 	for (i = 0; i < nwins; i++) {
 		wins[i].from = wins[i].area == Shown ? wins[i].home : wins[i].to;
 		wins[i].now = wins[i].from;
+		wins[i].vis0 = wins[i].vis = 1;
 		if (wins[i].id == (Window)cardinal(root, a_active, 0) && wins[i].area == Shown)
 			selected = i;
 	}
@@ -3276,22 +2657,6 @@ main(int argc, char *argv[])
 			XNextEvent(dpy, &ev);
 			event(&ev);
 		}
-		timeout = -1;
-		if (leaving) {
-			leave();
-			timeout = 16;
-		} else if (animating || dirty) {
-			long long since = (now() - lastdraw) / 1000;
-
-			if (since >= 16) {
-				draw();
-				if (!animating && closing)
-					finish();
-				timeout = animating ? 16 : -1;
-			} else {
-				timeout = 16 - since;
-			}
-		}
-		poll(&pfd, 1, timeout);
+		poll(&pfd, 1, tick());
 	}
 }

@@ -2,6 +2,7 @@
  * Everything Scionux adds lives in this file; dwm.c is upstream's, untouched. */
 
 #include <limits.h>
+#include <poll.h>
 #include <time.h>
 #include <X11/XF86keysym.h>
 
@@ -146,15 +147,16 @@ monoclegaps(Monitor *m)
 		place(c, m->wx + g, m->wy + g, m->ww - 2 * g, m->wh - 2 * g);
 }
 
-/* Zones: a layout drawn in Mission Control's Layout mode (sxn-mission).
- * Each tag has its own set of zones, boxes in ten-thousandths of the area
- * inside the gaps, which Mission Control writes to the root as _SXN_ZONES
- * (CARDINALs: for each of the nine tags, a count and then x, y, width and
- * height per zone) and saves for the next login. A window's _SXN_ZONE
- * (CARDINAL) says which zone it goes in. Windows without one fill the empty
- * zones in order, then share the largest; windows sharing a zone split it
- * along its longer side. A tag nobody drew uses a main area and two stacked. */
+/* Zones: each tag has its own set of zones, boxes in ten-thousandths of the
+ * area inside the gaps, read from the root's _SXN_ZONES (CARDINALs: for each
+ * of the nine tags, a count and then x, y, width and height per zone), which
+ * sxn-mission --restore writes at login from ~/.local/state/scionux/zones. A
+ * window's _SXN_ZONE (CARDINAL, set by "Rearranging" below) says which zone
+ * it goes in. Windows without one fill the empty zones in order, then share
+ * the largest; windows sharing a zone split it along its longer side. A tag
+ * with none of its own uses a main area and two stacked. */
 #define MAXZONES 16
+#define MAXZONED 256   /* windows given a zone */
 static long zonetab[LENGTH(tags)][1 + 4 * MAXZONES];
 static int zonesread;
 static Atom zonesatom, zoneatom;
@@ -211,16 +213,16 @@ clientzone(Client *c)
 	return z;
 }
 
-static void
-zones(Monitor *m)
+/* The zones of the workspace in view (a count, then x, y, width and height
+ * each), the one each tiled window goes in, in the list's order (want[], *n
+ * of them), and how many share each (cnt[]). */
+static const long *
+zoneplan(Monitor *m, int want[MAXZONED], int *n, int cnt[MAXZONES])
 {
 	static const long fallback[] = { 3, 0, 0, 6000, 10000, 6000, 0, 4000, 5000, 6000, 5000, 4000, 5000 };
-	int g = gaps ? gappx : 0, n = 0, nz, i, z, big = 0, cnt[MAXZONES] = { 0 }, at[MAXZONES] = { 0 };
-	int ax = m->wx + g, ay = m->wy + g, aw = m->ww - 2 * g, ah = m->wh - 2 * g;
-	int x0, y0, x1, y1, w, h, pw, ph;
-	int want[256];
+	int nz, i, z, big = 0;
 	unsigned int tag = 0, ts = m->tagset[m->seltags];
-	const long *tab, *r;
+	const long *tab;
 	Client *c;
 
 	if (!zonesread)
@@ -229,45 +231,68 @@ zones(Monitor *m)
 		tag++;
 	tab = zonetab[tag][0] ? zonetab[tag] : fallback;
 	nz = (int)tab[0];
+	memset(cnt, 0, MAXZONES * sizeof cnt[0]);
 	for (z = 1; z < nz; z++)
 		if (tab[1 + 4 * z + 2] * tab[1 + 4 * z + 3] > tab[1 + 4 * big + 2] * tab[1 + 4 * big + 3])
 			big = z;
-	for (c = nexttiled(m->clients); c && n < (int)LENGTH(want); c = nexttiled(c->next), n++) {
+	for (c = nexttiled(m->clients), *n = 0; c && *n < MAXZONED; c = nexttiled(c->next), (*n)++) {
 		z = (int)clientzone(c);
-		want[n] = z >= 0 && z < nz ? z : -1;
-		if (want[n] >= 0)
-			cnt[want[n]]++;
+		want[*n] = z >= 0 && z < nz ? z : -1;
+		if (want[*n] >= 0)
+			cnt[want[*n]]++;
 	}
-	for (i = 0; i < n; i++)
+	for (i = 0; i < *n; i++)
 		if (want[i] < 0) {
 			for (z = 0; z < nz && cnt[z]; z++);
 			want[i] = z < nz ? z : big;
 			cnt[want[i]]++;
 		}
+	return tab;
+}
+
+/* Zone z of tab on m's screen, half a gap off each side it shares. */
+static void
+zonebox(Monitor *m, const long *tab, int z, int b[4])
+{
+	const long *r = &tab[1 + 4 * z];
+	int g = gaps ? gappx : 0, ax = m->wx + g, ay = m->wy + g, aw = m->ww - 2 * g, ah = m->wh - 2 * g;
+	int x0, y0, x1, y1;
+
+	x0 = ax + (int)((long long)aw * r[0] / 10000);
+	x1 = ax + (int)((long long)aw * (r[0] + r[2]) / 10000);
+	y0 = ay + (int)((long long)ah * r[1] / 10000);
+	y1 = ay + (int)((long long)ah * (r[1] + r[3]) / 10000);
+	if (r[0] > 0)
+		x0 += (g + 1) / 2;
+	if (r[0] + r[2] < 10000)
+		x1 -= g / 2;
+	if (r[1] > 0)
+		y0 += (g + 1) / 2;
+	if (r[1] + r[3] < 10000)
+		y1 -= g / 2;
+	b[0] = x0;
+	b[1] = y0;
+	b[2] = MAX(1, x1 - x0);
+	b[3] = MAX(1, y1 - y0);
+}
+
+static void
+zones(Monitor *m)
+{
+	int g = gaps ? gappx : 0, n, i, z, cnt[MAXZONES], at[MAXZONES] = { 0 }, want[MAXZONED], b[4], pw, ph;
+	const long *tab = zoneplan(m, want, &n, cnt);
+	Client *c;
+
 	for (c = nexttiled(m->clients), i = 0; c && i < n; c = nexttiled(c->next), i++) {
 		z = want[i];
-		r = &tab[1 + 4 * z];
-		x0 = ax + (int)((long long)aw * r[0] / 10000);
-		x1 = ax + (int)((long long)aw * (r[0] + r[2]) / 10000);
-		y0 = ay + (int)((long long)ah * r[1] / 10000);
-		y1 = ay + (int)((long long)ah * (r[1] + r[3]) / 10000);
-		if (r[0] > 0)
-			x0 += (g + 1) / 2;
-		if (r[0] + r[2] < 10000)
-			x1 -= g / 2;
-		if (r[1] > 0)
-			y0 += (g + 1) / 2;
-		if (r[1] + r[3] < 10000)
-			y1 -= g / 2;
-		w = MAX(1, x1 - x0);
-		h = MAX(1, y1 - y0);
+		zonebox(m, tab, z, b);
 		/* sharing: side by side in a wide zone, stacked in a tall one */
-		if (w >= h) {
-			pw = (w - g * (cnt[z] - 1)) / cnt[z];
-			place(c, x0 + at[z] * (pw + g), y0, at[z] == cnt[z] - 1 ? x0 + w - (x0 + at[z] * (pw + g)) : pw, h);
+		if (b[2] >= b[3]) {
+			pw = (b[2] - g * (cnt[z] - 1)) / cnt[z];
+			place(c, b[0] + at[z] * (pw + g), b[1], at[z] == cnt[z] - 1 ? b[2] - at[z] * (pw + g) : pw, b[3]);
 		} else {
-			ph = (h - g * (cnt[z] - 1)) / cnt[z];
-			place(c, x0, y0 + at[z] * (ph + g), w, at[z] == cnt[z] - 1 ? y0 + h - (y0 + at[z] * (ph + g)) : ph);
+			ph = (b[3] - g * (cnt[z] - 1)) / cnt[z];
+			place(c, b[0], b[1] + at[z] * (ph + g), b[2], at[z] == cnt[z] - 1 ? b[3] - at[z] * (ph + g) : ph);
 		}
 		at[z]++;
 	}
@@ -337,13 +362,15 @@ static const float newcolw = 0.5f;   /* a new column's */
 static const int scrollms = 180;     /* a glide */
 static Window shown[MAXSTRIPS];   /* each monitor's focused window the view last moved to show, or that the pointer focused */
 #define revealed(m) shown[MIN((m)->num, MAXSTRIPS - 1)]
-static int scrollhold;    /* a drag sets a width: the view stays where the drag puts it, and nothing glides */
+static int scrollhold;    /* a drag holds the view: SizeHold while it sets a width (it stays where the drag puts it, and nothing glides), MoveHold while it carries a window (it only goes on at the screen's edges, see stripstep()) */
+enum { SizeHold = 1, MoveHold };
 static Window fresh[16];  /* windows just put on the strip: they appear where they go */
 static int nfresh;
 static struct { Window win; int x, y, w, h, rx, whole; } homes[128];   /* each window's box on the strip, off the screen or not; rx is x from the area's edge, whole that its column was whole in view */
 static int nhomes;
 
 static int lowesttag(unsigned int ts);
+static const Layout *layoutfor(int t);
 static void scrolling(Monitor *m);
 static int clientindex(Client *c);
 static void hidetitle(int i);
@@ -521,17 +548,26 @@ sethome(Window w, int x, int y, int wd, int ht, int rx, int whole)
 	homes[i].whole = whole;
 }
 
+/* The layout c's workspace has, in view or not. */
+static const Layout *
+layoutof(Client *c)
+{
+	return ISVISIBLE(c) ? c->mon->lt[c->mon->sellt] : layoutfor(lowesttag(c->tags));
+}
+
 /* For _SXN_CLIENT_GEOMETRY: where the strip puts c, past the screen's
- * edges too, so an overview keeps the columns' order. */
+ * edges too, so an overview keeps the columns' order; out of view, where it
+ * had it, while nothing else has moved it. */
 static void
 striphome(Client *c, long v[4])
 {
 	int i;
 
-	if (!isscroll(c->mon) || !ISVISIBLE(c) || c->isfloating)
+	if (layoutof(c)->arrange != scrolling || c->isfloating)
 		return;
 	for (i = 0; i < nhomes; i++)
-		if (homes[i].win == c->win) {
+		if (homes[i].win == c->win && (ISVISIBLE(c) || (homes[i].w == c->w && homes[i].h == c->h && homes[i].y == c->y
+		    && stripx(c->mon, homes[i].x, homes[i].y, WIDTH(c), HEIGHT(c)) == c->x))) {
 			v[0] = homes[i].x;
 			v[1] = homes[i].y;
 			v[2] = homes[i].w;
@@ -667,7 +703,7 @@ scrolling(Monitor *m)
 		}
 		revealed(m) = sel->win;
 	}
-	if (!scrollhold)
+	if (scrollhold != SizeHold)
 		s->off = total <= aw ? -(aw - total) / 2 : MAX(0, MIN(s->off, total - aw));
 	for (i = 0; i < s->ncol; i++) {
 		if (!cw[i])
@@ -700,20 +736,40 @@ scrolling(Monitor *m)
 			y += h + g;
 		}
 	}
-	stripapply(m, cs, from, to, n, !scrollhold);
+	stripapply(m, cs, from, to, n, scrollhold != SizeHold);
 }
 
 /* Mission Control's _SXN_SWAP: two windows trade places on the strip too. */
 static void
 stripswap(Client *a, Client *b)
 {
-	Strip *s = stripof(a->mon);
+	Strip *s = ISVISIBLE(a) ? stripof(a->mon) : &strips[MIN(a->mon->num, MAXSTRIPS - 1)][lowesttag(a->tags)];
 	int i, j, k, l;
 
 	if ((i = stripfind(s, a->win, &k)) < 0 || (j = stripfind(s, b->win, &l)) < 0)
 		return;
 	s->col[i].win[k] = b->win;
 	s->col[j].win[l] = a->win;
+}
+
+/* Two windows of a workspace out of view trade boxes at once: arrange() lays
+ * out only what's in view, and Mission Control shows the others too. It puts
+ * them back off the screen after. */
+static void
+swapboxes(Client *a, Client *b)
+{
+	int x = a->x, y = a->y, w = WIDTH(a), h = HEIGHT(a), i, j;
+	Window t;
+
+	resizeclient(a, b->x, b->y, WIDTH(b) - 2 * a->bw, HEIGHT(b) - 2 * a->bw);
+	resizeclient(b, x, y, w - 2 * b->bw, h - 2 * b->bw);
+	for (i = 0; i < nhomes && homes[i].win != a->win; i++);
+	for (j = 0; j < nhomes && homes[j].win != b->win; j++);
+	if (i < nhomes && j < nhomes) {
+		t = homes[i].win;
+		homes[i].win = homes[j].win;
+		homes[j].win = t;
+	}
 }
 
 /* After a change on the strip: the view shows the focused column again. */
@@ -730,7 +786,7 @@ static const Layout layouts[] = {
 	{ "[@]",      dwindle },     /* the default */
 	{ "[]=",      tilegaps },    /* dwm's main-and-stack */
 	{ "[M]",      monoclegaps },
-	{ "[#]",      zones },       /* drawn in Mission Control's Layout mode */
+	{ "[#]",      zones },       /* the ones in ~/.local/state/scionux/zones */
 	{ "[S]",      scrolling },   /* columns on a strip the screen scrolls along */
 	{ "><>",      NULL },        /* no layout function means floating behavior */
 };
@@ -1933,7 +1989,7 @@ dragcolumn(Client *c, int fromleft)
 		restack(m);
 	}
 	revealed(m) = c->win;
-	scrollhold = 1;
+	scrollhold = SizeHold;
 	do {
 		XMaskEvent(dpy, MOUSEMASK|ExposureMask|SubstructureRedirectMask, &ev);
 		switch (ev.type) {
@@ -2095,7 +2151,11 @@ dragmove(Client *c, int px, int py, Time *up)
 	return moved;
 }
 
-/* Super + left drag, in place of movemouse(): the bar follows. */
+static void dragtiled(Client *c, int px, int py);
+
+/* Super + left drag, in place of movemouse(): a floating window moves, its
+ * bar with it, and a tiled one goes to another place in the layout
+ * ("Rearranging" below). With Alt a tiled one is lifted out to float. */
 static void
 movewindow(const Arg *arg)
 {
@@ -2105,6 +2165,10 @@ movewindow(const Arg *arg)
 
 	if (!c || c->isfullscreen || !getrootptr(&px, &py))
 		return;
+	if (!floatlike(c) && !arg->i) {
+		dragtiled(c, px, py);
+		return;
+	}
 	restack(selmon);
 	dragmove(c, px, py, &up);
 }
@@ -2503,8 +2567,10 @@ cyclelayout(const Arg *arg)
 }
 
 /* The scrolling layout's keys (see "Scrolling" above). Outside it, Super +
- * the arrows walk the windows as before and Super + minus / equal size the
- * main area; the others do nothing. */
+ * the arrows walk the windows as before, with Shift they move the focused one
+ * (see "Rearranging" below), and Super + minus / equal size the main area;
+ * the others do nothing. */
+static void movetiled(int dx, int dy);
 
 /* The focused window's place on m's strip, or, with a floating window
  * focused, the place of the tiled one focused last. */
@@ -2608,7 +2674,7 @@ scrollend(const Arg *arg)
 }
 
 /* Super + Shift + Left / Right: the column changes places with the one
- * beside it. */
+ * beside it; in the other layouts the window does. */
 static void
 scrollmovecolumn(const Arg *arg)
 {
@@ -2617,6 +2683,10 @@ scrollmovecolumn(const Arg *arg)
 	Column t;
 	int i, r, j;
 
+	if (!isscroll(selmon)) {
+		movetiled(arg->i, 0);
+		return;
+	}
 	if (!stripready(selmon, &s, &c, &i, &r) || (j = nextcol(selmon, s, i, arg->i)) < 0)
 		return;
 	t = s->col[i];
@@ -2629,7 +2699,7 @@ scrollmovecolumn(const Arg *arg)
 }
 
 /* Super + Shift + Up / Down: the window changes places with the one above
- * or below it in its column. */
+ * or below it, here in its column. */
 static void
 scrollmoverow(const Arg *arg)
 {
@@ -2637,6 +2707,10 @@ scrollmoverow(const Arg *arg)
 	Client *c, *to;
 	int i, r, k;
 
+	if (!isscroll(selmon)) {
+		movetiled(0, arg->i);
+		return;
+	}
 	if (!stripready(selmon, &s, &c, &i, &r))
 		return;
 	for (k = r + arg->i; k >= 0 && k < s->col[i].n; k += arg->i)
@@ -2762,6 +2836,466 @@ scrollwheel(const Arg *arg)
 	scrollcolumn(arg);
 }
 
+/* Rearranging: tiled windows take another place in the layout, by the keys or
+ * the pointer.
+ *
+ * Super + Shift + an arrow: the focused window trades places with the one
+ * beside it on that side, the nearest, then the one sharing more of that
+ * side, then the first; in zones an empty zone there takes it. (In scrolling
+ * the arrows move the column, or the window in it.)
+ *
+ * Super + left drag: the window stays where it is while a mark shows the
+ * place it would take, and letting go puts it there. Over another window
+ * the two trade places; an empty zone takes it. In scrolling, where places
+ * aren't fixed, it goes beside the window under the pointer: a column of its
+ * own left or right of it from its outer quarters, else above or below it in
+ * its column; held at the screen's left or right edge, the strip goes on. On
+ * another monitor it joins the windows there, before the one under the
+ * pointer. Over its own place nothing changes, which is how to call it off.
+ * Every point belongs to the nearest place, so the gaps are no dead ground. */
+static const int edgescroll = 24;   /* px at the screen's sides where the strip goes on */
+static const int edgems = 400;      /* how long a window is held there for each column */
+
+enum { DropNone, DropSwap, DropZone, DropBefore, DropLeft, DropRight, DropAbove, DropBelow, DropMon };
+typedef struct {
+	int how;
+	Monitor *m;
+	Client *c;      /* the window it goes by */
+	int zone;
+	int b[4];       /* the place, for the mark: x, y, width, height */
+} Drop;
+
+static void swapclients(Client *a, Client *b);
+
+static void
+clientbox(Client *c, int b[4])
+{
+	b[0] = c->x;
+	b[1] = c->y;
+	b[2] = WIDTH(c);
+	b[3] = HEIGHT(c);
+}
+
+static void
+setzone(Client *c, long z)
+{
+	zoneatoms();
+	XChangeProperty(dpy, c->win, zoneatom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&z, 1);
+}
+
+/* Every tiled window keeps the zone it's in now, so one moving to an empty
+ * zone doesn't let the others move up into the one it leaves. */
+static void
+pinzones(Monitor *m)
+{
+	int want[MAXZONED], cnt[MAXZONES], n, i;
+	Client *c;
+
+	zoneplan(m, want, &n, cnt);
+	for (c = nexttiled(m->clients), i = 0; c && i < n; c = nexttiled(c->next), i++)
+		setzone(c, want[i]);
+}
+
+/* Whether b lies on that side of a, and is a better pick than best[] (how far,
+ * how much of the side it shares, how far along it), which it then becomes.
+ * A few px of difference are the layouts' rounding. */
+static int
+beside(const int a[4], const int b[4], int dx, int dy, int best[3])
+{
+	const int k = dx ? 0 : 1, o = 1 - k, near = 4;
+	int gap, over;
+
+	gap = dx + dy > 0 ? b[k] - (a[k] + a[k + 2]) : a[k] - (b[k] + b[k + 2]);
+	over = MIN(a[o] + a[o + 2], b[o] + b[o + 2]) - MAX(a[o], b[o]);
+	if (gap < -near || over <= near)
+		return 0;
+	if (best[1] && (gap > best[0] + near || (gap >= best[0] - near
+	    && (over < best[1] - near || (over <= best[1] + near && b[o] >= best[2])))))
+		return 0;
+	best[0] = gap;
+	best[1] = over;
+	best[2] = b[o];
+	return 1;
+}
+
+/* Super + Shift + the arrows, outside scrolling. */
+static void
+movetiled(int dx, int dy)
+{
+	Monitor *m = selmon;
+	Client *c = m->sel, *t, *to = NULL;
+	int a[4], b[4], best[3] = { 0 }, want[MAXZONED], cnt[MAXZONES], n, z, zone = -1;
+	const long *tab;
+
+	if (!c || floatlike(c) || c->isfullscreen)
+		return;
+	clientbox(c, a);
+	for (t = nexttiled(m->clients); t; t = nexttiled(t->next)) {
+		clientbox(t, b);
+		if (t != c && beside(a, b, dx, dy, best))
+			to = t;
+	}
+	if (m->lt[m->sellt]->arrange == zones) {
+		tab = zoneplan(m, want, &n, cnt);
+		for (z = 0; z < (int)tab[0]; z++) {
+			zonebox(m, tab, z, b);
+			if (!cnt[z] && beside(a, b, dx, dy, best))
+				zone = z;
+		}
+	}
+	if (zone >= 0) {
+		pinzones(m);
+		setzone(c, zone);
+		arrange(m);
+	} else if (to) {
+		swapclients(c, to);
+	}
+}
+
+/* How far (x, y) is from b, squared; 0 inside it. */
+static int
+boxdist(int x, int y, const int b[4])
+{
+	int dx = MAX(0, MAX(b[0] - x, x - (b[0] + b[2] - 1)));
+	int dy = MAX(0, MAX(b[1] - y, y - (b[1] + b[3] - 1)));
+
+	return dx * dx + dy * dy;
+}
+
+/* The scrolling layout's part of dropat(): where by d->c, the window the
+ * pointer is on or nearest to. */
+static void
+dropstrip(Client *c, int x, int y, Drop *d)
+{
+	Monitor *m = d->m;
+	Strip *s = stripof(m);
+	Client *t = d->c;
+	int g = gaps ? gappx : 0, i, j, r = 0, k = 0, alone, side, tb[4];
+
+	clientbox(t, tb);
+	side = x < tb[0] + tb[2] / 4 ? DropLeft : x >= tb[0] + tb[2] - tb[2] / 4 ? DropRight : 0;
+	i = stripfind(s, c->win, &r);   /* -1 when it comes from another monitor */
+	if ((j = stripfind(s, t->win, &k)) < 0)
+		return;
+	alone = i >= 0 && coltiled(m, &s->col[i]) < 2;
+	if (t == c && (alone || !side))
+		return;
+	if (!side && i != j && s->col[j].n == MAXROWS)
+		side = x < tb[0] + tb[2] / 2 ? DropLeft : DropRight;
+	if (side) {   /* where it stands already? */
+		if (alone && j == nextcol(m, s, i, side == DropLeft ? +1 : -1))
+			return;
+		d->how = side;
+		d->b[0] = side == DropLeft ? tb[0] : tb[0] + tb[2] - tb[2] / 4;
+		d->b[1] = m->wy + g;
+		d->b[2] = tb[2] / 4;
+		d->b[3] = m->wh - 2 * g;
+	} else {
+		side = y < tb[1] + tb[3] / 2 ? DropAbove : DropBelow;
+		if (i == j && k == r + (side == DropAbove ? 1 : -1))
+			return;
+		d->how = side;
+		d->b[0] = tb[0];
+		d->b[1] = side == DropAbove ? tb[1] : tb[1] + tb[3] - tb[3] / 2;
+		d->b[2] = tb[2];
+		d->b[3] = tb[3] / 2;
+	}
+}
+
+/* Where c would go, let go at (x, y). */
+static void
+dropat(Client *c, int x, int y, Drop *d)
+{
+	Monitor *m = recttomon(x, y, 1, 1);
+	int g = gaps ? gappx : 0, best = INT_MAX, k, b[4], want[MAXZONED], cnt[MAXZONES], n, z;
+	const long *tab;
+	Client *t;
+
+	memset(d, 0, sizeof *d);
+	d->m = m;
+	clientbox(c, d->b);
+	if (!m->lt[m->sellt]->arrange) {   /* another monitor, floating: in its middle */
+		d->how = DropMon;
+		d->b[2] = MIN(d->b[2], m->ww - 2 * g);
+		d->b[3] = MIN(d->b[3], m->wh - 2 * g);
+		d->b[0] = m->wx + (m->ww - d->b[2]) / 2;
+		d->b[1] = m->wy + (m->wh - d->b[3]) / 2;
+		return;
+	}
+	if (m == c->mon && INTERSECT(c->x, c->y, WIDTH(c), HEIGHT(c), m) > 0) {   /* first: in monocle they all lie here */
+		d->c = c;
+		best = boxdist(x, y, d->b);
+	}
+	for (t = nexttiled(m->clients); t; t = nexttiled(t->next)) {
+		clientbox(t, b);
+		if (t != c && INTERSECT(b[0], b[1], b[2], b[3], m) > 0 && (k = boxdist(x, y, b)) < best) {
+			best = k;
+			d->c = t;
+		}
+	}
+	if (m->lt[m->sellt]->arrange == zones) {
+		tab = zoneplan(m, want, &n, cnt);
+		for (z = 0; z < (int)tab[0]; z++) {
+			zonebox(m, tab, z, b);
+			if (!cnt[z] && (k = boxdist(x, y, b)) < best) {
+				best = k;
+				d->how = DropZone;
+				d->zone = z;
+				memcpy(d->b, b, sizeof b);
+			}
+		}
+		if (d->how == DropZone)
+			return;
+	}
+	if (!d->c) {   /* another monitor with nothing on it: all of it */
+		d->how = m == c->mon ? DropNone : DropMon;
+		d->b[0] = m->wx + g;
+		d->b[1] = m->wy + g;
+		d->b[2] = m->ww - 2 * g;
+		d->b[3] = m->wh - 2 * g;
+	} else if (isscroll(m)) {
+		dropstrip(c, x, y, d);
+	} else if (d->c != c) {
+		d->how = m == c->mon ? DropSwap : DropBefore;
+		clientbox(d->c, d->b);
+	}
+}
+
+/* c to its place by t on the strip, t staying where it is in view. */
+static void
+stripput(Monitor *m, Client *c, Client *t, int how)
+{
+	Strip *s = stripof(m);
+	Column was, *col;
+	int g = gaps ? gappx : 0, aw = m->ww - 2 * g, i, j, r, k = 0, l, rx = 0;
+
+	if ((i = stripfind(s, c->win, &r)) < 0 || stripfind(s, t->win, NULL) < 0)
+		return;
+	for (l = 0; l < nhomes; l++)
+		if (homes[l].win == t->win)
+			rx = homes[l].rx;
+	was = s->col[i];
+	stripremove(s, i, r);
+	j = t == c ? i : stripfind(s, t->win, &k);   /* t is c only in a shared column, which stays */
+	col = &s->col[j];
+	if (how == DropLeft || how == DropRight) {
+		if (t != c)
+			rx += how == DropRight ? colpx(col->w, aw, g) + g : -colpx(was.w, aw, g) - g;
+		j += how == DropRight;
+		if (stripinsert(s, j, c->win, was.n > 1 && was.wasw > 0 ? was.wasw : was.w) && was.n == 1)
+			s->col[j].wasw = was.wasw;
+	} else {
+		k += how == DropBelow;
+		memmove(&col->win[k + 1], &col->win[k], (col->n - k) * sizeof col->win[0]);
+		col->win[k] = c->win;
+		col->n++;
+	}
+	for (l = 0; l < nhomes; l++)   /* what scrolling() holds the view by */
+		if (homes[l].win == c->win) {
+			homes[l].rx = rx;
+			homes[l].whole = 0;
+		}
+}
+
+static void
+dropin(Client *c, Drop *d)
+{
+	Monitor *m = d->m;
+	Client **p;
+	int sends = m != c->mon;
+
+	if (d->how == DropNone)
+		return;
+	if (m->lt[m->sellt]->arrange == zones && d->how != DropSwap)
+		pinzones(m);
+	if (sends) {
+		sendmon(c, m);
+		unfocus(selmon->sel, 0);
+		selmon = m;
+	}
+	switch (d->how) {
+	case DropSwap:
+		swapclients(c, d->c);
+		break;
+	case DropBefore:
+		detach(c);
+		for (p = &m->clients; *p && *p != d->c; p = &(*p)->next);
+		c->next = *p;
+		*p = c;
+		if (m->lt[m->sellt]->arrange == zones)   /* a share of its zone */
+			setzone(c, clientzone(d->c));
+		break;
+	case DropZone:
+		setzone(c, d->zone);
+		break;
+	case DropMon:
+		if (floatlike(c))
+			resize(c, d->b[0], d->b[1], d->b[2] - 2 * c->bw, d->b[3] - 2 * c->bw, 0);
+		break;
+	default:
+		stripput(m, c, d->c, d->how);
+		break;
+	}
+	focus(c);
+	revealed(m) = 0;
+	arrange(m);
+}
+
+/* The mark over the place: see-through in the accent while a compositor runs
+ * (picom rounds it as it does the windows), else an outline of four strips.
+ * NULL takes it away. */
+static void
+drophint(const Drop *d)
+{
+	static Window win[4];
+	static int n;
+	static Colormap cmap;
+	static XVisualInfo vi;
+	const int line = 2, edge = 4;
+	XSetWindowAttributes wa = { .override_redirect = True };
+	XClassHint ch = { "sxn-drophint", "sxn-drophint" };
+	const int *b;
+	char cm[32];
+	double a[3];
+	int i;
+
+	if (!d) {
+		while (n)
+			XDestroyWindow(dpy, win[--n]);
+		return;
+	}
+	b = d->b;
+	if (!n) {
+		snprintf(cm, sizeof cm, "_NET_WM_CM_S%d", screen);
+		if (XGetSelectionOwner(dpy, XInternAtom(dpy, cm, False)) != None
+		    && (cmap || XMatchVisualInfo(dpy, screen, 32, TrueColor, &vi))) {
+			if (!cmap)
+				cmap = XCreateColormap(dpy, root, vi.visual, AllocNone);
+			hexrgb(selborder, a);
+#define SEETHROUGH(o) ((unsigned long)((o) * 255) << 24 | (unsigned long)(a[0] * (o) * 255) << 16 \
+                       | (unsigned long)(a[1] * (o) * 255) << 8 | (unsigned long)(a[2] * (o) * 255))
+			wa.colormap = cmap;
+			wa.background_pixel = SEETHROUGH(0.22);
+			wa.border_pixel = SEETHROUGH(0.9);
+#undef SEETHROUGH
+			win[n++] = XCreateWindow(dpy, root, b[0], b[1], MAX(1, b[2] - 2 * line), MAX(1, b[3] - 2 * line), line,
+				32, InputOutput, vi.visual, CWOverrideRedirect|CWBackPixel|CWBorderPixel|CWColormap, &wa);
+		} else {
+			wa.background_pixel = scheme[SchemeSel][ColBorder].pixel;
+			while (n < 4)
+				win[n++] = XCreateWindow(dpy, root, 0, 0, 1, 1, 0, CopyFromParent, InputOutput,
+					CopyFromParent, CWOverrideRedirect|CWBackPixel, &wa);
+		}
+		for (i = 0; i < n; i++)
+			XSetClassHint(dpy, win[i], &ch);
+	}
+	if (n == 1) {
+		XMoveResizeWindow(dpy, win[0], b[0], b[1], MAX(1, b[2] - 2 * line), MAX(1, b[3] - 2 * line));
+	} else {
+		XMoveResizeWindow(dpy, win[0], b[0], b[1], b[2], edge);
+		XMoveResizeWindow(dpy, win[1], b[0], b[1] + b[3] - edge, b[2], edge);
+		XMoveResizeWindow(dpy, win[2], b[0], b[1], edge, b[3]);
+		XMoveResizeWindow(dpy, win[3], b[0] + b[2] - edge, b[1], edge, b[3]);
+	}
+	for (i = 0; i < n; i++)
+		XMapRaised(dpy, win[i]);
+}
+
+/* The strip goes on by what shows the next column that way whole; 0 at its
+ * end. */
+static int
+stripstep(Monitor *m, int dir)
+{
+	int g = gaps ? gappx : 0, i, past, by = 0;
+	Client *c;
+
+	for (i = 0; i < nhomes; i++) {
+		if (!(c = stripclient(m, homes[i].win)) || c->isfloating || stripfind(stripof(m), c->win, NULL) < 0)
+			continue;
+		past = dir < 0 ? -homes[i].rx : homes[i].rx + homes[i].w + 2 * c->bw - (m->ww - 2 * g);
+		if (past > 0 && (!by || past < by))
+			by = past;
+	}
+	if (!by)
+		return 0;
+	stripof(m)->off += dir * by;
+	arrange(m);
+	return 1;
+}
+
+/* The next event of mask, waiting until due at most (msnow(); 0 for ever);
+ * 0 when none came. */
+static int
+eventby(long mask, XEvent *ev, long due)
+{
+	struct pollfd p = { .fd = ConnectionNumber(dpy), .events = POLLIN };
+	long left;
+
+	if (!due) {
+		XMaskEvent(dpy, mask, ev);
+		return 1;
+	}
+	while (!XCheckMaskEvent(dpy, mask, ev)) {   /* it reads what has come, and sends what waits */
+		if ((left = due - msnow()) <= 0)
+			return 0;
+		poll(&p, 1, (int)left);
+	}
+	return 1;
+}
+
+/* Super + left drag on a tiled window pressed at px, py. */
+static void
+dragtiled(Client *c, int px, int py)
+{
+	int x = px, y = py, moved = 0, side = 0, was, up = 0;
+	long due = 0;
+	Time lasttime = 0;
+	XEvent ev;
+	Drop d;
+
+	if (XGrabPointer(dpy, root, False, MOUSEMASK, GrabModeAsync, GrabModeAsync,
+		None, cursor[CurMove]->cursor, CurrentTime) != GrabSuccess)
+		return;
+	scrollhold = MoveHold;
+	dropat(c, x, y, &d);
+	while (!up) {
+		if (eventby(MOUSEMASK|ExposureMask|SubstructureRedirectMask, &ev, due)) {
+			if (ev.type == ConfigureRequest || ev.type == Expose || ev.type == MapRequest) {
+				handler[ev.type](&ev);
+				continue;
+			}
+			up = ev.type == ButtonRelease;   /* where it ends, though motion was skipped */
+			if (!up && (ev.type != MotionNotify || (ev.xmotion.time - lasttime) <= (1000 / refreshrate)))
+				continue;   /* NoExpose comes with ExposureMask too */
+			lasttime = ev.xmotion.time;
+			x = ev.xmotion.x_root;
+			y = ev.xmotion.y_root;
+			moved |= abs(x - px) >= 3 || abs(y - py) >= 3;
+		} else {   /* held at the edge */
+			due = stripstep(d.m, side) ? msnow() + edgems : 0;
+		}
+		if (!moved)
+			continue;
+		dropat(c, x, y, &d);
+		was = side;
+		side = !isscroll(d.m) ? 0 : x < d.m->mx + edgescroll ? -1 : x >= d.m->mx + d.m->mw - edgescroll ? +1 : 0;
+		if (side != was)
+			due = side ? msnow() + edgems : 0;
+		if (!up)
+			drophint(&d);
+	}
+	drophint(NULL);
+	XUngrabPointer(dpy, CurrentTime);
+	scrollhold = 0;
+	if (moved) {
+		dropin(c, &d);
+		if (d.how == DropNone && isscroll(c->mon))   /* the view back to it */
+			stripchanged(c->mon);
+	}
+	XSync(dpy, False);
+	while (XCheckMaskEvent(dpy, EnterWindowMask, &ev));
+}
+
 static void
 togglefullscreen(const Arg *arg)
 {
@@ -2841,12 +3375,14 @@ toggleconsole(const Arg *arg)
  *   _NET_CLOSE_WINDOW        close it, as Super + W does
  * Each window also carries _SXN_CLIENT_GEOMETRY, where dwm last laid it out
  * (x, y, width, height): dwm parks windows on hidden tags off the screen, so
- * an overview drawing a tag's windows asks where they go instead. */
+ * an overview drawing a tag's windows asks where they go instead. And
+ * _SXN_TILED, the monitor whose layout places it, from 1, or 0 when none
+ * does: Mission Control lets two of the same monitor's trade places. */
 #define MINIMIZED (1u << (LENGTH(tags) + 1))
 
 static struct { Window win; unsigned int tags; } minimized[64];
 static int nminimized;
-static Atom wmchangestate, netwmdesktop, netclose, netsticky, nethidden, clientgeom;
+static Atom wmchangestate, netwmdesktop, netclose, netsticky, nethidden, clientgeom, clienttiled;
 
 static void
 wmatoms(void)
@@ -2859,6 +3395,7 @@ wmatoms(void)
 	netsticky = XInternAtom(dpy, "_NET_WM_STATE_STICKY", False);
 	nethidden = XInternAtom(dpy, "_NET_WM_STATE_HIDDEN", False);
 	clientgeom = XInternAtom(dpy, "_SXN_CLIENT_GEOMETRY", False);
+	clienttiled = XInternAtom(dpy, "_SXN_TILED", False);
 }
 
 static int
@@ -3143,7 +3680,80 @@ swapclients(Client *a, Client *b)
 	b->next = t;
 	swapzoneprop(a, b);
 	stripswap(a, b);
+	if (!ISVISIBLE(a) && !ISVISIBLE(b))
+		swapboxes(a, b);
 	arrange(a->mon);
+}
+
+/* Where tag t is once the workspace at from is taken out and put in at to. */
+static int
+movedtag(int t, int from, int to)
+{
+	if (t == from)
+		return to;
+	if (from < t && t <= to)
+		return t - 1;
+	return to <= t && t < from ? t + 1 : t;
+}
+
+static unsigned int
+movedtags(unsigned int ts, int from, int to)
+{
+	unsigned int out = ts & ~TAGMASK;   /* minimized, the console */
+	int t;
+
+	for (t = 0; t < (int)LENGTH(tags); t++)
+		if (ts & 1u << t)
+			out |= 1u << movedtag(t, from, to);
+	return out;
+}
+
+/* A workspace to another place among them, those between moving up: Mission
+ * Control's _SXN_MOVE_WORKSPACE. All a tag has goes with it: its windows,
+ * the minimized ones too, its layout, strips and zones, and the view, so
+ * nothing on the screen changes. (Mission Control renumbers the zones' file
+ * and sends _SXN_ZONES again.) */
+static void
+moveworkspace(int from, int to)
+{
+	static Strip oldstrips[LENGTH(tags)];
+	static long oldzones[LENGTH(tags)][1 + 4 * MAXZONES];
+	const Layout *oldlt[LENGTH(tags)];
+	Monitor *m;
+	Client *c;
+	Arg a;
+	int i, t, n = LENGTH(tags);
+
+	if (from < 0 || to < 0 || from >= n || to >= n || from == to)
+		return;
+	for (m = mons; m; m = m->next) {
+		for (c = m->clients; c; c = c->next)
+			c->tags = movedtags(c->tags, from, to);
+		m->tagset[0] = movedtags(m->tagset[0], from, to);
+		m->tagset[1] = movedtags(m->tagset[1], from, to);
+	}
+	for (i = 0; i < nminimized; i++)
+		minimized[i].tags = movedtags(minimized[i].tags, from, to);
+	for (i = 0; i < MAXSTRIPS; i++) {
+		memcpy(oldstrips, strips[i], sizeof oldstrips);
+		for (t = 0; t < n; t++)
+			strips[i][movedtag(t, from, to)] = oldstrips[t];
+	}
+	if (!zonesread)
+		readzones();
+	memcpy(oldzones, zonetab, sizeof oldzones);
+	memcpy(oldlt, taglt, sizeof oldlt);
+	for (t = 0; t < n; t++) {
+		memcpy(zonetab[movedtag(t, from, to)], oldzones[t], sizeof oldzones[t]);
+		taglt[movedtag(t, from, to)] = oldlt[t];
+	}
+	savetaglayouts();
+	/* several tags in view go by the lowest's layout, which may be another now */
+	ltag = lowesttag(selmon->tagset[selmon->seltags]);
+	if (layoutfor(ltag) != selmon->lt[selmon->sellt]) {
+		a.v = layoutfor(ltag);
+		setlayout(&a);
+	}
 }
 
 /* Clicking a running app in the dock asks for its window. dwm only marks a
@@ -3152,18 +3762,22 @@ swapclients(Client *a, Client *b)
 static void
 dockclientmessage(XEvent *e)
 {
-	static Atom cycle, desktop, setlt, swap;
+	static Atom cycle, desktop, swap, movews;
 	XClientMessageEvent *cme = &e->xclient;
 	Client *c = wintoclient(cme->window);
 	Arg go;
 
-	/* The top bar: a tag to view, or the next layout. Mission Control: a
-	 * layout by its place in layouts[]. */
+	/* The top bar: a tag to view, or the next layout. Mission Control: two
+	 * windows to trade places, or a workspace to another place. */
 	if (!cycle) {
 		cycle = XInternAtom(dpy, "_SXN_CYCLE_LAYOUT", False);
 		desktop = XInternAtom(dpy, "_NET_CURRENT_DESKTOP", False);
-		setlt = XInternAtom(dpy, "_SXN_SET_LAYOUT", False);
 		swap = XInternAtom(dpy, "_SXN_SWAP", False);
+		movews = XInternAtom(dpy, "_SXN_MOVE_WORKSPACE", False);
+	}
+	if (cme->window == root && cme->message_type == movews) {
+		moveworkspace(cme->data.l[0], cme->data.l[1]);
+		return;
 	}
 	if (cme->window == root && cme->message_type == swap) {
 		swapclients(wintoclient((Window)cme->data.l[0]), wintoclient((Window)cme->data.l[1]));
@@ -3172,13 +3786,6 @@ dockclientmessage(XEvent *e)
 	if (cme->window == root && cme->message_type == cycle) {
 		go.i = cme->data.l[0] < 0 ? -1 : +1;
 		cyclelayout(&go);
-		return;
-	}
-	if (cme->window == root && cme->message_type == setlt) {
-		if (cme->data.l[0] >= 0 && cme->data.l[0] < (long)LENGTH(layouts)) {
-			go.v = &layouts[cme->data.l[0]];
-			setlayout(&go);
-		}
 		return;
 	}
 	if (cme->window == root && cme->message_type == desktop) {
@@ -3285,7 +3892,7 @@ syncewmh(void)
 	Client *c;
 
 	if (!stacking) {
-		Atom supported[8];
+		Atom supported[9];
 
 		wmatoms();
 		stacking = XInternAtom(dpy, "_NET_CLIENT_LIST_STACKING", False);
@@ -3300,6 +3907,7 @@ syncewmh(void)
 		supported[5] = netsticky;
 		supported[6] = nethidden;
 		supported[7] = clientgeom;
+		supported[8] = XInternAtom(dpy, "_SXN_MOVE_WORKSPACE", False);   /* Mission Control asks whether it's here */
 		XChangeProperty(dpy, root, netatom[NetSupported], XA_ATOM, 32,
 			PropModeAppend, (unsigned char *)supported, LENGTH(supported));
 		setcardinal(root, desktops, LENGTH(tags));
@@ -3309,6 +3917,8 @@ syncewmh(void)
 		for (c = m->clients; c; c = c->next) {
 			setcardinal(c->win, wmdesktop, tagdesktop(owntags(c)));
 			setgeometry(c);
+			setcardinal(c->win, clienttiled,
+				c->isfloating || c->isfullscreen || !layoutof(c)->arrange ? 0 : m->num + 1);
 			if (n < (int)LENGTH(list))
 				list[n++] = c->win;
 		}
@@ -3575,14 +4185,16 @@ static const Key keys[] = {
 	{ ALT,                       XK_Tab,                   focusstack,       {.i = +1} },
 	{ ALT|SHIFT,                 XK_Tab,                   focusstack,       {.i = -1} },
 
-	/* The scrolling layout: Shift and the arrows move the column or the
-	 * window, Home and End go to the ends, the brackets take a window into
-	 * the column beside or out of its own, R steps the column's width and
-	 * Alt + F fills the screen with it */
+	/* Rearranging: the window trades places with the one on that side; in
+	 * the scrolling layout, the column or the window in it */
 	{ MODKEY|SHIFT,              XK_Left,                  scrollmovecolumn, {.i = -1} },
 	{ MODKEY|SHIFT,              XK_Right,                 scrollmovecolumn, {.i = +1} },
 	{ MODKEY|SHIFT,              XK_Up,                    scrollmoverow,    {.i = -1} },
 	{ MODKEY|SHIFT,              XK_Down,                  scrollmoverow,    {.i = +1} },
+
+	/* The scrolling layout: Home and End go to the ends, the brackets take a
+	 * window into the column beside or out of its own, R steps the column's
+	 * width and Alt + F fills the screen with it */
 	{ MODKEY,                    XK_Home,                  scrollend,        {.i = -1} },
 	{ MODKEY,                    XK_End,                   scrollend,        {.i = +1} },
 	{ MODKEY,                    XK_bracketleft,           scrollconsume,    {.i = -1} },
@@ -3734,7 +4346,8 @@ static const Button buttons[] = {
 	{ ClkLtSymbol,          0,              Button3,        cyclelayout,    {.i = -1} },
 	{ ClkWinTitle,          0,              Button2,        zoom,           {0} },
 	{ ClkStatusText,        0,              Button1,        statusclick,    {0} },
-	{ ClkClientWin,         MODKEY,         Button1,        movewindow,     {0} }, /* the title bar follows */
+	{ ClkClientWin,         MODKEY,         Button1,        movewindow,     {0} }, /* a floating window; a tiled one to another place */
+	{ ClkClientWin,         MODKEY|ALT,     Button1,        movewindow,     {.i = 1} }, /* out of the layout, floating */
 	{ ClkClientWin,         MODKEY,         Button2,        togglefloating, {0} },
 	{ ClkClientWin,         MODKEY,         Button3,        resizeedge,     {0} }, /* the nearest edge or corner */
 	{ ClkTagBar,            0,              Button1,        view,           {0} },

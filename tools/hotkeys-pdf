@@ -82,9 +82,10 @@ FUNCTIONS = {
     "scrollrow+": "Next window", "scrollrow-": "Previous window",
     "scrollstack+": "Next window", "scrollstack-": "Previous window",   # Alt + Tab under dwl
     "sizemain+": "Wider", "sizemain-": "Narrower",
+    # trades places with the window on that side; in scrolling, the column or the window in it
+    "scrollmovecolumn+": "Move window right", "scrollmovecolumn-": "Move window left",
+    "scrollmoverow+": "Move window down", "scrollmoverow-": "Move window up",
     # the scrolling layout's own
-    "scrollmovecolumn+": "Column right", "scrollmovecolumn-": "Column left",
-    "scrollmoverow+": "Window down in column", "scrollmoverow-": "Window up in column",
     "scrollend-": "First column", "scrollend+": "Last column",
     "scrollconsume-": "Into or out of column, left", "scrollconsume+": "Into or out of column, right",
     "scrollwidth+": "Column width", "scrollwidth-": "Column width back",

@@ -76,7 +76,7 @@ static const Page dwmpages[] = {
 		{ SUPER, XK_2, 0, "1 – 9", NULL, "Go to one", "A desk for each thing you're doing", "The bar at the top shows where you are.", GO, NULL, 3.2 },
 		{ SUPER | SHIFT, XK_2, 0, "1 – 9", NULL, "Take the window", "Take this window with you", "The others stay where they were.", CARRY, NULL, 3.2 },
 		{ 0, XK_F3, XF86XK_LaunchA, "F3", NULL, "Mission Control", "See it all at once",
-		  "Every window, every workspace. Click one to go there, drag one to move it, and draw your own layouts with Edit layout.", MISSION, "mission", 4.6 },
+		  "Every window, every workspace. Click one to go there. Drag one to a workspace to move it there, or onto another window to trade places.", MISSION, "mission", 4.6 },
 		{ 0, 0, 0, NULL, "\U000f07f8", "On the trackpad", "Or use your fingers",
 		  "Three sideways change workspace, four take the window along, four up open Mission Control.", SWIPE, NULL, 4.4 },
 	} },

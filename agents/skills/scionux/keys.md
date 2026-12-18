@@ -81,6 +81,18 @@ px of one: twelve input-only windows around each floating window catch it
 tile's main window and the rest, a drag moves that split (mfact). Other tiled
 edges belong to the layout and do nothing.
 
+## Rearranging tiled windows
+
+"Rearranging" in `config.h`, in both sessions. Super + Shift + an arrow trades
+the focused window's place with the one on that side (`movetiled()`; in the
+scrolling layout it moves the column, or the window in it); in zones an empty
+zone there takes it. Super + left drag on a tiled window marks the place it
+would take and puts it there when let go (dwm's `dragtiled()`, dwl's
+`movedrag()`; `dropat()` decides the place, `dropin()` does it, `drophint()`
+draws the mark). Super + Alt + left drag lifts a tiled window out to float.
+`edgescroll` and `edgems` are how near the screen's side, and how long, a
+window is held for the scrolling layout to slide on.
+
 ## Title bars
 
 A floating window on screen (every window in the floating layout) has a title
@@ -88,7 +100,8 @@ bar above it, drawn by dwm's `config.h` (`placetitle()`, `drawtitle()`): the
 app's icon on the left, then minimize, maximize (restore once maximized), tile
 (back into the layout; not in the floating layout) and close. A drag on the
 rest moves the window, a double click maximizes it or puts it back; Super +
-left drag moves it too (`movewindow`, in place of dwm's `movemouse`).
+left drag moves it too (`movewindow`, in place of dwm's `movemouse`; on a
+tiled window it rearranges, below).
 **Super + D** turns the title bars off and on (`toggletitles`), kept in
 `~/.local/state/scionux/titlebars` for the next login.
 
@@ -115,9 +128,7 @@ the outline its border), and gets it back when it is tiled again.
 workspace starts in),
 dwm's main and stack, monocle, zones, scrolling, floating. The bar shows the glyph for each
 symbol, from `layoutglyphs[]` in `$scionux/bar/config.h`: a new layout's symbol
-needs a glyph there too. Mission Control picks a layout by its place in
-`layouts[]` (`builtins[]` and `zoneslayout` in `$scionux/mission/config.h`):
-keep the two in step when the order changes. Each workspace keeps its own
+needs a glyph there too. Each workspace keeps its own
 layout (`viewtag()` and `synctaglayout()` in `config.h`), saved in
 `~/.local/state/scionux/layouts` (a symbol a tag) for the next login.
 
@@ -137,19 +148,24 @@ the next login. dwl has the same layout, keys and names in
 `newcolw`, `scrollms`); change both, or say which session was changed. dwl
 keeps one layout a monitor, not one a workspace.
 
-Zones (`[#]`) is a layout the user draws: Mission Control's Layout mode (E, or
-Edit layout) gives each workspace its own zones, from presets (`presets[]` in
-`mission/config.h`) or by splitting, removing and resizing, and drags windows
-into them. They are kept in `~/.local/state/scionux/zones` (`<tag> <tree>` a
-line) and changed from Mission Control, not by hand: a new preset goes in
-`presets[]`.
+Zones (`[#]`, dwm only) gives each workspace zones of its own to tile into,
+from `~/.local/state/scionux/zones`: a line per workspace, `<tag> <tree>`, the
+tag counted from 0. A tree is `L`, a zone, or a split and its two parts:
+`H<n>` side by side or `V<n>` stacked, the first part n thousandths (100 to
+900; 16 zones at most). Halves are `0 H500 L L`; a main area and two stacked,
+what a workspace without a line uses, `0 H600 L V500 L L`. There is no editor
+(Mission Control had one until 2026-12-18): write the line, then run
+`$scionux/mission/sxn-mission --restore` in the dwm session, and dwm lays the
+windows out again at once. Login runs it too.
 
 ## Workspaces
 
 dwm always has nine tags. How many the bar, Mission Control and the swipes show
 is the root's `_SXN_WORKSPACES` (5 to 9), which Mission Control's "+" and ✕
 change and `~/.local/state/scionux/workspaces` keeps for the next login. Change it
-there rather than in dwm.
+there rather than in dwm. A workspace dragged along Mission Control's top takes
+another number, those between moving up by one: in both sessions its windows and
+strips go with it, and in dwm its layout and its line in the zones' file too.
 
 ## Gestures
 

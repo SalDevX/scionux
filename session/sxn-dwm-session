@@ -116,8 +116,8 @@ sxn-background restore
 if [[ $(cat "${XDG_STATE_HOME:-$HOME/.local/state}/scionux/workspaces" 2>/dev/null) =~ ^([0-9]+)$ ]]; then
   xprop -root -f _SXN_WORKSPACES 32c -set _SXN_WORKSPACES "${BASH_REMATCH[1]}"
 fi
-# Each workspace's zones, as Mission Control's Layout mode last left them: on
-# the root for dwm's zones layout.
+# Each workspace's zones, from ~/.local/state/scionux/zones: on the root for
+# dwm's zones layout.
 [[ -x "$root/mission/sxn-mission" ]] && "$root/mission/sxn-mission" --restore
 # The lock's blurred wallpaper, made now so the lock never waits for it; at
 # low priority, so it doesn't hold up the bar and dock starting beside it.

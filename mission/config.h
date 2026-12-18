@@ -36,46 +36,15 @@ static const double scrimalpha = 0.40; /* the theme's background over the blurre
 static const double dimalpha   = 0.45; /* over a minimized window */
 static const double hoveralpha = 0.08; /* DV_FILLHOT */
 static const double edgealpha  = 0.16; /* a workspace's outline */
+static const double dragalpha  = 0.55; /* a dragged window over one it would trade places with */
+static const double dropalpha  = 0.22; /* the accent over that one */
 
 static const int openms        = 250;  /* in, on the ease-out curve */
 static const int closems       = 200;  /* and out */
 static const int movems        = 250;  /* windows finding new places */
 static const int leavems       = 150;  /* fading off onto a workspace picked */
+static const int peekms        = 140;  /* the pointer rests on a workspace this long before it's shown */
+static const double growfrom   = 0.94; /* a window coming into view grows from this */
 static const int dragstart     = 8;    /* px the pointer moves before a press is a drag */
 static const int blurshrink    = 16;   /* the wallpaper is blurred at this fraction, as the lock's */
 static const int blurpasses    = 3;
-
-/* Layout mode (E, or the button beside the workspaces): the workspace's zones,
- * which dwm's zones layout ([#]) tiles into. Trees: L is a zone; H<n> splits
- * side by side and V<n> stacked, the first part n thousandths, then the two
- * parts. Keys 1 to 9 pick these. */
-static const struct { const char *name, *tree; } presets[] = {
-	{ "Halves",          "H500 L L" },
-	{ "Main and stack",  "H600 L V500 L L" },
-	{ "Thirds",          "H333 L H500 L L" },
-	{ "Centered",        "H250 L H667 L L" },
-	{ "Grid",            "V500 H500 L L H500 L L" },
-	{ "Main and three",  "H600 L V333 L V500 L L" },
-	{ "Wide and two",    "V600 L H500 L L" },
-	{ "Columns",         "H250 L H333 L H500 L L" },
-	{ "One",             "L" },
-};
-static const char *defaulttree = "H600 L V500 L L"; /* a workspace not drawn yet: dwm's own fallback */
-/* dwm's layouts[] (wm/dwm/config.h), by their place there: keep in step */
-static const int zoneslayout   = 3;
-static const struct { const char *name, *symbol; int index; const char *about; } builtins[] = {
-	{ "Dwindle",  "[@]", 0, "Dwindle: the default, each new window taking half the space of the one before" },
-	{ "Tile",     "[]=", 1, "Tile: dwm's main window on the left, the rest stacked on the right" },
-	{ "Monocle",  "[M]", 2, "Monocle: one window at a time, filling the screen" },
-	{ "Scrolling", "[S]", 4, "Scrolling: columns on a strip that runs past the screen's edges, the screen scrolling along it" },
-	{ "Floating", "><>", 5, "Floating: windows stay where you put them" },
-};
-static const int zonegap       = 10;   /* dwm's gappx */
-static const int chiph         = 36;   /* a preset's button */
-static const int chipw         = 54;
-static const int chipgap       = 8;
-static const int toolgap       = 14;   /* between the workspaces and the presets */
-static const int zonebtn       = 26;   /* split, stack and remove on a zone */
-static const int divgrab       = 7;    /* px either side of a divider that take it */
-static const double minratio   = 0.10; /* a divider stops this near an edge */
-static const int editbtnw      = 132;  /* the Edit layout / Done button */

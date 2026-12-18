@@ -93,7 +93,7 @@ The order, smallest and most self-contained first:
 | 5 | menu and picker (done 2026-12-09), the panels but display (done 2026-12-10), display; all headless dwl only | overlay layer with the keyboard exclusive; pointer and keyboard in the library, key repeat | fuzzel in the dwl menu scripts |
 | 6 | polkit (done 2026-12-10, headless dwl only) | as the panels | polkit-gnome |
 | 7 | dock and app grid (done 2026-12-10, headless dwl only) | the window list from ext-foreign-toplevel-list, which upstream dwl has; actions on dwl's request FIFO in `config.h` (cycle, close), so the hooks the user allowed (2026-12-09) weren't needed | nothing |
-| 8 | Mission Control (done 2026-12-10, headless dwl only; layout mode stays dwm's) | window pictures through ext-image-copy-capture of toplevels, which upstream dwl has; dwl's snapshot and requests in `config.h`, no dwl.c hooks | nothing |
+| 8 | Mission Control (done 2026-12-10, headless dwl only) | window pictures through ext-image-copy-capture of toplevels, which upstream dwl has; dwl's snapshot and requests in `config.h`, no dwl.c hooks | nothing |
 
 On the way: the pointer and keyboard (wl_seat, xkbcommon) and frame callbacks in `lib/wl.c` with the bar or the notifications, the output scale (this Mac runs scale 1 at 1680x1050 today) when a display needs it, and the dwm features dwl lacks (zones, per-tag layouts, edge resizing, `_SXN_*` messages) moved into `wm/dwl/config.h`. A level key needs no `dv_xlevelkey` there: dwl sees its bindings before any client.
 

@@ -235,6 +235,16 @@ static const int scrollms = 180;     /* a glide */
 static struct wl_list films = { &films, &films };
 static struct wl_list places = { &places, &places };
 static struct { Client *c; double x0; int w0, left; } coldrag;   /* a width being dragged: the view holds still and nothing glides */
+/* A tiled window being dragged to another place ("Rearranging" below): the
+ * view doesn't follow the focus meanwhile. */
+static struct {
+	Client *c;
+	double x0, y0;
+	int moved, side;                /* the pointer has moved; held at the screen's left or right edge */
+	struct wl_event_source *timer;  /* the strip goes on while it's held there */
+	struct wlr_scene_rect *fill, *rim;   /* the mark over the place it would take */
+	struct wl_listener unmap;
+} carried;
 static Client *clicked;              /* the window a button went down on */
 static int bypointer;                /* the pointer is being dealt with */
 static struct wl_event_source *looking;   /* an idle callback waiting: lookagain */
@@ -601,7 +611,7 @@ scrolling(Monitor *m)
 	struct wlr_box a = gaparea(m);
 	Client *c, *sel = focustop(m);
 	Place *p;
-	int g = gaps ? gappx : 0, hold = coldrag.c && coldrag.c->mon == m;
+	int g = gaps ? gappx : 0, hold = coldrag.c && coldrag.c->mon == m, still = hold || carried.c;
 	int jump = f->view != m->tagset[m->seltags], changed = 0, moving = 0;
 	int cx[MAXCOLS], cw[MAXCOLS], i, k, j, n, was, pos = 0, total, x, y, h;
 	long now = msnow();
@@ -631,7 +641,7 @@ scrolling(Monitor *m)
 	/* The focused column stays where it was in the area, as sizes change
 	 * and columns come and go beside it, unless the view moves to show it
 	 * (or to keep it whole): by the least that shows it whole. */
-	if (!hold && sel && laidout(m, sel) && (i = stripfind(s, sel, NULL)) >= 0) {
+	if (!still && sel && laidout(m, sel) && (i = stripfind(s, sel, NULL)) >= 0) {
 		p = placeof(sel);
 		if (!p->fresh)
 			s->off = cx[i] - p->rx;
@@ -975,8 +985,10 @@ cyclelayout(const Arg *arg)
 }
 
 /* The scrolling layout's keys (see "Scrolling" above). Outside it, Super +
- * the arrows walk the windows as before and Super + minus / equal size the
- * main area; the others do nothing. */
+ * the arrows walk the windows as before, with Shift they move the focused one
+ * (see "Rearranging" below), and Super + minus / equal size the main area;
+ * the others do nothing. */
+static void movetiled(int dx, int dy);
 
 /* The focused window's place on the strip, or, with a floating window
  * focused, the place of the tiled one focused last. */
@@ -1105,7 +1117,7 @@ scrollstack(const Arg *arg)
 }
 
 /* Super + Shift + Left / Right: the column changes places with the one
- * beside it. */
+ * beside it; in the other layouts the window does. */
 static void
 scrollmovecolumn(const Arg *arg)
 {
@@ -1114,6 +1126,10 @@ scrollmovecolumn(const Arg *arg)
 	Column t;
 	int i, r, j;
 
+	if (!isscroll(selmon)) {
+		movetiled(arg->i, 0);
+		return;
+	}
 	if (!stripready(&s, &c, &i, &r) || (j = nextcol(selmon, s, i, arg->i)) < 0)
 		return;
 	t = s->col[i];
@@ -1126,7 +1142,7 @@ scrollmovecolumn(const Arg *arg)
 }
 
 /* Super + Shift + Up / Down: the window changes places with the one above
- * or below it in its column. */
+ * or below it, here in its column. */
 static void
 scrollmoverow(const Arg *arg)
 {
@@ -1134,6 +1150,10 @@ scrollmoverow(const Arg *arg)
 	Client *c;
 	int i, r, k;
 
+	if (!isscroll(selmon)) {
+		movetiled(0, arg->i);
+		return;
+	}
 	if (!stripready(&s, &c, &i, &r))
 		return;
 	for (k = r + arg->i; k >= 0 && k < s->col[i].n; k += arg->i)
@@ -1307,11 +1327,435 @@ resizedrag(const Arg *arg)
 {
 	Client *c = NULL;
 
+	if (carried.c)
+		return;
 	xytonode(cursor->x, cursor->y, NULL, &c, NULL, NULL, NULL);
 	if (c && c->mon == selmon && isscroll(c->mon) && laidout(c->mon, c))
 		dragcolumn(c, cursor->x < c->geom.x + c->geom.width / 2);
 	else
 		moveresize(arg);
+}
+
+/* Rearranging: tiled windows take another place in the layout, by the keys or
+ * the pointer; dwm's "Rearranging" (wm/dwm/config.h), which says what goes
+ * where. Super + Shift + an arrow trades places with the window on that side;
+ * Super + left drag marks the place the window would take and puts it there
+ * when it's let go. The drag hangs on our pointer listeners (below), and the
+ * strip going on at the screen's edges on a timer; dwl has no zones. */
+static const int edgescroll = 24;   /* px at the screen's sides where the strip goes on */
+static const int edgems = 400;      /* how long a window is held there for each column */
+
+enum { DropNone, DropSwap, DropBefore, DropLeft, DropRight, DropAbove, DropBelow, DropMon };
+typedef struct {
+	int how;
+	Monitor *m;
+	Client *c;             /* the window it goes by */
+	struct wlr_box box;    /* the place, for the mark */
+} Drop;
+
+/* Where the layout has c, on the strip or not. */
+static struct wlr_box
+tiledbox(Client *c)
+{
+	Place *p;
+
+	if (isscroll(c->mon)) {
+		p = placeof(c);
+		if (p->on)
+			return (struct wlr_box){ .x = p->x, .y = p->y, .width = p->w, .height = p->h };
+	}
+	return c->geom;
+}
+
+/* Two windows trade their turns in the tiling order. */
+static void
+swaptiled(Client *a, Client *b)
+{
+	struct wl_list *before = a->link.prev;
+
+	wl_list_remove(&a->link);
+	if (before == &b->link) {
+		wl_list_insert(b->link.prev, &a->link);
+		return;
+	}
+	wl_list_insert(&b->link, &a->link);
+	wl_list_remove(&b->link);
+	wl_list_insert(before, &b->link);
+}
+
+/* Whether b lies on that side of a, and is a better pick than best[] (how far,
+ * how much of the side it shares, how far along it), which it then becomes.
+ * A few px of difference are the layouts' rounding. */
+static int
+beside(struct wlr_box a, struct wlr_box b, int dx, int dy, int best[3])
+{
+	const int near = 4;
+	int gap, over, along;
+
+	if (dx) {
+		gap = dx > 0 ? b.x - (a.x + a.width) : a.x - (b.x + b.width);
+		over = MIN(a.y + a.height, b.y + b.height) - MAX(a.y, b.y);
+		along = b.y;
+	} else {
+		gap = dy > 0 ? b.y - (a.y + a.height) : a.y - (b.y + b.height);
+		over = MIN(a.x + a.width, b.x + b.width) - MAX(a.x, b.x);
+		along = b.x;
+	}
+	if (gap < -near || over <= near)
+		return 0;
+	if (best[1] && (gap > best[0] + near || (gap >= best[0] - near
+			&& (over < best[1] - near || (over <= best[1] + near && along >= best[2])))))
+		return 0;
+	best[0] = gap;
+	best[1] = over;
+	best[2] = along;
+	return 1;
+}
+
+/* Super + Shift + the arrows, outside scrolling. */
+static void
+movetiled(int dx, int dy)
+{
+	Client *c = focustop(selmon), *t, *to = NULL;
+	int best[3] = { 0 };
+
+	if (!c || !laidout(selmon, c) || !selmon->lt[selmon->sellt]->arrange)
+		return;
+	wl_list_for_each(t, &clients, link)
+		if (t != c && laidout(selmon, t) && beside(c->geom, t->geom, dx, dy, best))
+			to = t;
+	if (!to)
+		return;
+	swaptiled(c, to);
+	arrange(selmon);
+}
+
+/* How far (x, y) is from b, squared; 0 inside it. */
+static double
+boxdist(double x, double y, struct wlr_box b)
+{
+	double dx = MAX(0, MAX(b.x - x, x - (b.x + b.width)));
+	double dy = MAX(0, MAX(b.y - y, y - (b.y + b.height)));
+
+	return dx * dx + dy * dy;
+}
+
+/* The scrolling layout's part of dropat(): where by d->c, the window the
+ * pointer is on or nearest to. */
+static void
+dropstrip(Client *c, double x, double y, Drop *d)
+{
+	Monitor *m = d->m;
+	Strip *s = stripof(filmof(m));
+	struct wlr_box a = gaparea(m), b = tiledbox(d->c);
+	int i, j, r = 0, k = 0, alone, side;
+
+	side = x < b.x + b.width / 4 ? DropLeft : x >= b.x + b.width - b.width / 4 ? DropRight : 0;
+	i = stripfind(s, c, &r);   /* -1 when it comes from another monitor */
+	if ((j = stripfind(s, d->c, &k)) < 0)
+		return;
+	alone = i >= 0 && coltiled(m, &s->col[i]) < 2;
+	if (d->c == c && (alone || !side))
+		return;
+	if (!side && i != j && s->col[j].n == MAXROWS)
+		side = x < b.x + b.width / 2 ? DropLeft : DropRight;
+	if (side) {   /* where it stands already? */
+		if (alone && j == nextcol(m, s, i, side == DropLeft ? +1 : -1))
+			return;
+		d->how = side;
+		d->box = (struct wlr_box){ .x = side == DropLeft ? b.x : b.x + b.width - b.width / 4,
+			.y = a.y, .width = b.width / 4, .height = a.height };
+	} else {
+		side = y < b.y + b.height / 2 ? DropAbove : DropBelow;
+		if (i == j && k == r + (side == DropAbove ? 1 : -1))
+			return;
+		d->how = side;
+		d->box = b;
+		d->box.height /= 2;
+		if (side == DropBelow)
+			d->box.y += b.height - d->box.height;
+	}
+}
+
+/* Where c would go, let go at (x, y). */
+static void
+dropat(Client *c, double x, double y, Drop *d)
+{
+	Monitor *m = xytomon(x, y);
+	struct wlr_box a, b, part;
+	double best = INFINITY, k;
+	Client *t;
+
+	if (!m)
+		m = c->mon;
+	*d = (Drop){ .m = m, .box = tiledbox(c) };
+	a = gaparea(m);
+	if (!m->lt[m->sellt]->arrange) {   /* another monitor, floating: in its middle */
+		d->how = DropMon;
+		d->box.width = MIN(d->box.width, a.width);
+		d->box.height = MIN(d->box.height, a.height);
+		d->box.x = a.x + (a.width - d->box.width) / 2;
+		d->box.y = a.y + (a.height - d->box.height) / 2;
+		return;
+	}
+	if (m == c->mon && wlr_box_intersection(&part, &d->box, &m->w)) {   /* first: in monocle they all lie here */
+		d->c = c;
+		best = boxdist(x, y, d->box);
+	}
+	wl_list_for_each(t, &clients, link) {
+		if (t == c || !laidout(m, t))
+			continue;
+		b = tiledbox(t);
+		if (wlr_box_intersection(&part, &b, &m->w) && (k = boxdist(x, y, b)) < best) {
+			best = k;
+			d->c = t;
+		}
+	}
+	if (!d->c) {   /* another monitor with nothing on it: all of it */
+		d->how = m == c->mon ? DropNone : DropMon;
+		d->box = a;
+	} else if (isscroll(m)) {
+		dropstrip(c, x, y, d);
+	} else if (d->c != c) {
+		d->how = m == c->mon ? DropSwap : DropBefore;
+		d->box = tiledbox(d->c);
+	}
+}
+
+/* c to its place by t on the strip, t staying where it is in view. */
+static void
+stripput(Monitor *m, Client *c, Client *t, int how)
+{
+	Strip *s = stripof(filmof(m));
+	struct wlr_box a = gaparea(m);
+	Column was, *col;
+	Place *p = placeof(c);
+	int g = gaps ? gappx : 0, i, j, r, k = 0, rx = placeof(t)->rx;
+
+	if ((i = stripfind(s, c, &r)) < 0 || stripfind(s, t, NULL) < 0)
+		return;
+	was = s->col[i];
+	if (how == DropLeft && t != c)
+		rx -= colwidth(m, &was, a.width, g) + g;
+	stripremove(s, i, r);
+	j = t == c ? i : stripfind(s, t, &k);   /* t is c only in a shared column, which stays */
+	col = &s->col[j];
+	if (how == DropLeft || how == DropRight) {
+		if (how == DropRight && t != c)
+			rx += colwidth(m, col, a.width, g) + g;
+		j += how == DropRight;
+		if (stripinsert(s, j, c, was.n > 1 && was.wasw > 0 ? was.wasw : was.w) && was.n == 1)
+			s->col[j].wasw = was.wasw;
+	} else {
+		k += how == DropBelow;
+		memmove(&col->win[k + 1], &col->win[k], (col->n - k) * sizeof(col->win[0]));
+		col->win[k] = c;
+		col->n++;
+	}
+	p->rx = rx;   /* what scrolling() holds the view by */
+	p->whole = 0;
+}
+
+static void
+dropin(Client *c, Drop *d)
+{
+	Monitor *m = d->m;
+
+	if (d->how == DropNone)
+		return;
+	if (m != c->mon) {
+		selmon = m;
+		setmon(c, m, 0);
+	}
+	switch (d->how) {
+	case DropSwap:
+		swaptiled(c, d->c);
+		break;
+	case DropBefore:
+		wl_list_remove(&c->link);
+		wl_list_insert(d->c->link.prev, &c->link);
+		break;
+	case DropMon:
+		if (!m->lt[m->sellt]->arrange)
+			resize(c, d->box, 0);
+		break;
+	default:
+		stripput(m, c, d->c, d->how);
+		break;
+	}
+	focusclient(c, 1);
+	if (isscroll(m))
+		stripchanged(m);
+	else
+		arrange(m);
+}
+
+/* The mark over the place, see-through in the accent, above the floating
+ * windows too; NULL takes it away. */
+static void
+drophint(Drop *d)
+{
+	const int line = 2;
+	float fill[4], rim[4];
+	int i, w, h;
+
+	if (!d) {
+		if (carried.fill)
+			wlr_scene_node_destroy(&carried.fill->node);
+		if (carried.rim)
+			wlr_scene_node_destroy(&carried.rim->node);
+		carried.fill = carried.rim = NULL;
+		return;
+	}
+	w = MAX(2 * line + 1, d->box.width);
+	h = MAX(2 * line + 1, d->box.height);
+	if (!carried.fill) {
+		for (i = 0; i < 4; i++) {   /* premultiplied */
+			fill[i] = (i < 3 ? focuscolor[i] : 1) * 0.22f;
+			rim[i] = (i < 3 ? focuscolor[i] : 1) * 0.9f;
+		}
+		carried.fill = wlr_scene_rect_create(layers[LyrFloat], w, h, fill);
+		carried.rim = wlr_scene_rect_create(layers[LyrFloat], w, h, rim);
+	}
+	if (!carried.fill || !carried.rim)
+		return;
+	wlr_scene_rect_set_size(carried.fill, w, h);
+	wlr_scene_rect_set_corner_radius(carried.fill, corner_radius);
+	wlr_scene_rect_set_size(carried.rim, w, h);
+	wlr_scene_rect_set_corner_radius(carried.rim, corner_radius);
+	wlr_scene_rect_set_clipped_region(carried.rim, (struct clipped_region){
+			.area = { line, line, w - 2 * line, h - 2 * line },
+			.corners = corner_radii_all(MAX(0, corner_radius - line)) });
+	wlr_scene_node_set_position(&carried.fill->node, d->box.x, d->box.y);
+	wlr_scene_node_set_position(&carried.rim->node, d->box.x, d->box.y);
+	wlr_scene_node_raise_to_top(&carried.fill->node);
+	wlr_scene_node_raise_to_top(&carried.rim->node);
+}
+
+/* The strip goes on by what shows the next column that way whole; 0 at its
+ * end. */
+static int
+stripstep(Monitor *m, int dir)
+{
+	struct wlr_box a = gaparea(m);
+	Place *p;
+	int past, by = 0;
+
+	wl_list_for_each(p, &places, link) {
+		if (!p->on || p->c->mon != m)
+			continue;
+		past = dir < 0 ? -p->rx : p->rx + p->w - a.width;
+		if (past > 0 && (!by || past < by))
+			by = past;
+	}
+	if (!by)
+		return 0;
+	stripof(filmof(m))->off += dir * by;
+	arrange(m);
+	return 1;
+}
+
+/* The drag ends, c put where it was let go or left where it was. */
+static void
+carryend(int put)
+{
+	Client *c = carried.c;
+	int moved = carried.moved;
+	Drop d = { 0 };
+
+	if (!c)
+		return;
+	if (put && moved)
+		dropat(c, cursor->x, cursor->y, &d);
+	drophint(NULL);
+	wl_event_source_timer_update(carried.timer, 0);
+	wl_list_remove(&carried.unmap.link);
+	carried.c = NULL;
+	carried.side = carried.moved = 0;
+	if (!moved)
+		return;
+	/* the pointer's window sets its own cursor again */
+	wlr_seat_pointer_clear_focus(seat);
+	dropin(c, &d);
+	if (d.how == DropNone && c->mon && isscroll(c->mon))   /* the view back to it */
+		stripchanged(c->mon);
+	motionnotify(0, NULL, 0, 0, 0, 0);
+}
+
+static void
+carriedgone(struct wl_listener *l, void *data)
+{
+	carried.moved = 0;   /* nothing to put anywhere */
+	carryend(0);
+	wlr_cursor_set_xcursor(cursor, cursor_mgr, "default");
+}
+
+/* Still where a drag can take it: not closed, sent away, floated or made
+ * fullscreen by a key meanwhile. */
+static int
+cancarry(Client *c)
+{
+	return c->mon && laidout(c->mon, c) && c->mon->lt[c->mon->sellt]->arrange;
+}
+
+/* The pointer has moved, or the strip under it. */
+static void
+carryto(void)
+{
+	Drop d;
+	int side;
+
+	if (locked || !cancarry(carried.c)) {
+		carryend(0);
+		return;
+	}
+	if (!carried.moved && fabs(cursor->x - carried.x0) < 3 && fabs(cursor->y - carried.y0) < 3)
+		return;
+	carried.moved = 1;
+	dropat(carried.c, cursor->x, cursor->y, &d);
+	drophint(&d);
+	side = !isscroll(d.m) ? 0 : cursor->x < d.m->m.x + edgescroll ? -1
+		: cursor->x >= d.m->m.x + d.m->m.width - edgescroll ? +1 : 0;
+	if (side != carried.side)
+		wl_event_source_timer_update(carried.timer, side ? edgems : 0);
+	carried.side = side;
+	wlr_cursor_set_xcursor(cursor, cursor_mgr, "all-scroll");
+}
+
+static int
+carryon(void *data)
+{
+	Monitor *m = xytomon(cursor->x, cursor->y);
+
+	if (!carried.c || !carried.side || !m || !isscroll(m))
+		return 0;
+	if (stripstep(m, carried.side))
+		wl_event_source_timer_update(carried.timer, edgems);
+	carryto();
+	return 0;
+}
+
+/* Super + left drag: a tiled window to another place, a floating one moves
+ * as it did. */
+static void
+movedrag(const Arg *arg)
+{
+	Client *c = NULL;
+
+	if (carried.c || coldrag.c)
+		return;
+	xytonode(cursor->x, cursor->y, NULL, &c, NULL, NULL, NULL);
+	if (!c || !c->mon || !cancarry(c)) {
+		moveresize(arg);
+		return;
+	}
+	if (!carried.timer && !(carried.timer = wl_event_loop_add_timer(event_loop, carryon, NULL)))
+		return;
+	carried.c = c;
+	carried.x0 = cursor->x;
+	carried.y0 = cursor->y;
+	carried.moved = carried.side = 0;
+	LISTEN(&client_surface(c)->events.unmap, &carried.unmap, carriedgone);
 }
 
 /* The window whose column the pointer is just right of, in the gap (or on
@@ -1365,6 +1809,10 @@ static void
 motionafter(struct wl_listener *l, void *data)
 {
 	bypointer = 0;
+	if (carried.c) {
+		carryto();
+		return;
+	}
 	if (coldrag.c)
 		dragcolumnto(cursor->x);
 	if (coldrag.c || (cursor_mode == CurNormal && gapat(cursor->x, cursor->y)))
@@ -1380,6 +1828,11 @@ buttonafter(struct wl_listener *l, void *data)
 	Monitor *m;
 
 	bypointer = 0;
+	if (carried.c) {
+		if (locked || (e->button == BTN_LEFT && e->state == WL_POINTER_BUTTON_STATE_RELEASED))
+			carryend(!locked && cancarry(carried.c));
+		return;
+	}
 	if (locked || !isscroll(selmon)) {
 		coldrag.c = clicked = NULL;
 		return;
@@ -1442,8 +1895,9 @@ setupfilms(void)
 /* Requests from the bar (bar/sxn-bar) and the dock (dock/sxn-dock), what
  * dwm takes as client messages to the root: a line each, "view <tag>" (from
  * 0), "layout <+1|-1>", "cycle <window>...", "close <window>", "send
- * <window> <tag>" (windows by their ext-foreign-toplevel identifier),
- * "windows" (Mission Control's snapshot), "captured" (it has begun
+ * <window> <tag>", "swap <window> <window>" (windows by their
+ * ext-foreign-toplevel identifier), "reorder <tag> <tag>" (the workspace at
+ * the first to the second's place), "windows" (Mission Control's snapshot), "captured" (it has begun
  * capturing windows), "carry <tag>" (the focused window there, and the view
  * with it: the trackpad's four-finger swipe) or "console" (Super + `'s, for
  * the three-finger swipe up), written to the FIFO "request" in
@@ -1510,8 +1964,10 @@ cycle(char *ids)
  * to the runtime folder's "windows" when it asks: a first line with the
  * tags in view, then the selected monitor's box, then a line a window,
  * bottom to top (the least recently focused first), as
- *   identifier TAB tags TAB x y w h TAB border TAB floating fullscreen TAB title
- * boxes in layout coordinates, the border included, a scrolling column's
+ *   identifier TAB tags TAB x y w h TAB border TAB floating fullscreen tiled
+ *   TAB title
+ * tiled being the monitor whose layout places it, from 1, or 0 when none
+ * does (two of the same monitor's can trade places), and boxes in layout coordinates, the border included, a scrolling column's
  * past the screen's edges too. Replaced whole. */
 static void
 writewindows(void)
@@ -1520,6 +1976,8 @@ writewindows(void)
 	char path[PATH_MAX], tmp[PATH_MAX + 8], *t;
 	struct wlr_box b;
 	Client *c;
+	Monitor *m;
+	int tiled;
 	FILE *f;
 
 	if (!run || !display || strchr(display, '/') || !selmon)
@@ -1534,8 +1992,15 @@ writewindows(void)
 		if (!c->foreign_toplevel_handle || !c->foreign_toplevel_handle->identifier || !c->mon)
 			continue;
 		b = stripbox(c);
-		fprintf(f, "%s\t%u\t%d %d %d %d\t%u\t%d %d\t", c->foreign_toplevel_handle->identifier, c->tags,
-			b.x, b.y, b.width, b.height, c->bw, c->isfloating, c->isfullscreen);
+		tiled = 0;
+		if (!c->isfloating && !c->isfullscreen && c->mon->lt[c->mon->sellt]->arrange)
+			wl_list_for_each(m, &mons, link) {
+				tiled++;
+				if (m == c->mon)
+					break;
+			}
+		fprintf(f, "%s\t%u\t%d %d %d %d\t%u\t%d %d %d\t", c->foreign_toplevel_handle->identifier, c->tags,
+			b.x, b.y, b.width, b.height, c->bw, c->isfloating, c->isfullscreen, tiled);
 		for (t = c->foreign_toplevel_handle->title; t && *t; t++)
 			fputc(*t == '\t' || *t == '\n' ? ' ' : *t, f);
 		fputc('\n', f);
@@ -1556,15 +2021,106 @@ sendto(Client *c, unsigned int tag)
 	printstatus();
 }
 
+/* Two windows trade places, on the strip too: one dropped on the other in
+ * Mission Control, as dwm's _SXN_SWAP. */
+static void
+trade(Client *a, Client *b)
+{
+	Strip *s;
+	Place *p, *q;
+	struct wlr_box ga, gb, box;
+	int i, j, k, l;
+
+	if (a == b || !a->mon || a->mon != b->mon)
+		return;
+	swaptiled(a, b);
+	s = VISIBLEON(a, a->mon) ? stripof(filmof(a->mon))
+		: &filmof(a->mon)->strip[a->tags & TAGMASK ? __builtin_ctz(a->tags & TAGMASK) : 0];
+	if ((i = stripfind(s, a, &k)) >= 0 && (j = stripfind(s, b, &l)) >= 0) {
+		s->col[i].win[k] = b;
+		s->col[j].win[l] = a;
+	}
+	/* out of view they trade boxes at once: arrange() lays out only what's
+	 * in view, and Mission Control shows the others too */
+	if (!VISIBLEON(a, a->mon) && !VISIBLEON(b, b->mon)) {
+		p = placeof(a);
+		q = placeof(b);
+		ga = stripbox(a);
+		gb = stripbox(b);
+		box = a->geom;
+		resize(a, b->geom, 0);
+		resize(b, box, 0);
+		p->x = gb.x, p->y = gb.y, p->w = gb.width, p->h = gb.height;
+		q->x = ga.x, q->y = ga.y, q->w = ga.width, q->h = ga.height;
+		i = p->rx, p->rx = q->rx, q->rx = i;
+		i = p->whole, p->whole = q->whole, q->whole = i;
+		p->geom = a->geom;
+		q->geom = b->geom;
+	}
+	arrange(a->mon);
+}
+
+/* Where tag t is once the workspace at from is taken out and put in at to. */
+static int
+movedtag(int t, int from, int to)
+{
+	if (t == from)
+		return to;
+	if (from < t && t <= to)
+		return t - 1;
+	return to <= t && t < from ? t + 1 : t;
+}
+
+static uint32_t
+movedtags(uint32_t ts, int from, int to)
+{
+	uint32_t out = ts & ~TAGMASK;   /* the console */
+	int t;
+
+	for (t = 0; t < TAGCOUNT; t++)
+		if (ts & 1u << t)
+			out |= 1u << movedtag(t, from, to);
+	return out;
+}
+
+/* A workspace to another place among them, those between moving up, as dwm's:
+ * its windows and strips go with it, and the view, so nothing on the screen
+ * changes. */
+static void
+moveworkspace(int from, int to)
+{
+	static Strip old[TAGCOUNT];
+	Client *c;
+	Monitor *m;
+	Film *f;
+	int t;
+
+	if (from < 0 || to < 0 || from >= TAGCOUNT || to >= TAGCOUNT || from == to)
+		return;
+	wl_list_for_each(c, &clients, link)
+		c->tags = movedtags(c->tags, from, to);
+	wl_list_for_each(m, &mons, link) {
+		m->tagset[0] = movedtags(m->tagset[0], from, to);
+		m->tagset[1] = movedtags(m->tagset[1], from, to);
+	}
+	wl_list_for_each(f, &films, link) {
+		memcpy(old, f->strip, sizeof(old));
+		for (t = 0; t < TAGCOUNT; t++)
+			f->strip[movedtag(t, from, to)] = old[t];
+		f->view = movedtags(f->view, from, to);
+	}
+	printstatus();
+}
+
 static void toggleconsole(const Arg *arg);
 
 static void
 request(const char *line)
 {
 	unsigned int tag;
-	int dir;
-	char ids[sizeof(requestbuf)];
-	Client *c;
+	int dir, from, to;
+	char ids[sizeof(requestbuf)], other[64];
+	Client *c, *with;
 	Monitor *m;
 	Arg a;
 
@@ -1593,6 +2149,11 @@ request(const char *line)
 			arrange(m);
 	} else if (sscanf(line, "send %63s %u", ids, &tag) == 2 && (c = clientbyid(ids))) {
 		sendto(c, tag);
+	} else if (sscanf(line, "swap %63s %63s", ids, other) == 2 && (c = clientbyid(ids)) &&
+	           (with = clientbyid(other))) {
+		trade(c, with);
+	} else if (sscanf(line, "reorder %d %d", &from, &to) == 2) {
+		moveworkspace(from, to);
 	} else if (!strncmp(line, "close ", 6) && (c = clientbyid(line + 6))) {
 		/* client.h's client_send_close, which comes after this file */
 #ifdef XWAYLAND
@@ -1889,11 +2450,14 @@ static const Key keys[] = {
 	{ ALT,                       XKB_KEY_Tab,              scrollstack,      {.i = +1} },
 	{ ALT|SHIFT,                 XKB_KEY_Tab,              scrollstack,      {.i = -1} },
 
-	/* The scrolling layout: these do nothing in the others */
+	/* Rearranging: the window trades places with the one on that side; in
+	 * the scrolling layout, the column or the window in it */
 	{ MODKEY|SHIFT,              XKB_KEY_Left,             scrollmovecolumn, {.i = -1} },
 	{ MODKEY|SHIFT,              XKB_KEY_Right,            scrollmovecolumn, {.i = +1} },
 	{ MODKEY|SHIFT,              XKB_KEY_Up,               scrollmoverow,    {.i = -1} },
 	{ MODKEY|SHIFT,              XKB_KEY_Down,             scrollmoverow,    {.i = +1} },
+
+	/* The scrolling layout: these do nothing in the others */
 	{ MODKEY,                    XKB_KEY_Home,             scrollend,        {.i = -1} },
 	{ MODKEY,                    XKB_KEY_End,              scrollend,        {.i = +1} },
 	{ MODKEY,                    XKB_KEY_bracketleft,      scrollconsume,    {.i = -1} }, /* into the column beside, or out of a shared one */
@@ -1978,7 +2542,8 @@ static const Key keys[] = {
 };
 
 static const Button buttons[] = {
-	{ MODKEY, BTN_LEFT,   moveresize,     {.ui = CurMove} },
+	{ MODKEY, BTN_LEFT,   movedrag,       {.ui = CurMove} },   /* a floating window; a tiled one to another place */
+	{ MODKEY|ALT, BTN_LEFT, moveresize,   {.ui = CurMove} },   /* out of the layout, floating */
 	{ MODKEY, BTN_MIDDLE, togglefloating, {0} },
 	{ MODKEY, BTN_RIGHT,  resizedrag,     {.ui = CurResize} },
 };

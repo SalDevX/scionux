@@ -101,7 +101,9 @@ start.
 ## Mission Control
 
 `mission/config.h`. It starts when asked and ends when it closes; workspaces
-are covered in `keys.md`. Its Layout mode (E, or Edit layout beside the
-workspaces) edits the workspace's zones for dwm's zones layout: presets, split
-(S), stack (V), remove (X), drag the dividers, drag windows into zones, Shift +
-arrows to move the selected one; every change is dwm's at once.
+are covered in `keys.md`, with layouts and rearranging windows: it has no part
+in either but trading two windows' places, when one is dropped on the other or
+with Shift and an arrow. Resting the pointer on a workspace along its top (or
+Ctrl and Left or Right) shows that one's windows without going there
+(`peekms` is how long it rests); dragging one along the top (or Ctrl, Shift
+and Left or Right) renumbers the workspaces.
