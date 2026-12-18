@@ -12,6 +12,7 @@
 /lib/*-protocol.c
 /lib/*-client-protocol.h
 /bar/sxn-bar
+/bar/sxn-bar-settings
 /dock/sxn-dock
 /dock/sxn-dock-settings
 /menu/sxn-menu

@@ -30,8 +30,17 @@ after they log out and back in. Their sizes and colours are the library's
 - **Something new on the bar is a plugin**, not a change to those files: the
   `scionux-make-bar-plugin` skill. A plugin lives in
   `~/.config/scionux/bar/plugins/<name>/` and needs no rebuild.
-- The clock's formats, the font and sizes, the see-through background
-  (`bgalpha`) and the tray drawer are in `bar/config.h`.
+- The clock's formats, the font and sizes and the tray drawer are in
+  `bar/config.h`. The bar's look is the user's, not config.h's: Bar Settings
+  (`sxn-panel bar`, or a right click on an empty part of the bar) writes
+  `style` (auto, glass, solid, minimal), `corners` (square, round), `text`
+  (auto, light, dark) and `opacity` (10 to 100, Glass's) in
+  `~/.config/scionux/bar/`, and the bar follows them at once. The bar draws
+  its own corners; picom's `rounded-corners-exclude` must keep listing
+  `class_g = 'sxn-bar'`, or picom rounds it whatever the setting. Auto, the default, reads the wallpaper behind the
+  bar whenever it changes and keeps the text readable on it (the theme's
+  text with no backdrop, else dark text, else the least backdrop): if the bar
+  is hard to read, check that the style is Auto before changing anything.
 - What's playing shows left of the clock, drawn by the bar itself from the
   root's `_SXN_MEDIA`, which `sxn-media daemon` writes from the MPRIS
   players. `sxn-media play-pause|next|previous|select <player>` controls

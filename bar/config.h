@@ -2,14 +2,25 @@
  * milliseconds. Rebuild with make -C bar after changing them. Glyphs are
  * Nerd Font codepoints. */
 
-/* The bar: 26 pixels, see-through, 8 pixels in from each side. The
+/* The bar: 26 pixels, 8 pixels in from each side. The
  * height must match barheight in dwm/config.h, which keeps the space free.
  * The sizes below that aren't const are for text size 12: the bar
  * scales them by the display panel's text size at login (dv_px), as dwm
  * scales its barheight and the panels theirs. */
 static int barheight  = 26;
 static int sidemargin = 8;
-static const double bgalpha = 0.0;   /* 0: the wallpaper shows through; up to 1 for the theme's background */
+
+/* Its look is the user's, from the Bar Settings panel (sxn-bar-settings:
+ * the files style, text and opacity in ~/.config/scionux/bar): Auto
+ * (the default), Glass, Solid or Minimal, and the text Auto, Light or Dark.
+ * Auto keeps the wallpaper when the text is readable on it and adds the
+ * least backdrop that makes it so; readable is mincontrast against the
+ * lightest and darkest 5% of the wallpaper behind the bar (WCAG's 4.5:1
+ * for text). */
+static const int glassopacity    = 62;    /* Glass's backdrop, percent, until the panel sets another */
+static const int barradius       = 10;    /* the corners when the panel says Round: picom's radius, as the panels' */
+static const double mincontrast  = 4.5;
+static const double solidedge    = 0.12;  /* Solid's bottom edge: the text colour, faint */
 
 static const char *font     = "JetBrainsMono Nerd Font";
 static int textsize   = 12;    /* the clock and labels */
@@ -65,3 +76,9 @@ static const char *trayglyph = ""; /* the chevron */
 
 static const char *statuscmd = "sxn-bar-status";
 static const char *actioncmd = "sxn-bar-action";
+
+/* The Bar Settings panel (sxn-bar-settings), which a right click on an
+ * empty part of the bar opens under the pointer. */
+static const int settingswidth = 380;  /* the card's whole width: four buttons with their labels */
+static const int settingsgap   = 4;    /* between the bar and the card, as the other panels */
+static const int settingsedge  = 8;    /* how close the card comes to the screen's sides */

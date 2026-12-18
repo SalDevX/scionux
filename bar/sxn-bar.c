@@ -10,6 +10,18 @@
  * behind a chevron until the pointer comes to it, then Bluetooth, audio,
  * network, display and battery.
  *
+ * Its look is the user's (the Bar Settings panel, sxn-bar-settings, which a
+ * right click on an empty part of the bar opens): Auto, Glass, Solid or
+ * Minimal, its corners Square or Round (drawn here: picom's config leaves
+ * the bar out of its rounding), the text Auto, Light or Dark, Glass's
+ * opacity; files in
+ * ~/.config/scionux/bar, followed with inotify. Auto reads the wallpaper
+ * behind the bar (on X the root's picture, _XROOTPMAP_ID, which feh sets;
+ * under dwl the file sxn-background saved, cropped as swaybg fills) each
+ * time it changes, and picks the theme's text with no backdrop if that is
+ * readable there, else the theme's background colour as text, else the
+ * least backdrop that makes the text readable.
+ *
  * dwm's config.h hides dwm's own bar, keeps its space free, and publishes the
  * tags and layout on root window properties; this asks dwm to change them
  * with client messages. The modules come from sxn-bar-status, one
@@ -42,7 +54,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
+#include <stdint.h>
 #include <sys/select.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -68,14 +82,14 @@
 enum { NetCurrentDesktop, NetNumberOfDesktops, NetActiveWindow, NetWMWindowType,
 	NetWMWindowTypeDock, SxnBarState, SxnLayout, SxnCycleLayout, SxnTheme,
 	ComptonShadow, Utf8String, TraySelection, TrayOpcode, TrayOrientation, TrayVisual,
-	Manager, XembedInfo, Xembed, SxnWorkspaces, SxnMedia, SxnTextSize, AtomLast };
+	Manager, XembedInfo, Xembed, SxnWorkspaces, SxnMedia, SxnTextSize, XRootPmapId, AtomLast };
 static const char *atomnames[AtomLast] = {
 	"_NET_CURRENT_DESKTOP", "_NET_NUMBER_OF_DESKTOPS", "_NET_ACTIVE_WINDOW",
 	"_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_DOCK", "_SXN_BAR_STATE", "_SXN_LAYOUT",
 	"_SXN_CYCLE_LAYOUT", "_SXN_THEME", "_COMPTON_SHADOW", "UTF8_STRING",
 	"_NET_SYSTEM_TRAY_S0", "_NET_SYSTEM_TRAY_OPCODE", "_NET_SYSTEM_TRAY_ORIENTATION",
 	"_NET_SYSTEM_TRAY_VISUAL", "MANAGER", "_XEMBED_INFO", "_XEMBED", "_SXN_WORKSPACES",
-	"_SXN_MEDIA", "_SXN_TEXTSIZE",
+	"_SXN_MEDIA", "_SXN_TEXTSIZE", "_XROOTPMAP_ID",
 };
 
 /* _SXN_BAR_STATE, as dwm's config.h writes it */
@@ -137,6 +151,21 @@ static double wremake;        /* when to ask for a surface again, its output gon
 static int runfd = -1, themefd = -1;
 static guint widle, wtimer, wstatuswatch;
 static int wstatusfd = -1;
+
+/* The look: the user's choice, and what it comes to on the wallpaper: the
+ * backdrop's colour and alpha, and the colour drawn on it (ink). The
+ * wallpaper behind the bar is kept as samples, rgb triples. */
+enum { StyleAuto, StyleGlass, StyleSolid, StyleMinimal };
+enum { TextAuto, TextLight, TextDark };
+static const char *stylenames[] = { "auto", "glass", "solid", "minimal" };
+static const char *textnames[]  = { "auto", "light", "dark" };
+static const char *cornernames[] = { "square", "round" };
+static int barstyle = StyleAuto, bartext = TextAuto, baropacity = glassopacity, barround;
+static char confdir[PATH_MAX];
+static int conffd = -1;
+static double ink[3] = { 1, 1, 1 }, backdrop[3], backalpha;
+static unsigned char *strip;
+static int nstrip;
 
 static pid_t statuspid;
 static int statusfd = -1;
@@ -328,13 +357,316 @@ readmedia(void)
 
 /* --------------------------------------------------------------- the theme */
 
+static void decidelook(void);
+
 /* The theme's colours: the background, the foreground, and the accent dwm
  * marks the focused window with. */
 static void
 loadcolors(void)
 {
 	dv_themeload(&theme);
+	decidelook();
 	needdraw = 1;
+}
+
+/* ---------------------------------------------------------------- the look */
+
+/* An sRGB channel, 0 to 1, as linear light. */
+static double
+linear(double c)
+{
+	return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+
+static double
+luminance(const double rgb[3])
+{
+	return 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
+}
+
+static double
+ratio(double a, double b)
+{
+	return a > b ? (a + 0.05) / (b + 0.05) : (b + 0.05) / (a + 0.05);
+}
+
+/* The worst contrast colour c has on the wallpaper behind the bar, under a
+ * backdrop of colour back at alpha a: against its lightest 5% and its
+ * darkest 5%, so a busy wallpaper is judged by its worst parts. */
+static double
+worstcontrast(const double c[3], const double back[3], double a)
+{
+	static double lin[256];
+	static unsigned hist[1024];
+	double l = luminance(c), lo = 0, hi = 0, v;
+	int i, k, idx, sum;
+
+	if (!nstrip)
+		return 21;
+	if (lin[255] == 0)
+		for (i = 0; i < 256; i++)
+			lin[i] = linear(i / 255.0);
+	memset(hist, 0, sizeof hist);
+	for (i = 0; i < nstrip; i++) {
+		static const double w[3] = { 0.2126, 0.7152, 0.0722 };
+
+		v = 0;
+		for (k = 0; k < 3; k++) {   /* blended as the compositor does, in sRGB */
+			idx = (int)lround(255 * (a * back[k]) + (1 - a) * strip[3 * i + k]);
+			v += w[k] * lin[idx < 0 ? 0 : idx > 255 ? 255 : idx];
+		}
+		hist[(int)(v * 1023.999)]++;
+	}
+	for (i = 0, sum = 0; i < 1024; i++)
+		if ((sum += hist[i]) >= nstrip * 0.05) {
+			lo = (i + 0.5) / 1024;
+			break;
+		}
+	for (i = 0, sum = 0; i < 1024; i++)
+		if ((sum += hist[i]) >= nstrip * 0.95) {
+			hi = (i + 0.5) / 1024;
+			break;
+		}
+	return MIN(ratio(l, lo), ratio(l, hi));
+}
+
+/* The theme colour that isn't c: the backdrop under c. */
+static const double *
+otherof(const double *c)
+{
+	return c == theme.fg ? theme.bg : theme.fg;
+}
+
+static void
+setlook(const double *c, double alpha)
+{
+	memcpy(ink, c, sizeof ink);
+	memcpy(backdrop, otherof(c), sizeof backdrop);
+	backalpha = alpha;
+	needdraw = 1;
+}
+
+/* With the text left to Auto under a backdrop at alpha a: the theme's text
+ * on its background, unless that isn't readable and the other way round
+ * reads better. */
+static const double *
+pickink(const double *want, double a)
+{
+	double mine, other;
+
+	if (bartext != TextAuto || !nstrip)
+		return want;
+	mine = worstcontrast(theme.fg, theme.bg, a);
+	if (mine >= mincontrast)
+		return theme.fg;
+	other = worstcontrast(theme.bg, theme.fg, a);
+	return other > mine ? theme.bg : theme.fg;
+}
+
+/* What the style and text choices come to on the wallpaper behind the bar:
+ * see the top of this file. A window that can't be see-through is Solid,
+ * and an unknown wallpaper makes Auto a Glass. */
+static void
+decidelook(void)
+{
+	int light = luminance(theme.fg) >= luminance(theme.bg), style = barstyle, i;
+	const double *want = bartext == TextLight ? (light ? theme.fg : theme.bg)
+	                   : bartext == TextDark ? (light ? theme.bg : theme.fg) : theme.fg;
+	double glass = baropacity / 100.0;
+
+	if (!wl && vis.depth != 32)
+		style = StyleSolid;
+	switch (style) {
+	case StyleSolid:
+		setlook(want, 1);
+		break;
+	case StyleGlass:
+		setlook(pickink(want, glass), glass);
+		break;
+	case StyleMinimal:
+		setlook(pickink(want, 0), 0);
+		break;
+	default:
+		if (!nstrip) {
+			setlook(want, glass);
+		} else if (worstcontrast(want, otherof(want), 0) >= mincontrast) {
+			setlook(want, 0);
+		} else if (bartext == TextAuto && worstcontrast(theme.bg, theme.fg, 0) >= mincontrast) {
+			setlook(theme.bg, 0);
+		} else {
+			for (i = 1; i < 20 && worstcontrast(want, otherof(want), i / 20.0) < mincontrast; i++);
+			setlook(want, i / 20.0);
+		}
+		break;
+	}
+}
+
+static int
+choice(const char *name, const char **names, int n, int def)
+{
+	char path[PATH_MAX + 32], line[32], *p;
+	FILE *f;
+	int i, got = def;
+
+	snprintf(path, sizeof path, "%s/%s", confdir, name);
+	if (!(f = fopen(path, "r")))
+		return def;
+	if (fgets(line, sizeof line, f)) {
+		line[strcspn(line, " \t\r\n")] = '\0';
+		for (i = 0; i < n; i++)
+			if (!strcmp(line, names[i]))
+				got = i;
+		if (!names && (i = (int)strtol(line, &p, 10)) > 0 && p != line)
+			got = i;
+	}
+	fclose(f);
+	return got;
+}
+
+static void
+readlook(void)
+{
+	barstyle = choice("style", stylenames, LENGTH(stylenames), StyleAuto);
+	bartext = choice("text", textnames, LENGTH(textnames), TextAuto);
+	baropacity = choice("opacity", NULL, 0, glassopacity);
+	barround = choice("corners", cornernames, LENGTH(cornernames), 0);
+	baropacity = baropacity < 10 ? 10 : baropacity > 100 ? 100 : baropacity;
+}
+
+/* The settings' folder, made if it isn't there, followed with inotify. */
+static void
+watchlook(void)
+{
+	const char *config = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+	char *p;
+
+	if (config && *config)
+		snprintf(confdir, sizeof confdir, "%s/scionux/bar", config);
+	else
+		snprintf(confdir, sizeof confdir, "%s/.config/scionux/bar", home ? home : "");
+	for (p = confdir + 1; *p; p++)
+		if (*p == '/') {
+			*p = '\0';
+			mkdir(confdir, 0755);
+			*p = '/';
+		}
+	mkdir(confdir, 0755);
+	if ((conffd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC)) >= 0
+		&& inotify_add_watch(conffd, confdir, IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE | IN_MOVED_FROM) < 0) {
+		close(conffd);
+		conffd = -1;
+	}
+	readlook();
+}
+
+/* The panel wrote a setting. */
+static void
+lookchanged(void)
+{
+	static const char *const names[] = { "style", "text", "opacity", "corners" };
+
+	if (dv_runchanges(conffd, names, LENGTH(names))) {
+		readlook();
+		decidelook();
+		needdraw = 1;   /* the corners alone decide nothing */
+	}
+}
+
+static void
+clearstrip(void)
+{
+	free(strip);
+	strip = NULL;
+	nstrip = 0;
+}
+
+/* On X: the strip of the root's picture (feh's _XROOTPMAP_ID) behind the
+ * bar, every other pixel each way. */
+static void
+xreadstrip(void)
+{
+	unsigned long n, v;
+	unsigned char *d = getprop(root, atom[XRootPmapId], XA_PIXMAP, &n);
+	Pixmap pm = d && n ? (Pixmap)*(unsigned long *)d : None;
+	unsigned int pw, ph, bw, depth;
+	Window r;
+	XImage *img;
+	int x, y, w, h;
+
+	if (d)
+		XFree(d);
+	clearstrip();
+	if (!pm || !XGetGeometry(dpy, pm, &r, &x, &y, &pw, &ph, &bw, &depth))
+		return;
+	w = MIN(sw, (int)pw);
+	h = MIN(barheight, (int)ph);
+	if (w <= 0 || h <= 0 || !(img = XGetImage(dpy, pm, 0, 0, w, h, AllPlanes, ZPixmap)))
+		return;
+	/* a pixmap's image has no masks of its own: the screen's visual's */
+	if (!img->red_mask) {
+		img->red_mask = DefaultVisual(dpy, screen)->red_mask;
+		img->green_mask = DefaultVisual(dpy, screen)->green_mask;
+		img->blue_mask = DefaultVisual(dpy, screen)->blue_mask;
+	}
+	if (img->red_mask == 0xff0000 && img->green_mask == 0xff00 && img->blue_mask == 0xff
+		&& (strip = malloc(3 * ((w + 1) / 2) * ((h + 1) / 2))))
+		for (y = 0; y < h; y += 2)
+			for (x = 0; x < w; x += 2, nstrip++) {
+				v = XGetPixel(img, x, y);
+				strip[3 * nstrip] = v >> 16 & 0xff;
+				strip[3 * nstrip + 1] = v >> 8 & 0xff;
+				strip[3 * nstrip + 2] = v & 0xff;
+			}
+	XDestroyImage(img);
+}
+
+/* Under dwl: the wallpaper sxn-background shows, filled into the bar's
+ * output as swaybg -m fill does (scaled to cover it, centred), its strip
+ * behind the bar. */
+static void
+wreadstrip(void)
+{
+	char file[PATH_MAX];
+	int ow[8], oh[8], n, i, oheight = 0, iw, ih, stride, x, y, ix, iy;
+	double k, x0, y0;
+	cairo_surface_t *img;
+	uint32_t *data, v;
+	FILE *p;
+
+	clearstrip();
+	if (sw <= 0 || !(p = popen("sxn-background current 2>/dev/null", "r")))
+		return;
+	file[0] = '\0';
+	if (!fgets(file, sizeof file, p))
+		file[0] = '\0';
+	pclose(p);
+	file[strcspn(file, "\n")] = '\0';
+	n = dv_woutputs(wl, ow, oh, 8);
+	for (i = 0; i < n && !oheight; i++)
+		if (ow[i] == sw)
+			oheight = oh[i];
+	if (!oheight && n)
+		oheight = oh[0];
+	if (!*file || oheight <= 0 || !(img = dv_image(file, sw, oheight)))
+		return;
+	iw = cairo_image_surface_get_width(img);
+	ih = cairo_image_surface_get_height(img);
+	stride = cairo_image_surface_get_stride(img) / 4;
+	data = (uint32_t *)cairo_image_surface_get_data(img);
+	k = MAX((double)sw / iw, (double)oheight / ih);
+	x0 = (sw - iw * k) / 2;
+	y0 = (oheight - ih * k) / 2;
+	if (data && (strip = malloc(3 * ((sw + 1) / 2) * ((barheight + 1) / 2))))
+		for (y = 0; y < barheight; y += 2)
+			for (x = 0; x < sw; x += 2, nstrip++) {
+				ix = (int)((x - x0) / k);
+				iy = (int)((y - y0) / k);
+				v = data[MIN(MAX(iy, 0), ih - 1) * stride + MIN(MAX(ix, 0), iw - 1)];
+				strip[3 * nstrip] = v >> 16 & 0xff;
+				strip[3 * nstrip + 1] = v >> 8 & 0xff;
+				strip[3 * nstrip + 2] = v & 0xff;
+			}
+	cairo_surface_destroy(img);
 }
 
 static unsigned long
@@ -413,7 +745,7 @@ loadplugins(void)
 			ok = strcmp(e->d_name, centermodules[i]) != 0;
 		for (i = 0; ok && i < LENGTH(rightmodules); i++)
 			ok = strcmp(e->d_name, rightmodules[i]) != 0;
-		ok = ok && strcmp(e->d_name, "menu") && strcmp(e->d_name, "clock");
+		ok = ok && strcmp(e->d_name, "menu") && strcmp(e->d_name, "clock") && strcmp(e->d_name, "bar");
 		snprintf(path, sizeof path, "%s/%s/status", dir, e->d_name);
 		if (ok && access(path, X_OK) == 0)
 			snprintf(pluginnames[nplugins++], sizeof pluginnames[0], "%s", e->d_name);
@@ -753,6 +1085,35 @@ scrolloffset(void)
 	return (int)floor(mediaclipw - t * (mediaclipw + medialabelpx));
 }
 
+/* The backdrop over the whole clip, Solid's edge along the bottom; drawing
+ * goes on over it. Round corners are cut here, clear outside them (not
+ * where the window can't be see-through: there they'd be black). */
+static void
+paintbackdrop(cairo_t *cr)
+{
+	int round = barround && (wl || vis.depth == 32);
+
+	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_rgba(cr, 0, 0, 0, 0);
+	if (round)
+		cairo_paint(cr);
+	cairo_save(cr);
+	if (round) {
+		dv_roundrect(cr, 0, 0, sw, barheight, barradius);
+		cairo_clip(cr);
+	}
+	cairo_set_source_rgba(cr, backdrop[0], backdrop[1], backdrop[2], backalpha);
+	cairo_paint(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+	if (backalpha >= 1) {
+		cairo_rectangle(cr, 0, barheight - 1, sw, 1);
+		cairo_set_source_rgba(cr, ink[0], ink[1], ink[2], solidedge);
+		cairo_fill(cr);
+	}
+	cairo_restore(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+}
+
 /* The label alone, at offset in its clip: a scroll's frame repaints only
  * this, copying the label from a picture made at the full draw. */
 static void
@@ -764,16 +1125,13 @@ drawlabel(cairo_t *cr, int offset)
 		labelpic = wl ? dv_scaledimage(CAIRO_FORMAT_ARGB32, medialabelpx + 2, barheight, dv_wscale(wsurf))
 		              : cairo_surface_create_similar_image(surface, CAIRO_FORMAT_ARGB32, medialabelpx + 2, barheight);
 		lc = cairo_create(labelpic);
-		text(lc, 0, 0, medialabel, textfont, theme.fg, 1);
+		text(lc, 0, 0, medialabel, textfont, ink, 1);
 		cairo_destroy(lc);
 	}
 	cairo_save(cr);
 	cairo_rectangle(cr, mediaclipx, 0, mediaclipw, barheight);
 	cairo_clip(cr);
-	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-	cairo_set_source_rgba(cr, theme.bg[0], theme.bg[1], theme.bg[2], bgalpha);
-	cairo_paint(cr);
-	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+	paintbackdrop(cr);
 	cairo_set_source_surface(cr, labelpic, mediaclipx + offset, 0);
 	cairo_paint(cr);
 	cairo_restore(cr);
@@ -854,7 +1212,7 @@ drawmark(cairo_t *cr, double x, double y)
 			cairo_line_to(cr, mark[i].p[j][0], mark[i].p[j][1]);
 		cairo_close_path(cr);
 	}
-	cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
+	cairo_set_source_rgb(cr, ink[0], ink[1], ink[2]);
 	cairo_fill(cr);
 	cairo_move_to(cr, wedge.p[0][0], wedge.p[0][1]);
 	for (j = 1; j < wedge.n; j++)
@@ -878,10 +1236,7 @@ draw(void)
 	nregions = 0;
 	updateclock();
 	cairo_push_group(cr);
-	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-	cairo_set_source_rgba(cr, theme.bg[0], theme.bg[1], theme.bg[2], bgalpha);
-	cairo_paint(cr);
-	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+	paintbackdrop(cr);
 
 	/* Left: the menu button and the workspaces. */
 	x = sidemargin;
@@ -890,7 +1245,7 @@ draw(void)
 	x += markslot();
 	for (i = 0; i < ntags; i++) {
 		long bit = 1L << i;
-		const double *rgb = state[BarUrgent] & bit ? theme.accent : theme.fg;
+		const double *rgb = state[BarUrgent] & bit ? theme.accent : ink;
 		double alpha = state[BarOccupied] & bit || state[BarView] & bit ? 1 : emptyalpha;
 
 		if (!tagshown(i))
@@ -908,7 +1263,7 @@ draw(void)
 	/* Middle: the clock in the centre, the toggles that are on before it. */
 	cw = measure(cr, clocktext, textfont);
 	x = (sw - cw) / 2;
-	text(cr, x, 0, clocktext, textfont, theme.fg, 1);
+	text(cr, x, 0, clocktext, textfont, ink, 1);
 	addregion(x - 4, x + cw + 4, RegClock, 0);
 
 	/* After the clock, the plugins that asked for the middle, in name order. */
@@ -919,9 +1274,9 @@ draw(void)
 		if (!plugincenter[j] || !(m = findmodule(pluginnames[j])) || !*m->glyph)
 			continue;
 		pw = iconslot + (*m->label ? measure(cr, m->label, textfont) + 4 : 0);
-		text(cr, w, iconslot, m->glyph, glyphfont, m->urgent ? theme.urgent : theme.fg, 1);
+		text(cr, w, iconslot, m->glyph, glyphfont, m->urgent ? theme.urgent : ink, 1);
 		if (*m->label)
-			text(cr, w + iconslot - 2, 0, m->label, textfont, theme.fg, 1);
+			text(cr, w + iconslot - 2, 0, m->label, textfont, ink, 1);
 		addregion(w, w + pw, RegModule, m - modules);
 		w += pw;
 	}
@@ -930,7 +1285,7 @@ draw(void)
 		if (!(m = findmodule(centermodules[j])) || !*m->glyph)
 			continue;
 		x -= iconslot;
-		text(cr, x, iconslot, m->glyph, glyphfont, theme.fg, 1);
+		text(cr, x, iconslot, m->glyph, glyphfont, ink, 1);
 		addregion(x, x + iconslot, RegModule, m - modules);
 	}
 
@@ -938,7 +1293,11 @@ draw(void)
 	 * label clipped to medialabelw, 7px in from either side. */
 	if (mediaon) {
 		const char *g = mediaplaying ? mediapause : mediaplay;
-		double k = mediaplaying ? 1 : 1.5, dim[3] = { theme.fg[0] / k, theme.fg[1] / k, theme.fg[2] / k };
+		double k = mediaplaying ? 1 : 1.5, dim[3];
+		int lightink = luminance(ink) >= 0.18;
+
+		for (i = 0; i < 3; i++)   /* toward the backdrop's side */
+			dim[i] = lightink ? ink[i] / k : 1 - (1 - ink[i]) / k;
 		int gw = measure(cr, g, textfont);
 
 		medialabelpx = *medialabel ? measure(cr, medialabel, textfont) : 0;
@@ -963,9 +1322,9 @@ draw(void)
 			continue;
 		w = iconslot + (*m->label ? measure(cr, m->label, textfont) + 4 : 0);
 		x -= w;
-		text(cr, x, iconslot, m->glyph, glyphfont, m->urgent ? theme.urgent : theme.fg, 1);
+		text(cr, x, iconslot, m->glyph, glyphfont, m->urgent ? theme.urgent : ink, 1);
 		if (*m->label)
-			text(cr, x + iconslot - 2, 0, m->label, textfont, theme.fg, 1);
+			text(cr, x + iconslot - 2, 0, m->label, textfont, ink, 1);
 		addregion(x, j == LENGTH(rightmodules) - 1 ? sw : x + w, RegModule, m - modules);
 	}
 	for (j = nplugins; j-- > 0;) {
@@ -973,16 +1332,16 @@ draw(void)
 			continue;
 		w = iconslot + (*m->label ? measure(cr, m->label, textfont) + 4 : 0);
 		x -= w;
-		text(cr, x, iconslot, m->glyph, glyphfont, m->urgent ? theme.urgent : theme.fg, 1);
+		text(cr, x, iconslot, m->glyph, glyphfont, m->urgent ? theme.urgent : ink, 1);
 		if (*m->label)
-			text(cr, x + iconslot - 2, 0, m->label, textfont, theme.fg, 1);
+			text(cr, x + iconslot - 2, 0, m->label, textfont, ink, 1);
 		addregion(x, x + w, RegModule, m - modules);
 	}
 	trayx1 = x;
 	n = trayshown();
 	if (n && traydrawer && !trayopen) {
 		x -= iconslot;
-		text(cr, x, iconslot, trayglyph, glyphfont, theme.fg, emptyalpha);
+		text(cr, x, iconslot, trayglyph, glyphfont, ink, emptyalpha);
 	} else if (n) {
 		x -= n * (trayicon + 8) + 4;
 	}
@@ -1075,8 +1434,11 @@ click(int x, unsigned int button)
 	Hit *r = hitat(x);
 	int only;
 
-	if (!r)
+	if (!r) {   /* the bar's own space: its settings */
+		if (button == 3)
+			action("bar", button, x);
 		return;
+	}
 	switch (r->kind) {
 	case RegMenu:
 		action("menu", button, (r->x0 + r->x1) / 2);
@@ -1198,7 +1560,8 @@ handle(XEvent *ev)
 				sw = ev->xconfigure.width;
 				XResizeWindow(dpy, barwin, sw, barheight);
 				cairo_xlib_surface_set_size(surface, sw, barheight);
-				needdraw = 1;
+				xreadstrip();
+				decidelook();
 			}
 		} else if ((t = findicon(ev->xconfigure.window))
 			&& (ev->xconfigure.width != trayicon || ev->xconfigure.height != trayicon)) {
@@ -1249,6 +1612,9 @@ handle(XEvent *ev)
 				readmedia();
 			} else if (ev->xproperty.atom == atom[SxnTextSize]) {
 				textsizechanged();
+			} else if (ev->xproperty.atom == atom[XRootPmapId]) {
+				xreadstrip();   /* a new wallpaper */
+				decidelook();
 			}
 		} else if ((t = findicon(ev->xproperty.window)) && ev->xproperty.atom == atom[XembedInfo]) {
 			xembedinfo(t);
@@ -1284,6 +1650,7 @@ common(void)
 	for (i = 0; i < LENGTH(rightmodules); i++)
 		modules[nmodules++].name = rightmodules[i];
 	loadplugins();
+	watchlook();
 	sa.sa_handler = wantreload;
 	sigaction(SIGUSR1, &sa, NULL);
 }
@@ -1313,6 +1680,7 @@ setup(void)
 	surface = cairo_xlib_surface_create(dpy, barwin, vis.visual, sw, barheight);
 
 	XSelectInput(dpy, root, PropertyChangeMask | StructureNotifyMask);
+	xreadstrip();
 	loadcolors();
 	textsizechanged(); /* set while no bar ran: start again at it */
 	readstate();
@@ -1405,6 +1773,11 @@ wconfigure(DvWsurface *s, int w, int h, void *data)
 		if (surface)
 			cairo_surface_destroy(surface);
 		surface = dv_scaledimage(CAIRO_FORMAT_ARGB32, w, h, dv_wscale(s));
+		if (w != sw) {   /* the wallpaper behind it, on this output */
+			sw = w;
+			wreadstrip();
+			decidelook();
+		}
 		sw = w, wh = h, wk = dv_wscale(s);
 	}
 	mapped = 1;
@@ -1541,8 +1914,18 @@ wfdready(gint fd, GIOCondition cond, gpointer data)
 			wreadstate();
 		if (hits & 2)
 			readmedia();
-	} else if (dv_runchanged(themefd, "theme.name")) {
-		loadcolors();
+	} else if (fd == conffd) {
+		lookchanged();
+	} else {
+		static const char *const names[] = { "theme.name", "background" };
+		unsigned hits = dv_runchanges(themefd, names, 2);
+
+		if (hits & 2)   /* sxn-background saved a new wallpaper */
+			wreadstrip();
+		if (hits & 1)
+			loadcolors();
+		else if (hits & 2)
+			decidelook();
 	}
 	wkick();
 	return G_SOURCE_CONTINUE;
@@ -1593,6 +1976,8 @@ wmain(void)
 		g_unix_fd_add(runfd, G_IO_IN, wfdready, NULL);
 	if ((themefd = watchtheme()) >= 0)
 		g_unix_fd_add(themefd, G_IO_IN, wfdready, NULL);
+	if (conffd >= 0)
+		g_unix_fd_add(conffd, G_IO_IN, wfdready, NULL);
 	sni_start(trayicon, traychanged);
 	loadcolors();
 	wreadstate();
@@ -1665,8 +2050,16 @@ main(int argc, char *argv[])
 			if (statusfd > maxfd)
 				maxfd = statusfd;
 		}
-		if (select(maxfd + 1, &fds, NULL, NULL, &tv) > 0 && statusfd >= 0
-			&& FD_ISSET(statusfd, &fds))
-			readstatus();
+		if (conffd >= 0) {
+			FD_SET(conffd, &fds);
+			if (conffd > maxfd)
+				maxfd = conffd;
+		}
+		if (select(maxfd + 1, &fds, NULL, NULL, &tv) > 0) {
+			if (statusfd >= 0 && FD_ISSET(statusfd, &fds))
+				readstatus();
+			if (conffd >= 0 && FD_ISSET(conffd, &fds))
+				lookchanged();
+		}
 	}
 }
