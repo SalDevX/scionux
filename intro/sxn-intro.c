@@ -1206,16 +1206,24 @@ writepng(cairo_surface_t *s, const char *dir, const char *name)
 	return 1;
 }
 
+/* The splash's mark is the size the welcome draws it on its 1280x800 stage:
+ * SPLASHAT pixels to a unit of the mark at 1x, twice that at 2x. */
+#define SPLASHAT MARKAT
+
 /* One set of the splash's pictures, k pixels to a unit of the mark, into dir:
  * the frames, and the light. A frame is cut to what it draws, then widened to
  * have the mark's middle at its own, so the theme places it by its size. */
 static int
 splashset(const char *dir, double k, int fps, int n)
 {
-	/* room for all it draws, round the mark's own box: in its units, then pixels */
+	/* room for all it draws, round the mark's own box, in its units */
 	const double L = -150, T = -340, R = MARKW + 150, B = 220;
-	int ox = (int)floor(L * k), oy = (int)floor(T * k), w = (int)ceil(R * k) - ox, h = (int)ceil(B * k) - oy;
-	int cx = (int)lround(MARKW / 2.0 * k) - ox, cy = (int)lround(50 * k) - oy;   /* the middle, in the room */
+	/* the mark's middle, in pixels from its top left, on a pixel's corner in
+	 * the room (cx, cy), so the frames' middle is the mark's at any k */
+	double mx0 = MARKW / 2.0 * k, my0 = 50 * k;
+	int cx = (int)ceil(mx0 - L * k), cy = (int)ceil(my0 - T * k);
+	int w = cx + (int)ceil(R * k - mx0), h = cy + (int)ceil(B * k - my0);
+	double ox = mx0 - cx, oy = my0 - cy;     /* the room's top left, from the mark's */
 	int halo = (int)ceil(270 * k), i, x, y, mx, my, stride, bad = 0, b[4];
 	cairo_surface_t *f, *c;
 	char name[64];
@@ -1269,14 +1277,15 @@ splashset(const char *dir, double k, int fps, int n)
  * to what it draws (Plymouth draws in software, and what it redraws is what
  * costs) and centred on the mark's middle, and the light behind the mark once,
  * at its size (halo.png), which the theme lays under the frames, faint, and
- * scales for the burst when the wedge is set. Two sets, 1x and 2x (a pixel to
- * a unit of the mark, and two), in folders of those names. opening.script is
- * the numbers the theme's script needs, in 1x's pixels from the mark's top
- * left (2x's are twice them), and seconds. */
+ * scales for the burst when the wedge is set. Two sets, 1x and 2x (SPLASHAT
+ * pixels to a unit of the mark, and twice that), in folders of those names.
+ * opening.script is the numbers the theme's script needs, in 1x's pixels from
+ * the mark's top left (2x's are twice them), and seconds. */
 static int
 splash(const char *dir, int fps)
 {
 	const Times *s = &splashtimes;
+	const double a = SPLASHAT;
 	int n = (int)ceil(s->end * fps) + 1, k, bad = 0;
 	char path[4096];
 	FILE *out;
@@ -1285,20 +1294,21 @@ splash(const char *dir, int fps)
 	nolight = 1;
 	for (k = 1; k <= 2 && !bad; k++) {
 		snprintf(path, sizeof path, "%s/%dx", dir, k);
-		bad = splashset(path, k, fps, n);
+		bad = splashset(path, k * a, fps, n);
 	}
 	snprintf(path, sizeof path, "%s/opening.script", dir);
 	if (bad || !(out = fopen(path, "w")))
 		return 1;
 	fprintf(out, "// The opening's numbers, from `sxn-intro --splash <dir> %d`: made, not\n"
-	             "// written. Pixels at 1x, from the mark's top left; seconds.\n"
+	             "// written. Pixels at 1x (2x's are twice them), from the mark's top left; seconds.\n"
 	             "OPENING_FPS = %d;\nOPENING_FRAMES = %d;\n"
-	             "MARK_W = %d; MARK_H = 100;                // the frames' middle is the box's\n"
-	             "HALO_X = %g; HALO_Y = 50; HALO_R = 270;    // the light behind: middle, radius\n"
-	             "BURST_X = %g; BURST_Y = %g;              // the burst: round the wedge's middle,\n"
-	             "BURST_R0 = 60; BURST_R1 = 330;            // growing from R0 to R1\n"
+	             "MARK_W = %g; MARK_H = %g;           // the frames' middle is the box's\n"
+	             "HALO_X = %g; HALO_Y = %g; HALO_R = %g;    // the light behind: middle, radius\n"
+	             "BURST_X = %g; BURST_Y = %g;          // the burst: round the wedge's middle,\n"
+	             "BURST_R0 = %g; BURST_R1 = %g;            // growing from R0 to R1\n"
 	             "TRACE = %g; LAND = %g; END = %g;          // the light starts; the wedge is set; all still\n",
-	        fps, fps, n, MARKW, MARKW / 2.0, WEDGEX, WEDGEY, s->trace, s->land, s->end);
+	        fps, fps, n, MARKW * a, 100 * a, MARKW / 2.0 * a, 50 * a, 270 * a,
+	        WEDGEX * a, WEDGEY * a, 60 * a, 330 * a, s->trace, s->land, s->end);
 	return fclose(out) != 0;
 }
 
