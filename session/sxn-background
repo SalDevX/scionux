@@ -1,7 +1,11 @@
 #!/bin/bash
 # Sets the wallpaper, remembering it for the next login. Works in both
-# sessions: feh on X11, swaybg on Wayland.
-#   sxn-background [menu|list|current|restore|set <file>]
+# sessions: feh on X11; on Wayland dwl draws it itself, from copies at each
+# display's size that sxn-display --wallpaper makes (swaybg under a dwl from
+# before that, which its runtime folder's "wallpaper" tells apart).
+#   sxn-background [menu|list|current|restore|set <file>|cache]
+# cache: the copies for the current wallpaper, if they aren't there (dwl asks
+# for them when a display has none at its size).
 
 saved="$HOME/.local/state/scionux/background"
 # The current theme's own wallpapers first. The
@@ -27,14 +31,23 @@ current() {
   echo "$file"
 }
 
+display="$(dirname "$(readlink -f "$0")")/../display/sxn-display"
+dwldraws() {
+  [[ -n ${WAYLAND_DISPLAY:-} && -e ${XDG_RUNTIME_DIR:-/tmp}/sxn-$WAYLAND_DISPLAY/wallpaper && -x $display ]]
+}
+
 show() {
   [[ -f $1 ]] || return
-  if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+  if dwldraws; then
+    "$display" --wallpaper "$1" >/dev/null 2>&1   # dwl shows each copy as it lands
+  elif [[ -n ${WAYLAND_DISPLAY:-} ]]; then
     pkill -x swaybg
     setsid -f swaybg -m fill -i "$1" >/dev/null 2>&1
   else
     # --no-fehbg: don't write ~/.fehbg, which Xfce sessions may use too.
     feh --no-fehbg --bg-fill "$1"
+    # the copies, so the dwl session has them from its first frame
+    [[ -x $display ]] && setsid -f "$display" --wallpaper "$1" </dev/null >/dev/null 2>&1
   fi
 }
 
@@ -52,7 +65,15 @@ remember() {
 case ${1:-menu} in
   current) current ;;
   set) [[ -f $2 ]] && remember "$2" ;;
-  restore) show "$(current)" ;;
+  restore)
+    if dwldraws; then
+      # dwl already shows the copies; this only brings them up to date
+      setsid -f "$display" --wallpaper "$(current)" </dev/null >/dev/null 2>&1
+    else
+      show "$(current)"
+    fi
+    ;;
+  cache) file="$(current)"; [[ -f $file && -x $display ]] && exec "$display" --wallpaper "$file" ;;
   list) list ;;
   menu)
     files="$(list)"

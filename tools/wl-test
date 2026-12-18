@@ -18,26 +18,28 @@
 
 root="$(dirname "$(readlink -f "$0")")/.."
 
-sockets() {
-  command ls "$XDG_RUNTIME_DIR" | grep -E '^wayland-[0-9]+$'
-}
 
+# The socket is the one whose lock the dwl started here holds: a test dwl
+# that crashed leaves its socket's name behind, and the next one takes it.
 up() {
-  local before s i startup=${1:-cat >/dev/null}
-  before=$(sockets)
+  local pid i fd lock startup=${1:-cat >/dev/null}
   WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=${SXN_WLTEST_OUTPUTS:-1} WLR_LIBINPUT_NO_DEVICES=1 \
     SXN_WLTEST=1 env -u DISPLAY -u WAYLAND_DISPLAY \
     setsid "$root/dwl/dwl" -s "$startup" >"${TMPDIR:-/tmp}/sxn-wl-test.log" 2>&1 &
+  pid=$!   # dwl itself: setsid doesn't fork here, not leading a group
   for (( i = 0; i < 50; i++ )); do
-    for s in $(sockets); do
-      if [[ " $before " != *" $s "* ]]; then
-        echo "$s"
+    for fd in /proc/$pid/fd/*; do
+      lock=$(readlink "$fd" 2>/dev/null)
+      if [[ $lock =~ ^$XDG_RUNTIME_DIR/(wayland-[0-9]+)\.lock$ ]]; then
+        echo "${BASH_REMATCH[1]}"
         return 0
       fi
     done
+    kill -0 "$pid" 2>/dev/null || break
     sleep 0.1
   done
   echo "wl-test: dwl didn't start; see ${TMPDIR:-/tmp}/sxn-wl-test.log" >&2
+  kill "$pid" 2>/dev/null
   return 1
 }
 

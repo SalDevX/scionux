@@ -20,6 +20,18 @@ export PATH="$root/session:$root/dwlb:$PATH"
 # folders from before Scionux kept its own, moved once
 sxn-migrate-state
 
+# The built-in screen's scale, which both sessions share: dwl starts it at
+# the one kept (wm/dwl/config.h's loadscale), worked out and kept here the
+# first time, so the first frame is at it. And the display panel's text size
+# from the dwm session, which sizes the bar, the dock and the panels (lib's
+# dv_px): with the same scale, they are the size they are there.
+state="${XDG_STATE_HOME:-$HOME/.local/state}/scionux"
+sxn-dwm-scale start >/dev/null
+textsize=$(cat "$state/text-size" 2>/dev/null)
+if [[ $textsize =~ ^[0-9]+$ ]] && (( textsize >= 9 && textsize <= 20 )); then
+  export SXN_TEXTSIZE=$textsize
+fi
+
 log="$HOME/.local/state/scionux/dwl.log"
 "$root/dwl/dwl" -s "$root/session/sxn-dwl-startup" >"$log" 2>&1
 status=$?

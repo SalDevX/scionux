@@ -6,6 +6,14 @@
 #   sxn-dwm-scale                the scale, in hundredths
 #   sxn-dwm-scale restore        at login: the scale picked last, in hundredths
 #   sxn-dwm-scale set <150>      picks one (100 to 400) and keeps it
+#   sxn-dwm-scale start          the scale picked last, or one worked out and
+#                                kept, setting nothing: the dwl login runs it
+#                                before dwl, which starts the built-in screen
+#                                at it (both sessions share the file)
+#   sxn-dwm-scale xfce on|off    Xfce at the built-in screen's own mode and
+#                                the scale, or back as it was (below)
+#   sxn-dwm-scale xfce           at Xfce's login (its autostart): its sizes
+#                                for the scale, then picom
 #
 # Scionux's programs and dwm follow the root's _SXN_SCALE as it changes.
 # Other programs read what else is set here as they start: the text's dots an
@@ -34,10 +42,7 @@ startscale() {
     echo "$v"
     return
   fi
-  read -r output full tall mm < <(xrandr --current 2>/dev/null | awk '
-    /^[^ ]/ { on = $2 == "connected" && $1 ~ /^(eDP|LVDS|DSI)/; if (on) { o = $1; mm = 0; for (i = 3; i <= NF; i++) if ($i ~ /^[0-9]+mm$/) { mm = $i + 0; break } } next }
-    on && $1 ~ /^[0-9]+x[0-9]+$/ { split($1, s, "x"); if (s[1] * s[2] > best) { best = s[1] * s[2]; w = s[1]; h = s[2]; n = o; wide = mm } }
-    END { if (w) print n, w, h, wide }')
+  read -r output full tall mm < <(builtin)
   if [[ -z $full ]]; then
     echo 100
     return
@@ -62,10 +67,34 @@ startscale() {
   echo "$best"
 }
 
+# The built-in screen: its name, largest mode's width and height, and width
+# in millimetres. From X; else, before there is a display (the dwl login),
+# from the kernel: the panel's preferred mode, listed first, and the size its
+# EDID's first detailed timing gives.
+builtin() {
+  local c name
+  if [[ -n ${DISPLAY:-} ]]; then
+    xrandr --current 2>/dev/null | awk '
+      /^[^ ]/ { on = $2 == "connected" && $1 ~ /^(eDP|LVDS|DSI)/; if (on) { o = $1; mm = 0; for (i = 3; i <= NF; i++) if ($i ~ /^[0-9]+mm$/) { mm = $i + 0; break } } next }
+      on && $1 ~ /^[0-9]+x[0-9]+$/ { split($1, s, "x"); if (s[1] * s[2] > best) { best = s[1] * s[2]; w = s[1]; h = s[2]; n = o; wide = mm } }
+      END { if (w) print n, w, h, wide }'
+    return
+  fi
+  for c in /sys/class/drm/card*-{eDP,LVDS,DSI}-*; do
+    [[ -r $c/status && $(<"$c/status") == connected ]] || continue
+    name=${c##*/}
+    [[ $(head -n 1 "$c/modes" 2>/dev/null) =~ ^([0-9]+)x([0-9]+) ]] || continue
+    echo "${name#card*-} ${BASH_REMATCH[1]} ${BASH_REMATCH[2]} $(od -An -tu1 -j66 -N3 "$c/edid" 2>/dev/null | awk '{ print $1 + int($3 / 16) * 256 }')"
+    return
+  done
+}
+
 # The size the pointer has at scale 1, as Xfce sets it (16 unless its
 # settings say otherwise).
 cursorbase() {
   local v
+  v=$(xfcestate cursor)
+  [[ $v =~ ^[0-9]+$ ]] && (( v > 0 )) && { echo "$v"; return; }
   v=$(xfconf-query -c xsettings -p /Gtk/CursorThemeSize 2>/dev/null)
   [[ $v =~ ^[0-9]+$ ]] && (( v > 0 )) && echo "$v" || echo 16
 }
@@ -105,6 +134,156 @@ compositor() {
   echo "$copy"
 }
 
+# ------------------------------------------------------------------- Xfce
+# Xfce draws its panel, window borders, desktop icons and Plank's in pixels,
+# and its text by the dots an inch xfsettingsd keeps. With `xfce on` it runs
+# the built-in screen at its own mode as dwm does (in Xfce's display profile
+# too, so its login no longer switches modes, which blanked the screen), and
+# at each login its autostart entry sets those sizes for the shared scale (1
+# when the screen isn't at its own mode), then starts picom with its sizes.
+# Only when the scale differs from the one set last ($state/xfce-scale): a
+# size changed in Xfce's settings meanwhile stays. Sizes go by the ratio of
+# the two scales, the text by the text size as in dwm, the window borders by
+# the theme's -hdpi or -xhdpi copy when it has one. `xfce off` puts it all
+# back as it was.
+xfcestate() {
+  awk -v k="$1" '$1 == k { $1 = ""; sub(/^ /, ""); print; exit }' "$state/xfce-scale" 2>/dev/null
+}
+xfcekeep() { # key value
+  mkdir -p "$state"
+  { grep -v "^$1 " "$state/xfce-scale" 2>/dev/null; echo "$1 $2"; } >"$state/xfce-scale.new"
+  mv "$state/xfce-scale.new" "$state/xfce-scale"
+}
+xfceset() { # channel property value, when it differs
+  [[ $(xfconf-query -c "$1" -p "$2" 2>/dev/null) == "$3" ]] || xfconf-query -c "$1" -p "$2" -s "$3"
+}
+themehas() {
+  local d
+  for d in "$HOME/.themes" "${XDG_DATA_HOME:-$HOME/.local/share}/themes" /usr/share/themes; do
+    [[ -d $d/$1/xfwm4 ]] && return 0
+  done
+  return 1
+}
+
+# the built-in screen at its largest mode
+atnative() {
+  local output full tall mm
+  read -r output full tall mm < <(builtin)
+  [[ -n $full ]] && xrandr --current 2>/dev/null | grep -Eq "^$output connected (primary )?${full}x${tall}\+"
+}
+
+xfcesizes() { # hundredths
+  local k=$1 was text v p theme t want
+  was=$(xfcestate applied)
+  [[ $was =~ ^[0-9]+$ ]] || was=100
+  (( k == was )) && return
+  if [[ -z $(xfcestate cursor) ]]; then   # Xfce's own, before any scale
+    v=$(xfconf-query -c xsettings -p /Gtk/CursorThemeSize 2>/dev/null)
+    [[ $v =~ ^[0-9]+$ ]] && (( v > 0 )) || v=16
+    xfcekeep cursor $(( (v * 100 + was / 2) / was ))
+    xfcekeep dpi "$(xfconf-query -c xsettings -p /Xft/DPI 2>/dev/null || echo -1)"
+  fi
+  xfceset xsettings /Gtk/CursorThemeSize $(( ($(xfcestate cursor) * k + 50) / 100 ))
+  if (( k == 100 )); then
+    xfceset xsettings /Xft/DPI "$(xfcestate dpi)"
+  else
+    text=$(cat "$state/text-size" 2>/dev/null)
+    [[ $text =~ ^[0-9]+$ ]] && (( text >= 9 && text <= 20 )) || text=12
+    xfceset xsettings /Xft/DPI $(( (text * 8 * k + 50) / 100 ))
+  fi
+  for p in $(xfconf-query -c xfce4-panel -l 2>/dev/null | grep -E '^/panels/panel-[0-9]+/size$'); do
+    v=$(xfconf-query -c xfce4-panel -p "$p" 2>/dev/null)
+    [[ $v =~ ^[0-9]+$ ]] && xfceset xfce4-panel "$p" $(( (v * k + was / 2) / was ))
+  done
+  v=$(xfconf-query -c xfce4-desktop -p /desktop-icons/icon-size 2>/dev/null)
+  [[ $v =~ ^[0-9]+$ ]] && xfceset xfce4-desktop /desktop-icons/icon-size $(( (v * k + was / 2) / was ))
+  v=$(dconf read /net/launchpad/plank/docks/dock1/icon-size 2>/dev/null)
+  [[ $v =~ ^[0-9]+$ ]] && dconf write /net/launchpad/plank/docks/dock1/icon-size $(( (v * k + was / 2) / was ))
+  theme=$(xfconf-query -c xfwm4 -p /general/theme 2>/dev/null)
+  if [[ -n $theme ]]; then
+    t=${theme%-hdpi}
+    t=${t%-xhdpi}
+    want=$t
+    if (( k >= 175 )) && themehas "$t-xhdpi"; then
+      want=$t-xhdpi
+    elif (( k >= 125 )) && themehas "$t-hdpi"; then
+      want=$t-hdpi
+    fi
+    xfceset xfwm4 /general/theme "$want"
+  fi
+  xfcekeep applied "$k"
+}
+
+# the built-in screen's mode in Xfce's display profile, applied by xfsettingsd
+# as its Display settings do; rate as Xfce keeps it, the mode's dot clock
+# over its totals
+xfcemode() { # output WxH
+  local profile rate
+  rate=$(xrandr --verbose 2>/dev/null | awk -v o="$1" -v m="$2" '
+    /^[^ \t]/ { on = $1 == o; next }
+    on && $1 == m { clock = $3 + 0; getline; ht = $NF; for (i = 1; i <= NF; i++) if ($i == "total") ht = $(i + 1)
+                    getline; for (i = 1; i <= NF; i++) if ($i == "total") vt = $(i + 1)
+                    printf "%.6f\n", clock * 1000000 / (ht * vt); exit }')
+  [[ -n $rate ]] || return 1
+  profile=$(xfconf-query -c displays -p /ActiveProfile 2>/dev/null)
+  profile=${profile:-Default}
+  xfconf-query -c displays -p "/$profile/$1/Resolution" -n -t string -s "$2"
+  xfconf-query -c displays -p "/$profile/$1/RefreshRate" -n -t double -s "$rate"
+  xfconf-query -c displays -p /Schemes/Apply -n -t string -s "$profile"
+}
+
+# that, and xrandr itself when xfsettingsd hasn't in 3 s (it isn't running,
+# or finds no such mode)
+xfceswitch() { # output WxH
+  local i
+  xfcemode "$1" "$2"
+  for (( i = 0; i < 30; i++ )); do
+    xrandr --current 2>/dev/null | grep -Eq "^$1 connected (primary )?$2\+" && return
+    sleep 0.1
+  done
+  xrandr --output "$1" --mode "$2"
+}
+
+# the user's own autostart entries that start picom, which the login step
+# starts in their place
+picomentries() {
+  grep -lE '^Exec=(/usr/bin/)?picom( |$)' "${XDG_CONFIG_HOME:-$HOME/.config}"/autostart/*.desktop 2>/dev/null \
+    | grep -v '/sxn-xfce-scale\.desktop$'
+}
+
+xfceturn() { # on|off
+  local output full tall mm old f hid=() auto="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
+  read -r output full tall mm < <(builtin)
+  [[ -n $full ]] || { echo "sxn-dwm-scale: no built-in screen" >&2; return 1; }
+  if [[ $1 == on ]]; then
+    if [[ -z $(xfcestate mode) ]]; then
+      old=$(xrandr --current | awk -v o="$output" '$1 == o { for (i = 3; i <= NF; i++) if ($i ~ /^[0-9]+x[0-9]+\+/) { split($i, s, "+"); print s[1]; exit } }')
+      xfcekeep mode "${old:-${full}x${tall}}"
+    fi
+    xfceswitch "$output" "${full}x${tall}"
+    mkdir -p "$auto"
+    sed "s|@ROOT@|$(dirname "$(readlink -f "$0")")/..|" "$(dirname "$(readlink -f "$0")")/sxn-xfce-scale.desktop.in" >"$auto/sxn-xfce-scale.desktop"
+    while read -r f; do
+      [[ -z $f ]] || grep -q '^Hidden=true' "$f" && continue
+      [[ -n $(tail -c 1 "$f") ]] && echo >>"$f"
+      echo 'Hidden=true' >>"$f"
+      hid+=("$f")
+    done < <(picomentries)
+    (( ${#hid[@]} )) && xfcekeep hid "$(IFS='|'; echo "${hid[*]}")"
+    xfcesizes "$(startscale)"
+  else
+    xfcesizes 100
+    old=$(xfcestate mode)
+    [[ -n $old && $old != "${full}x${tall}" ]] && xfceswitch "$output" "$old"
+    rm -f "$auto/sxn-xfce-scale.desktop"
+    IFS='|' read -ra hid <<<"$(xfcestate hid)"   # those `on` hid
+    for f in "${hid[@]}"; do
+      [[ -f $f ]] && sed -i '/^Hidden=true$/d' "$f"
+    done
+    rm -f "$state/xfce-scale"
+  fi
+}
+
 apply() { # scale
   local scale=$1 text
   text=$(cat "$state/text-size" 2>/dev/null)
@@ -126,6 +305,36 @@ apply() { # scale
 
 case ${1:-} in
   "") current ;;
+  start) startscale ;;
+  xfce)
+    case ${2:-} in
+      on | off)
+        xfceturn "$2" || exit 1
+        scale=$(xfcestate applied)
+        "$0" xfce sizes "${scale:-100}"
+        "$0" picom restart
+        exit 0
+        ;;
+      sizes) scale=$3 ;;
+      "")
+        scale=100
+        atnative && scale=$(startscale)
+        xfcesizes "$scale"
+        ;;
+    esac
+    if (( scale == 100 )); then
+      xprop -root -remove _SXN_SCALE
+    else
+      xprop -root -f _SXN_SCALE 32c -set _SXN_SCALE "$scale"
+    fi
+    pointers "$scale"
+    [[ ${2:-} == sizes ]] && exit 0
+    # in place of the user's `picom -b`, with the sizes for the scale
+    if conf=$(compositor "$scale"); then
+      exec picom --config "$conf"
+    fi
+    exec picom
+    ;;
   restore)
     scale=$(startscale)
     apply "$scale"
@@ -161,7 +370,7 @@ case ${1:-} in
     exec picom
     ;;
   *)
-    echo "usage: sxn-dwm-scale [restore | set <hundredths>]" >&2
+    echo "usage: sxn-dwm-scale [restore | start | set <hundredths> | xfce [on | off]]" >&2
     exit 2
     ;;
 esac

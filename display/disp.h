@@ -67,6 +67,9 @@ extern const Backend xrr, wlr, demo;
 int restoredisplays(void *wl);
 int keepdisplays(void *wl);
 
+/* wallpaper.c: the wallpaper at each display's size, for dwl (--wallpaper) */
+int wallpapers(const char *file);
+
 /* backlight.c */
 int readint(const char *path);
 void backlightfind(void);

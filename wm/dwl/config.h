@@ -1,7 +1,10 @@
 #include <fcntl.h>
 #include <limits.h>
+#include <drm_fourcc.h>
 #include <sys/inotify.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/types/wlr_pointer_gestures_v1.h>
 
 /* Taken from https://github.com/djpohly/dwl/issues/466 */
@@ -796,6 +799,7 @@ themechanged(int fd, uint32_t mask, void *data)
 }
 
 static void setuprequests(void *data);
+static void loadscale(void);
 
 static void
 setuptheme(struct wl_event_loop *loop)
@@ -807,6 +811,7 @@ setuptheme(struct wl_event_loop *loop)
 	/* The bar's requests, once the loop runs (see setuprequests below). */
 	wl_event_loop_add_idle(loop, setuprequests, loop);
 	loadtheme();
+	loadscale();
 	if (!home)
 		return;
 	snprintf(path, sizeof(path), "%s/.local/state/scionux", home);
@@ -833,14 +838,285 @@ static const Layout layouts[] = {
 /* (x=-1, y=-1) is reserved as an "autoconfigure" monitor position indicator
  * WARNING: negative values other than (-1, -1) cause problems with Xwayland clients due to
  * https://gitlab.freedesktop.org/xorg/xserver/-/issues/899 */
-static const MonitorRule monrules[] = {
+static MonitorRule monrules[] = {   /* not const: loadscale() sets the built-in screen's */
    /* name        mfact  nmaster scale layout       rotate/reflect                x    y
     * example of a HiDPI laptop monitor:
     { "eDP-1",    0.5f,  1,      2,    &layouts[0], WL_OUTPUT_TRANSFORM_NORMAL,   -1,  -1 }, */
-	{ "eDP-1",    0.5f,  1,      2,    &layouts[0], WL_OUTPUT_TRANSFORM_NORMAL,   -1,  -1 }, /* Retina panel at 2x, until the display panel sets another */
+	{ "eDP-1",    0.5f,  1,      2,    &layouts[0], WL_OUTPUT_TRANSFORM_NORMAL,   -1,  -1 }, /* the built-in screen: loadscale()'s, else 2 */
 	{ NULL,       0.5f,  1,      1,    &layouts[0], WL_OUTPUT_TRANSFORM_NORMAL,   -1,  -1 },
 	/* default monitor rule: can be changed but cannot be eliminated; at least one monitor rule must exist */
 };
+
+/* The built-in screen starts at the scale the dwm session draws at,
+ * ~/.local/state/scionux/scale in hundredths (sxn-dwl-session has
+ * sxn-dwm-scale work it out the first time; both sessions' display panels
+ * set it), so dwl's first frame is already at it and the sessions look
+ * alike. Read before the outputs are, from setuptheme(). */
+static void
+loadscale(void)
+{
+	const char *state = getenv("XDG_STATE_HOME"), *home = getenv("HOME");
+	char path[PATH_MAX];
+	MonitorRule *r;
+	FILE *f;
+	int v = 0;
+
+	if (state && *state)
+		snprintf(path, sizeof(path), "%s/scionux/scale", state);
+	else if (home)
+		snprintf(path, sizeof(path), "%s/.local/state/scionux/scale", home);
+	else
+		return;
+	if (!(f = fopen(path, "r")))
+		return;
+	if (fscanf(f, "%d", &v) != 1)
+		v = 0;
+	fclose(f);
+	if (v < 100 || v > 400)
+		return;
+	for (r = monrules; r < END(monrules); r++)
+		if (r->name && (!strncmp(r->name, "eDP", 3) || !strncmp(r->name, "LVDS", 4)
+				|| !strncmp(r->name, "DSI", 3)))
+			r->scale = v / 100.0f;
+}
+
+/* The wallpaper. dwl draws it itself, at the bottom of the layer shell's
+ * backgrounds, so it is in the first frame: swaybg showed it half a second
+ * and more after dwl started, reading the picture whole (580 ms for 16
+ * megapixels), and the screen was the theme's colour meanwhile. It shows a
+ * copy at the display's own pixel size, made ahead by sxn-display
+ * --wallpaper (sxn-background runs it when the wallpaper is set):
+ * ~/.cache/scionux/wallpaper/<w>x<h>.xrgb, the pixels as XRGB8888, mapped
+ * and handed to the renderer as they are. A display with no copy at its size
+ * asks for one (sxn-background cache) and keeps what it showed meanwhile; a
+ * copy moved into the folder is shown at once (inotify). The runtime
+ * folder's "wallpaper" tells sxn-background this dwl does it, so it doesn't
+ * start swaybg. */
+typedef struct {
+	struct wlr_buffer base;
+	void *data;
+	size_t size;
+} Wall;
+
+typedef struct {
+	struct wlr_output *output;
+	struct wlr_scene_buffer *node;
+	int w, h;                     /* the copy shown, in pixels */
+	struct wl_listener destroy;
+	struct wl_list link;
+} Ground;
+
+static struct wl_list grounds;
+static struct wl_listener groundslayout, groundslayoutgone;
+static char walldir[PATH_MAX];
+static char wallasked[32];        /* the size last asked for */
+
+static void
+walldestroy(struct wlr_buffer *buffer)
+{
+	Wall *wall = wl_container_of(buffer, wall, base);
+
+	munmap(wall->data, wall->size);
+	free(wall);
+}
+
+static bool
+wallaccess(struct wlr_buffer *buffer, uint32_t flags, void **data, uint32_t *format, size_t *stride)
+{
+	Wall *wall = wl_container_of(buffer, wall, base);
+
+	if (flags & WLR_BUFFER_DATA_PTR_ACCESS_WRITE)
+		return false;
+	*data = wall->data;
+	*format = DRM_FORMAT_XRGB8888;
+	*stride = (size_t)buffer->width * 4;
+	return true;
+}
+
+static void
+wallaccessend(struct wlr_buffer *buffer)
+{
+}
+
+/* The pointer goes through it: dwl's xytonode() takes any buffer it finds
+ * for a surface's. */
+static bool
+wallinput(struct wlr_scene_buffer *buffer, double *x, double *y)
+{
+	return false;
+}
+
+static const struct wlr_buffer_impl wallimpl = {
+	.destroy = walldestroy,
+	.begin_data_ptr_access = wallaccess,
+	.end_data_ptr_access = wallaccessend,
+};
+
+/* The copy for w by h pixels; NULL when there's none. The file is replaced
+ * by moving another onto it, never rewritten, so the mapping stays whole. */
+static struct wlr_buffer *
+wallcopy(int w, int h)
+{
+	char path[PATH_MAX + 32];
+	struct stat st;
+	Wall *wall;
+	void *data;
+	int fd;
+
+	if (!*walldir)
+		return NULL;
+	snprintf(path, sizeof(path), "%s/%dx%d.xrgb", walldir, w, h);
+	if ((fd = open(path, O_RDONLY | O_CLOEXEC)) < 0)
+		return NULL;
+	if (fstat(fd, &st) < 0 || st.st_size != (off_t)w * h * 4
+			|| (data = mmap(NULL, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0)) == MAP_FAILED) {
+		close(fd);
+		return NULL;
+	}
+	close(fd);
+	wall = ecalloc(1, sizeof(*wall));
+	wall->data = data;
+	wall->size = st.st_size;
+	wlr_buffer_init(&wall->base, &wallimpl, w, h);
+	return &wall->base;
+}
+
+/* Its output is gone, after dwl's cleanupmon(), which listened first. */
+static void
+groundgone(struct wl_listener *listener, void *data)
+{
+	Ground *g = wl_container_of(listener, g, destroy);
+
+	if (g->node)
+		wlr_scene_node_destroy(&g->node->node);
+	wl_list_remove(&g->destroy.link);
+	wl_list_remove(&g->link);
+	free(g);
+}
+
+/* m's wallpaper at its place and size; again when the copies have changed.
+ * Nothing is switched off: a node switched off while its output is being
+ * unplugged makes wlroots abort (see unplugging()). */
+static void
+placeground(Monitor *m, int again)
+{
+	struct wlr_buffer *buffer;
+	Ground *g = NULL, *it;
+	char size[32];
+	int w, h;
+
+	wl_list_for_each(it, &grounds, link)
+		if (it->output == m->wlr_output)
+			g = it;
+	if (!g) {
+		g = ecalloc(1, sizeof(*g));
+		g->output = m->wlr_output;
+		LISTEN(&m->wlr_output->events.destroy, &g->destroy, groundgone);
+		wl_list_insert(&grounds, &g->link);
+	}
+	if (!m->wlr_output->enabled || m->m.width <= 0 || m->m.height <= 0)
+		return;
+	wlr_output_transformed_resolution(m->wlr_output, &w, &h);
+	if (again || w != g->w || h != g->h) {
+		if ((buffer = wallcopy(w, h))) {
+			if (g->node)
+				wlr_scene_buffer_set_buffer(g->node, buffer);
+			else if ((g->node = wlr_scene_buffer_create(layers[LyrBg], buffer)))
+				g->node->point_accepts_input = wallinput;
+			wlr_buffer_drop(buffer);
+			g->w = w;
+			g->h = h;
+		} else {
+			snprintf(size, sizeof(size), "%dx%d", w, h);
+			if (strcmp(size, wallasked)) {
+				snprintf(wallasked, sizeof(wallasked), "%s", size);
+				spawn(&(Arg){ .v = (const char *[]){ "sxn-background", "cache", NULL } });
+			}
+		}
+	}
+	if (!g->node)
+		return;
+	wlr_scene_node_set_position(&g->node->node, m->m.x, m->m.y);
+	wlr_scene_buffer_set_dest_size(g->node, m->m.width, m->m.height);
+	wlr_scene_node_lower_to_bottom(&g->node->node);
+	wlr_scene_optimized_blur_mark_dirty(m->blur);
+}
+
+static void
+placegrounds(struct wl_listener *listener, void *data)
+{
+	Monitor *m;
+
+	wl_list_for_each(m, &mons, link)
+		placeground(m, 0);
+}
+
+/* wlroots wants its signals' lists empty when it ends */
+static void
+groundsend(struct wl_listener *listener, void *data)
+{
+	wl_list_remove(&groundslayout.link);
+	wl_list_remove(&groundslayoutgone.link);
+}
+
+static int
+wallchanged(int fd, uint32_t mask, void *data)
+{
+	char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+	const struct inotify_event *event;
+	ssize_t len;
+	size_t n;
+	char *p;
+	int changed = 0;
+	Monitor *m;
+
+	while ((len = read(fd, buf, sizeof(buf))) > 0)
+		for (p = buf; p < buf + len; p += sizeof(*event) + event->len) {
+			event = (const struct inotify_event *)p;
+			n = event->len ? strlen(event->name) : 0;
+			changed |= n > 5 && event->name[0] != '.' && !strcmp(event->name + n - 5, ".xrgb");
+		}
+	if (!changed)
+		return 0;
+	*wallasked = '\0';
+	wl_list_for_each(m, &mons, link)
+		placeground(m, 1);
+	return 0;
+}
+
+/* From setuprequests(), once the outputs are there and before the first
+ * frame is drawn. */
+static void
+setupgrounds(struct wl_event_loop *loop)
+{
+	const char *cache = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
+	char path[PATH_MAX - 16];   /* with /wallpaper, walldir's */
+	Monitor *m;
+	int fd;
+
+	wl_list_init(&grounds);
+	if (cache && *cache)
+		snprintf(path, sizeof(path), "%s", cache);
+	else if (home)
+		snprintf(path, sizeof(path), "%s/.cache", home);
+	else
+		return;
+	mkdir(path, 0700);
+	strncat(path, "/scionux", sizeof(path) - strlen(path) - 1);
+	mkdir(path, 0755);
+	snprintf(walldir, sizeof(walldir), "%s/wallpaper", path);
+	mkdir(walldir, 0755);
+	if ((fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC)) >= 0) {
+		if (inotify_add_watch(fd, walldir, IN_MOVED_TO) >= 0)
+			wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, wallchanged, NULL);
+		else
+			close(fd);
+	}
+	LISTEN(&output_layout->events.change, &groundslayout, placegrounds);
+	LISTEN(&output_layout->events.destroy, &groundslayoutgone, groundsend);
+	wl_list_for_each(m, &mons, link)
+		placeground(m, 0);
+}
 
 /* keyboard */
 static const struct xkb_rule_names xkb_rules = {
@@ -2296,10 +2572,17 @@ setuprequests(void *data)
 	/* the cursor exists by now, as it doesn't when setuptheme() runs */
 	setupgestures();
 	setupfilms();
+	setupgrounds(data);
 	if (!run || !display || strchr(display, '/'))
 		return;
 	snprintf(path, sizeof(path), "%s/sxn-%s", run, display);
 	mkdir(path, 0700);
+	/* sxn-background: this dwl draws the wallpaper, from there */
+	snprintf(path, sizeof(path), "%s/sxn-%s/wallpaper", run, display);
+	if (*walldir && (fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600)) >= 0) {
+		dprintf(fd, "%s\n", walldir);
+		close(fd);
+	}
 	snprintf(path, sizeof(path), "%s/sxn-%s/request", run, display);
 	unlink(path);
 	/* Held open for writing too, so it never reads as ended. */

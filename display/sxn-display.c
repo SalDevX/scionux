@@ -1534,6 +1534,7 @@ int
 main(int argc, char *argv[])
 {
 	const char *barx = getenv("SXN_BAR_X");
+	const char *wallfile = NULL;
 	int i, xarg = -1, listing = 0, keeping = 0, rx, ry, wx, wy, grabbed;
 	unsigned int mask;
 	Window dummy;
@@ -1548,10 +1549,12 @@ main(int argc, char *argv[])
 			keeping = 1;
 		else if (!strcmp(argv[i], "--keep"))
 			keeping = 2;
+		else if (!strcmp(argv[i], "--wallpaper") && i + 1 < argc)
+			wallfile = argv[++i];
 		else if (argv[i][0] >= '0' && argv[i][0] <= '9')
 			xarg = atoi(argv[i]);
 		else {
-			fputs("usage: sxn-display [--demo] [--list] [x] | --restore | --keep\n", stderr);
+			fputs("usage: sxn-display [--demo] [--list] [x] | --restore | --keep | --wallpaper <picture>\n", stderr);
 			return 2;
 		}
 	}
@@ -1564,6 +1567,8 @@ main(int argc, char *argv[])
 			return keeping == 1 ? restoredisplays(wl) : keepdisplays(wl);
 		if (backend == &xrr)
 			backend = &wlr;
+		if (wallfile)
+			return backend->start(wl) ? wallpapers(wallfile) : 1;
 		dv_themedefaults(&theme);
 		dv_themeload(&theme);
 		if (!backend->start(wl))
@@ -1582,6 +1587,8 @@ main(int argc, char *argv[])
 		fputs("sxn-display: can't open the display\n", stderr);
 		return 1;
 	}
+	if (wallfile)
+		return backend->start(dpy) ? wallpapers(wallfile) : 1;
 	screen = DefaultScreen(dpy);
 	xk = dv_xscale(dpy);
 	dv_iconscale(xk);

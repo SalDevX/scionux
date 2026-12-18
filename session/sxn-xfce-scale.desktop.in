@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Scionux scale
+Comment=Xfce's sizes for the session's scale, then the compositor
+Exec=@ROOT@/session/sxn-dwm-scale xfce
+OnlyShowIn=XFCE;
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

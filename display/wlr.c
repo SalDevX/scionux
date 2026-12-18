@@ -9,7 +9,12 @@
  * back the set that's connected (restoredisplays), and keepdisplays stays to
  * do the same when a display is plugged in or out. A set never seen before
  * takes each display's mode, turn and scale from the newest set it was in,
- * and the compositor's own places. */
+ * and the compositor's own places.
+ *
+ * The built-in screen's scale is the one both sessions share instead,
+ * ~/.local/state/scionux/scale in hundredths (sxn-dwm-scale's): dwl starts it
+ * at that (wm/dwl/config.h's loadscale), the login doesn't change it, and
+ * setting it here keeps it there, so the dwm session draws at it too. */
 #include <glib.h>
 #include <glib-unix.h>
 #include <math.h>
@@ -220,6 +225,35 @@ keptpath(void)
 	return g_build_filename(g_get_user_state_dir(), "scionux", "displays-wayland", NULL);
 }
 
+/* the shared scale; 0 when there's none */
+static double
+sharedscale(void)
+{
+	char *path = g_build_filename(g_get_user_state_dir(), "scionux", "scale", NULL), *s = NULL;
+	int v = 0;
+
+	if (g_file_get_contents(path, &s, NULL, NULL))
+		v = atoi(s);
+	g_free(s);
+	g_free(path);
+	return v >= 100 && v <= 400 ? v / 100.0 : 0;
+}
+
+static void
+keepscale(double scale)
+{
+	char *path = g_build_filename(g_get_user_state_dir(), "scionux", "scale", NULL);
+	char *dir = g_path_get_dirname(path), *s = g_strdup_printf("%d\n", (int)lround(scale * 100));
+
+	if (scale >= 1 && scale <= 4 && fabs(scale - sharedscale()) >= 0.005) {
+		g_mkdir_with_parents(dir, 0755);
+		g_file_set_contents(path, s, -1, NULL);
+	}
+	g_free(s);
+	g_free(dir);
+	g_free(path);
+}
+
 /* Which display it is: a monitor by its maker, model and serial number,
  * since its connector's name is whatever it's plugged into. Two that say the
  * same are told apart by the name. */
@@ -345,6 +379,9 @@ save(void)
 		}
 		g_mkdir_with_parents(dir, 0755);
 		g_file_set_contents(path, s->str, s->len, NULL);
+		for (i = 0; i < n; i++)
+			if (isbuiltin(h[i].name))
+				keepscale(h[i].scale);
 	}
 	g_string_free(s, TRUE);
 	g_free(dir);
@@ -388,13 +425,15 @@ wantkept(void)
 	for (i = 0; i < nwant; i++) {
 		char key[192];
 		const Kept *k = NULL;
+		double scale;
 
 		keyof(want, nwant, i, key, sizeof key);
 		for (s = whole < 0 ? 0 : whole; s < (whole < 0 ? nsets : whole + 1) && !k; s++)
 			k = keptin(&sets[s], key);
 		if (!k)
 			continue;
-		wantsize(&want[i], offers(&want[i], &k->mode) ? k->mode : want[i].mode, k->transform, k->scale);
+		scale = isbuiltin(want[i].name) && sharedscale() > 0 ? sharedscale() : k->scale;
+		wantsize(&want[i], offers(&want[i], &k->mode) ? k->mode : want[i].mode, k->transform, scale);
 	}
 	for (i = 0; whole >= 0 && i < nwant; i++) {
 		char key[192];
