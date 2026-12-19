@@ -39,6 +39,7 @@ A tiling session for Scionux on the MacBook, with its own hotkeys, themes and lo
 | `llama.cpp/`, `whisper.cpp/` | The local model runtimes, built from source (cloned) |
 | `upstream` | The repositories cloned into the folders above, each at a pinned commit; none of them is committed here |
 | `tools/baseline` | Measures the session's memory, idle CPU, battery draw and how fast windows open; results in `docs/benchmarks.md` |
+| `site/`, `tools/reels` | The web site, on GitHub Pages (`saldevx.github.io/scionux`): one page, put together by `site/build` and published by `.github/workflows/pages.yml` on a push to `main`. Its films are `tools/reels`': the welcome's drawings frame by frame, and the real desktop on invented data in a headless dwl, as `tools/shots` takes its pictures |
 
 ## Build
 

@@ -1,0 +1,401 @@
+#!/bin/bash
+# Films Scionux for the web site (site/media/*.mp4, a poster beside each).
+#   tools/reels drawn [name...]   the logo's opening and the tour's acted-out
+#                                 rows, drawn by sxn-intro --frame, no display
+#   tools/reels desktop [scene...]  the real programs on invented data in a
+#                                 headless dwl of 1920x1200 at scale 1.5 (the
+#                                 1280x800 desktop tools/shots' pictures show),
+#                                 with a home, a runtime folder and a bus of
+#                                 its own, filmed by wf-recorder: scrolling,
+#                                 mission, grid, themes, notify, panels
+#   tools/reels                   both
+# The desktop shows a wallpaper, and this machine's folder holds the user's
+# own artwork, which is private: SXN_SHARE must name a tree whose
+# backgrounds/scionux is the ISO's, as for tools/shots. SXN_REEL_RENDERER is
+# dwl's renderer (gles2, on the GPU's render node; pixman without one).
+
+root="$(dirname "$(readlink -f "$0")")/.."
+root="$(readlink -f "$root")"
+out="$root/site/media"
+share=${SXN_SHARE:-}
+
+# ------------------------------------------------------------- encoding
+
+torec709=out_range=tv:out_color_matrix=bt709
+
+# name fps filter: the web copy of what IN (ffmpeg's input options) reads,
+# and its poster (the frame at POSTER seconds, default the last). CRF and
+# TUNE are x264's. The filter ends in a scale that makes BT.709 at limited
+# range, tagged so, as browsers expect of video: untagged, they read the
+# welcome's ground (6,6,8) as (5,4,7), and the page's showed round it.
+encode() {
+  local name=$1 fps=$2 filter=$3
+  ffmpeg -v error -y "${IN[@]}" -an -vf "fps=$fps,$filter,format=yuv420p" \
+    -c:v libx264 -preset slow -crf "${CRF:-24}" -tune "${TUNE:-film}" \
+    -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -movflags +faststart \
+    "$out/$name.mp4" || return
+  poster "$name" "${POSTER:--0.05}"
+  printf '%-22s %s %s\n' "$name.mp4" "$(ffprobe -v error -select_streams v -show_entries stream=width,height,duration \
+    -of csv=p=0 "$out/$name.mp4")" "$(du -k "$out/$name.mp4" | cut -f1)K"
+}
+poster() { # name seconds (negative: from the end)
+  local at=$2
+  if [[ $at == -* ]]; then
+    ffmpeg -v error -y -sseof "$at" -i "$out/$1.mp4" -frames:v 1 "$work/poster.png"
+  else
+    ffmpeg -v error -y -ss "$at" -i "$out/$1.mp4" -frames:v 1 "$work/poster.png"
+  fi
+  magick "$work/poster.png" -quality 82 -define webp:method=6 "$out/$1.webp"
+}
+
+# ------------------------------------------------------------- drawn
+
+# A row of the tour: its stage, cropped to the chapter's illustration. The
+# rows' lengths are tour.c's (the last number of each row).
+declare -A rowlen=(
+  [1.0]=3.0 [1.1]=2.8 [1.2]=3.4 [1.3]=4.4 [1.4]=3.4 [1.5]=3.2
+  [2.0]=5.6 [2.1]=5.0 [2.2]=4.2 [2.3]=4.2 [2.4]=4.0 [2.5]=3.6
+  [3.0]=3.2 [3.1]=3.2 [3.3]=4.4
+  [6.1]=6.0 [6.3]=5.6 [6.4]=5.0 [6.5]=4.4
+)
+declare -A rowname=(
+  [1.0]=tour-focus [1.1]=tour-swap [1.2]=tour-resize [1.3]=tour-layout [1.4]=tour-float [1.5]=tour-full
+  [2.0]=tour-roll [2.1]=tour-along [2.2]=tour-movecol [2.3]=tour-share [2.4]=tour-width [2.5]=tour-fill
+  [3.0]=tour-workspace [3.1]=tour-carry [3.3]=tour-swipe
+  [6.1]=tour-autoswitch [6.3]=tour-console [6.4]=tour-ask [6.5]=tour-dictate
+)
+
+# The stage's tile in a 1920x1200 frame, inside its border: right of the
+# chapter's list, above the row's caption (tour.c draws the tile at 450,10
+# and the caption at y 585 of 1280x800).
+stage=1212x850+684+24
+
+# The welcome and the tour draw a frame from the time alone: rendered here at
+# 30 frames a second, as many at a time as there are cores.
+render() { # spec len_ms dir
+  local spec=$1 len=$2 dir=$3 t i=0
+  mkdir -p "$dir"
+  for (( t = 0; t <= len; t += 33 )); do
+    printf '%s %s %s/%05d.png\n' "$spec" "$t" "$dir" "$i"
+    i=$(( i + 1 ))
+  done | xargs -P "$(nproc)" -L 1 sh -c 'SXN_INTRO_NAME=Ada "$0" --frame "$1" "$2" 1920x1200 "$3"' "$root/intro/sxn-intro"
+}
+
+# The box round what a chapter's rows draw, from a dozen frames of each.
+chapterbox() { # dir...
+  local d
+  for d in "$@"; do ls "$d"/*.png | awk 'NR % 10 == 1'; done >"$work/sample"
+  # width, height, x and y of what isn't the stage's ground, within the stage
+  # shellcheck disable=SC2046
+  magick $(cat "$work/sample") -crop "$stage" +repage -evaluate-sequence max -fuzz 5% -trim info: |
+    awk '{ split($4, g, "+"); split($3, s, "x"); print s[1], s[2], g[2], g[3] }'
+}
+
+drawn() {
+  local names=("$@") spec ch dirs box w h x y pad=36 n
+  mkdir -p "$out"
+  if (( ${#names[@]} == 0 )) || [[ " ${names[*]} " == *" hero "* ]]; then
+    # The Xfce welcome's opening: the logo traced, filled and set, the
+    # wordmark and "Less is more.", cut before the greeting.
+    render xfce 6400 "$work/hero"
+    IN=(-framerate 30 -i "$work/hero/%05d.png")
+    CRF=18 TUNE=animation encode hero 30 "crop=1440:760:240:220,scale=$torec709"
+  fi
+  for ch in 1 2 3 6; do
+    dirs=()
+    for spec in "${!rowlen[@]}"; do
+      [[ $spec == "$ch".* ]] || continue
+      n=${rowname[$spec]}
+      (( ${#names[@]} == 0 )) || [[ " ${names[*]} " == *" $n "* || " ${names[*]} " == *" chapter$ch "* ]] || continue
+      [[ -d $work/$n ]] || render "$spec" "$(awk -v s="${rowlen[$spec]}" 'BEGIN { print int(s * 1000) }')" "$work/$n"
+      dirs+=("$work/$n")
+    done
+    (( ${#dirs[@]} )) || continue
+    # the same box for every row of a chapter, so they line up on the page
+    read -r w h x y < <(chapterbox "${dirs[@]}")
+    w=$(( w + 2 * pad )) h=$(( h + 2 * pad ))
+    x=$(( 684 + x - pad )) y=$(( 24 + y - pad ))
+    (( w % 2 )) && w=$(( w + 1 ))
+    (( h % 2 )) && h=$(( h + 1 ))
+    for spec in "${!rowlen[@]}"; do
+      n=${rowname[$spec]}
+      [[ -d $work/$n && " ${dirs[*]} " == *" $work/$n "* ]] || continue
+      IN=(-framerate 30 -i "$work/$n/%05d.png")
+      POSTER=$(awk -v s="${rowlen[$spec]}" 'BEGIN { print s * 0.7 }') \
+        CRF=22 TUNE=animation encode "$n" 30 "crop=${w}:${h}:${x}:${y},scale=$torec709"
+    done
+  done
+}
+
+# ------------------------------------------------------------- desktop
+
+# dwl's status, written for the bar as sxn-dwl-startup does: the five numbers
+# and the layout, once a burst has come.
+status() {
+  local line output field value occ view sel urg layout=""
+  local -A last
+  while IFS= read -r line; do
+    read -r output field value <<<"$line"
+    last[$field]=$value
+    read -t 0 && continue
+    read -r occ view sel urg <<<"${last[tags]:-0 1 0 0}"
+    layout=${last[layout]-}
+    [[ $layout =~ ^\[[0-9]+\]$ ]] && layout='[M]'
+    printf '1 %s %s %s %s\n%s\n' "$occ" "$urg" "$view" "${last[fullscreen]:-0}" "$layout" \
+      >"$XDG_RUNTIME_DIR/sxn-$WAYLAND_DISPLAY/.bar.tmp" &&
+      mv -f "$XDG_RUNTIME_DIR/sxn-$WAYLAND_DISPLAY/.bar.tmp" "$XDG_RUNTIME_DIR/sxn-$WAYLAND_DISPLAY/bar"
+  done
+}
+
+up() {
+  local s
+  rm -f "$XDG_RUNTIME_DIR"/wayland-*
+  rm -rf "$HOME/.cache/scionux/wallpaper"
+  WLR_BACKENDS=headless WLR_RENDERER=${SXN_REEL_RENDERER:-gles2} WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 \
+    "$work/dwl/dwl" -s "exec '$root/tools/reels' --status" >"$work/dwl.log" 2>&1 &
+  dwl=$!
+  for _ in {1..50}; do
+    for s in "$XDG_RUNTIME_DIR"/wayland-?; do
+      if [[ -S $s ]]; then
+        export WAYLAND_DISPLAY=${s##*/}
+        mkdir -p -m 700 "$XDG_RUNTIME_DIR/sxn-$WAYLAND_DISPLAY"
+        pointer
+        return
+      fi
+    done
+    sleep 0.1
+  done
+  echo "reels: dwl didn't start; see $work/dwl.log" >&2
+  exit 1
+}
+down() {
+  local p
+  exec 7>&- 2>/dev/null
+  for p in $(pgrep -u "$(id -u)"); do
+    [[ $p == "$$" || $p == "$dwl" ]] && continue
+    tr '\0' '\n' 2>/dev/null <"/proc/$p/environ" | grep -qx "WAYLAND_DISPLAY=$WAYLAND_DISPLAY" && kill "$p" 2>/dev/null
+  done
+  kill "$dwl"; wait "$dwl" 2>/dev/null; sleep 0.5
+}
+
+# A pointer (tools/wl-pointer), and the seat's keyboard so the first key
+# isn't lost. dwl draws the cursor from the start, and wf-recorder films it:
+# it waits at the right edge, out of view, until a scene points. Its moves
+# carry no time, so they don't move the focus.
+pointer() { . <("$root/tools/wl-test" pointer); at 1279 400; }
+# wl-pointer's moves span 1280x720 over the layout: this one is 1280x800
+at() { ptr move "$1" "$(( $2 * 720 / 800 ))"; }
+key() { wtype "$@"; }
+super() { wtype -M logo "$@" -m logo; }
+
+# The bar and the dock over the wallpaper, as at a login.
+desk() {
+  "$root/bar/sxn-bar" >"$work/bar.log" 2>&1 &
+  sxn-dock >"$work/dock.log" 2>&1 &
+  sleep 3
+}
+notifyd() { "$root/notify/sxn-notify" daemon >"$work/notify.log" 2>&1 & sleep 0.8; }
+
+rec() { # name: films the output until cut
+  recname=$1
+  wf-recorder -D -y -r 60 -c libx264 -p preset=ultrafast -p crf=6 -f "$work/$1.raw.mp4" >"$work/$1.rec.log" 2>&1 &
+  rec=$!
+  sleep 0.8
+}
+cut_() { # fps: the film from its first second on
+  kill -INT "$rec"; wait "$rec" 2>/dev/null
+  local len
+  len=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$work/$recname.raw.mp4")
+  # wf-recorder's frames are full range, converted from RGB with BT.601
+  IN=(-ss 0.5 -t "$(awk -v l="$len" 'BEGIN { print l - 0.6 }')" -i "$work/$recname.raw.mp4")
+  CRF=${CRF:-29} encode "$recname" "${1:-60}" "scale=1600:1000:flags=lanczos:in_range=full:in_color_matrix=bt601:$torec709"
+}
+
+value() { sed -n "s/^$2 *= *\"#\(.*\)\"/\1/p" "$root/themes/$1/colors.toml" | head -1; }
+palette() { # the theme's sixteen colours as foot's
+  local i=0 key c
+  colors=()
+  for key in black red green yellow blue magenta cyan white; do
+    c=$(value "$1" "$key"); [[ -n $c ]] || c=$(value "$1" "color$i")
+    [[ -n $c ]] && colors+=(-o "colors-dark.regular$i=$c")
+    c=$(value "$1" "bright_$key"); [[ -n $c ]] || c=$(value "$1" "color$((i + 8))")
+    [[ -n $c ]] && colors+=(-o "colors-dark.bright$i=$c")
+    i=$((i + 1))
+  done
+}
+term() { # theme command...
+  local t=$1 bg fg
+  shift
+  bg=$(value "$t" background) fg=$(value "$t" foreground)
+  foot -c /dev/null -o font='JetBrainsMono Nerd Font:size=9' -o pad=14x12 \
+    -o colors-dark.background="${bg:-1a1b26}" -o colors-dark.foreground="${fg:-e0e0e0}" \
+    "${colors[@]}" "$@" >>"$work/foot.log" 2>&1 &
+}
+edit() { term "$1" nvim -u NONE -c 'set notermguicolors nu noshowmode laststatus=0 | syntax on' "$2"; }
+gitlog() { term "$1" bash --norc -c "cd '$root' && git log --color --format='%C(cyan)%h%Creset %s' -24 | cut -c1-84; sleep 600"; }
+
+scrolling() {
+  up; desk
+  palette scionux
+  super -k l; super -k l; super -k l   # dwl's layouts: [@] []= [M] [S]
+  sleep 0.5
+  rec scrolling
+  sleep 0.6
+  edit scionux "$root/lib/draw.c"; sleep 1.5
+  gitlog scionux; sleep 1.5
+  edit scionux "$root/tools/logo"; sleep 1.5
+  term scionux bash --norc -c "cal -3; sleep 600"; sleep 1.8
+  super -k Left; sleep 0.9
+  super -k Left; sleep 0.9
+  super -k Left; sleep 1.1
+  super -k r; sleep 1.0
+  super -k r; sleep 1.1
+  wtype -M logo -M alt -k f -m alt -m logo; sleep 1.3
+  wtype -M logo -M alt -k f -m alt -m logo; sleep 1.0
+  super -k End; sleep 1.4
+  cut_ 60
+  down
+}
+
+mission() {
+  up; desk
+  palette scionux
+  super -k 2; sleep 0.4
+  term scionux bash --norc -c "cal -3; sleep 600"; sleep 0.8
+  edit scionux "$root/docs/RELEASES.md"; sleep 0.8
+  super -k 1; sleep 0.4
+  edit scionux "$root/lib/draw.c"; sleep 0.8
+  gitlog scionux; sleep 0.8
+  edit scionux "$root/tools/logo"; sleep 1.5
+  rec mission
+  sleep 0.8
+  key -k XF86LaunchA; sleep 2.0
+  at 410 70; sleep 0.2; at 402 86; sleep 1.6      # rests on workspace 2: its windows
+  at 250 70; sleep 0.2; at 242 86; sleep 1.2      # and back to the first
+  at 600 480; sleep 0.2; at 610 470; sleep 1.4    # a window, ringed, its title
+  key -k Escape; sleep 1.6
+  cut_ 60
+  down
+}
+
+grid() {
+  up; desk
+  rec grid
+  sleep 0.6
+  key -k XF86LaunchB; sleep 1.6
+  key -d 140 term; sleep 1.6
+  key -k Escape; sleep 1.0     # the search cleared
+  key -d 140 cam; sleep 1.6
+  key -k Escape; sleep 0.3; key -k Escape; sleep 1.2
+  cut_ 30
+  down
+}
+
+themes() {
+  up; desk; notifyd
+  # a first opening makes the picker's thumbnails, off camera
+  (cd "$root" && sxn-theme menu >"$work/picker.log" 2>&1) &
+  sleep 5; key -k Escape; sleep 1
+  rec themes
+  sleep 0.6
+  (cd "$root" && sxn-theme menu >>"$work/picker.log" 2>&1) &
+  sleep 1.6
+  key -k Right; sleep 0.5; key -k Right; sleep 0.5; key -k Right; sleep 0.9
+  key -k Return; sleep 2.4
+  (cd "$root" && sxn-theme menu >>"$work/picker.log" 2>&1) &
+  sleep 1.6
+  key -d 160 gru; sleep 1.2
+  key -k Return; sleep 2.6
+  cut_ 60
+  sxn-theme set scionux >/dev/null 2>&1
+  down
+}
+
+notify() {
+  up; desk; notifyd
+  rec notify
+  sleep 0.8
+  notify-send -a Files -i folder-download "Download finished" "wallpapers.zip is in Downloads"; sleep 1.6
+  notify-send -a Calendar -i x-office-calendar "Design review in 10 minutes" "Room 4, with the new mockups"; sleep 1.4
+  notify-send -a Calendar -i x-office-calendar "Standup moved" "Now at 10:30"; sleep 1.6
+  at 1100 70; sleep 0.2; at 1110 62; sleep 2.6     # over Calendar's deck: it opens
+  at 1279 500; sleep 0.2; at 1279 520; sleep 1.6
+  cut_ 30
+  down
+}
+
+panels() {
+  up; desk
+  rec panels
+  sleep 0.8
+  local p
+  for p in "network/sxn-network --demo 1206" "bluetooth/sxn-bluetooth --demo 1150" \
+    "audio/sxn-audio --demo 1180" "power/sxn-power --demo 1258" "calendar/sxn-calendar 640"; do
+    # shellcheck disable=SC2086
+    "$root"/$p >>"$work/panels.log" 2>&1 &
+    sleep 2.4
+    key -k Escape; sleep 0.6
+  done
+  cut_ 30
+  down
+}
+
+desktop() {
+  local w
+  [[ -n $share ]] || {
+    echo "tools/reels: the desktop shows a wallpaper: set SXN_SHARE to a /usr/share whose" >&2
+    echo "  backgrounds/scionux holds the ISO's own, never this machine's" >&2
+    exit 2
+  }
+  # dwl as it is, with a screen of 1920x1200 at scale 1.5
+  cp -rL "$root/dwl" "$work/dwl"
+  sed -i 's/wlr_output_state_set_mode(&state, wlr_output_preferred_mode(wlr_output));/wlr_output_state_set_custom_mode(\&state, 1920, 1200, 60000);/' "$work/dwl/dwl.c"
+  sed -i -E 's/^(\t\{ NULL, +0\.5f, +1, +)1,/\11.5f,/' "$work/dwl/config.h"
+  make -C "$work/dwl" >"$work/build.log" 2>&1 || { tail -5 "$work/build.log"; exit 1; }
+  w=$(find "$share/backgrounds/scionux" -name 'ameer-basheer*' 2>/dev/null | head -1)
+  [[ -f $w ]] || { echo "tools/reels: no ameer-basheer wallpaper in $share/backgrounds/scionux" >&2; exit 2; }
+  mkdir -p "$work/home" && mkdir -m 700 "$work/run"
+  env -i PATH="$root/session:/usr/local/bin:/usr/bin" LANG=en_US.UTF-8 TZ=Europe/Lisbon USER=ada LOGNAME=ada \
+    HOME="$work/home" XDG_RUNTIME_DIR="$work/run" GIO_USE_VFS=local SXN_SHARE="$share" SXN_WORK="$work" \
+    SXN_WALLPAPER="$w" SXN_REEL_RENDERER="${SXN_REEL_RENDERER:-}" \
+    setsid -w dbus-run-session "$0" --inside "$@" </dev/null
+  for p in $(pgrep -u "$(id -u)"); do
+    tr '\0' '\n' 2>/dev/null <"/proc/$p/environ" | grep -qx "XDG_RUNTIME_DIR=$work/run" && kill "$p" 2>/dev/null
+  done
+}
+
+# ------------------------------------------------------------- main
+
+if [[ ${1:-} == --status ]]; then
+  status
+  exit
+fi
+
+if [[ ${1:-} == --inside ]]; then
+  shift
+  work=$SXN_WORK out="$root/site/media" share=$SXN_SHARE
+  state="$HOME/.local/state/scionux"
+  mkdir -p "$state/current" "$HOME/.config/gtk-3.0" "$HOME"/{Documents,Pictures,Projects}
+  printf '[Settings]\ngtk-icon-theme-name=Gruvbox-Plus-Dark\n' >"$HOME/.config/gtk-3.0/settings.ini"
+  export XDG_DATA_DIRS="$share:/usr/share"
+  ln -sfn "$root/themes/scionux" "$state/current/theme"; echo scionux >"$state/theme.name"
+  echo "$SXN_WALLPAPER" >"$state/background"
+  [[ $# -gt 0 ]] || set -- scrolling mission grid themes notify panels
+  for scene in "$@"; do
+    case $scene in
+      scrolling | mission | grid | themes | notify | panels) "$scene" ;;
+      *) echo "reels: no scene $scene" >&2 ;;
+    esac
+  done
+  exit
+fi
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/sxn-reels.XXXXXX")
+mkdir -p "$out"
+case ${1:-} in
+  drawn) shift; drawn "$@" ;;
+  desktop) shift; desktop "$@" ;;
+  "") drawn; desktop ;;
+  *) echo "usage: tools/reels [drawn [name...]] [desktop [scene...]]" >&2; exit 2 ;;
+esac
+[[ -n ${SXN_KEEP:-} ]] && echo "$work" || rm -rf "$work"

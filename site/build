@@ -1,0 +1,59 @@
+#!/bin/bash
+# Puts the web site together in one folder: the page (site/), its films
+# (site/media, made by tools/reels), and what the repository already has: the
+# logo, the tour's pictures, each theme's preview and colours (themes.json)
+# and the key maps. GitHub's Pages workflow runs it; to look at it here, serve
+# the folder with any web server (python3 -m http.server -d _site).
+#   site/build [folder]   default: _site at the top of the repository
+
+root="$(dirname "$(readlink -f "$0")")/.."
+root="$(readlink -f "$root")"
+dest=${1:-$root/_site}
+
+rm -rf "$dest"
+mkdir -p "$dest"/{brand,shots,themes,docs,media}
+cp "$root"/site/{index.html,style.css,site.js} "$dest/"
+cp "$root"/site/media/*.{mp4,webp} "$dest/media/" 2>/dev/null
+cp "$root"/brand/*.svg "$dest/brand/"
+cp "$root"/intro/shots/*.webp "$dest/shots/"
+cp "$root"/docs/hotkeys.pdf "$root"/docs/hotkeys-dwl.pdf "$dest/docs/"
+
+# A colour of a theme: the named key, else its colorN, as the programs read it.
+value() { # file key [colorN]
+  local c
+  c=$(sed -n "s/^$2 *= *\"\(#[0-9A-Fa-f]*\)\".*/\1/p" "$1" | head -1)
+  [[ -z $c && -n ${3:-} ]] && c=$(sed -n "s/^$3 *= *\"\(#[0-9A-Fa-f]*\)\".*/\1/p" "$1" | head -1)
+  echo "$c"
+}
+
+# Each theme with a preview, Scionux's own first.
+names=(scionux)
+for dir in "$root"/themes/*/; do
+  n=$(basename "$dir")
+  [[ $n == scionux ]] || names+=("$n")
+done
+{
+  printf '['
+  sep=
+  for n in "${names[@]}"; do
+    f="$root/themes/$n/colors.toml"
+    [[ -f $f && -f $root/themes/$n/preview.png ]] || continue
+    cp "$root/themes/$n/preview.png" "$dest/themes/$n.png"
+    mode=$(sed -n 's/^mode *= *"\(.*\)".*/\1/p' "$f" | head -1)
+    accent=$(value "$f" accent)
+    [[ -n $accent ]] || accent=$(value "$f" blue color4)
+    colors=()
+    for pair in red:color1 yellow:color3 green:color2 cyan:color6 blue:color4 magenta:color5; do
+      colors+=("\"$(value "$f" "${pair%%:*}" "${pair##*:}")\"")
+    done
+    printf '%s\n{"name":"%s","mode":"%s","background":"%s","foreground":"%s","accent":"%s","colors":[%s]}' \
+      "$sep" "$n" "${mode:-dark}" "$(value "$f" background color0)" "$(value "$f" foreground color7)" "$accent" \
+      "$(IFS=,; echo "${colors[*]}")"
+    sep=,
+  done
+  printf '\n]\n'
+} >"$dest/themes.json"
+
+# Served as it is: no Jekyll on GitHub's side.
+touch "$dest/.nojekyll"
+echo "$dest: $(find "$dest" -type f | wc -l) files, $(du -sh "$dest" | cut -f1)"

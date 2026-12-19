@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#060608">
+<title>Scionux: less is more</title>
+<meta name="description" content="Scionux is a Linux desktop for Macs, written from the ground up in C: windows that arrange themselves, a bar and panels that answer at once, Mission Control, twenty-four themes and your AI agents, in about 100 MB.">
+<meta property="og:title" content="Scionux: less is more">
+<meta property="og:description" content="A Linux desktop for Macs, written from the ground up in C.">
+<meta property="og:image" content="https://saldevx.github.io/scionux/shots/desktop.webp">
+<meta property="og:url" content="https://saldevx.github.io/scionux/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="brand/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- The page's bar is the desktop's: the mark, the workspaces (here, the
+     chapters), the clock, and on the right what you'd reach for. -->
+<header class="bar" id="bar">
+  <a class="bar-mark" href="#top" aria-label="Scionux, to the top">
+    <svg viewBox="0 0 278 100" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M46,0 L98,0 L198,100 L170,100 L90,20 L54,20 L34,40 L98,40 L112,54 L66,100 L0,100 L20,80 L58,80 L78,60 L14,60 L0,46 ZM78,100 L106,100 L132,74 L118,60 ZM144,34 L178,0 L258,80 L258,0 L278,0 L278,100 L250,100 L178,28 L158,48 Z"/><path fill="#1793d1" d="M110,0 L166,0 L138,28 Z"/></svg>
+  </a>
+  <nav class="bar-tags" aria-label="Chapters">
+    <a href="#windows" data-name="Windows">1</a>
+    <a href="#scrolling" data-name="Scrolling">2</a>
+    <a href="#mission" data-name="Mission Control">3</a>
+    <a href="#bar-panels" data-name="The bar">4</a>
+    <a href="#apps" data-name="Apps">5</a>
+    <a href="#themes" data-name="Themes">6</a>
+    <a href="#agents" data-name="AI">7</a>
+    <a href="#mac" data-name="The Mac">8</a>
+    <a href="#editions" data-name="Editions">9</a>
+  </nav>
+  <span class="bar-where" id="where" aria-hidden="true"></span>
+  <span class="bar-clock" id="clock" aria-hidden="true"></span>
+  <div class="bar-right">
+    <a href="https://github.com/SalDevX/scionux" class="bar-link">GitHub</a>
+    <a href="#get" class="bar-get">Get Scionux</a>
+  </div>
+</header>
+
+<main id="top">
+
+<!-- ================================================================ hero -->
+<section class="hero">
+  <div class="hero-stage">
+    <video class="hero-video" id="hero-video" src="media/hero.mp4" poster="media/hero.webp"
+      muted playsinline preload="auto" aria-label="The Scionux logo is traced in light, filled, and set over the words Less is more."></video>
+  </div>
+  <h1 class="hero-title">A desktop for the Mac that stays out of your way.</h1>
+  <p class="hero-lede">Scionux is a Linux distribution with a desktop of its own, written from the ground up in C. Windows arrange themselves, your hands stay on the keys, and the whole desktop fits in about 100&nbsp;MB.</p>
+  <div class="hero-actions">
+    <a class="button button-main" href="#get">Get Scionux</a>
+    <a class="button" href="#windows">Take the tour</a>
+    <a class="button button-quiet" href="https://github.com/SalDevX/scionux">Source on GitHub</a>
+  </div>
+</section>
+
+<!-- The real desktop, filmed: the scrolling layout -->
+<section class="showcase">
+  <figure class="screen">
+    <video data-src="media/scrolling.mp4" poster="media/scrolling.webp" muted loop playsinline preload="none"
+      aria-label="Four windows open one after another as columns on a strip; the screen glides along it, a column narrows and widens, then fills the screen."></video>
+  </figure>
+  <p class="caption">The real thing: four windows opening in the scrolling layout, filmed on Scionux.</p>
+</section>
+
+<!-- ================================================================ intro -->
+<section class="chapter intro" id="desktop">
+  <div class="chapter-head">
+    <p class="eyebrow">A desktop of its own</p>
+    <h2>Every part you touch was written for it.</h2>
+    <p>The bar, the dock, the menus, the panels, the notifications, the lock screen, the password dialog and Mission Control are small C programs, drawn with cairo and pango on one shared library. One look, from one place. They wait for events instead of polling, so when nothing happens they use nothing.</p>
+  </div>
+  <div class="stats">
+    <div class="stat"><span class="stat-n">≈100<small>MB</small></span><span class="stat-l">the whole desktop, idle</span></div>
+    <div class="stat"><span class="stat-n">&lt;10<small>MB</small></span><span class="stat-l">each of its programs</span></div>
+    <div class="stat"><span class="stat-n">22<small>ms</small></span><span class="stat-l">to open a menu</span></div>
+    <div class="stat"><span class="stat-n">36<small>ms</small></span><span class="stat-l">to open Mission Control</span></div>
+  </div>
+  <p class="footnote">Measured on a 2013 MacBook Pro (Core i7, Iris Pro, 16 GB): memory as each process's share of what it uses, times from a program's start to its window on screen. <a href="https://github.com/SalDevX/scionux/blob/main/docs/benchmarks.md">The numbers</a>.</p>
+</section>
+
+<!-- ================================================================ windows -->
+<section class="chapter" id="windows">
+  <div class="chapter-head">
+    <p class="eyebrow"><span class="num">1</span> Windows</p>
+    <h2>Every window has a place, and the others make room.</h2>
+    <p>You never drag one to fit. Open a window and it takes its share; close it and the rest close up. Each workspace keeps a layout of its own: one by one, side by side, one at a time, in zones, or on a strip.</p>
+  </div>
+  <div class="tour" data-tour>
+    <ol class="rows">
+      <li><button data-play="tour-focus"><span class="keys"><kbd>⌘</kbd><kbd>← →</kbd></span><span class="row-t">Move between them</span><span class="row-s">The bright edge is the window you're in. Pointing at one moves you there too.</span></button></li>
+      <li><button data-play="tour-swap"><span class="keys"><kbd>⌘</kbd><kbd>J</kbd></span><span class="row-t">Swap with the main one</span><span class="row-s">Bring what matters to the big place.</span></button></li>
+      <li><button data-play="tour-resize"><span class="keys"><kbd>⌘</kbd><kbd>− =</kbd></span><span class="row-t">More or less room</span><span class="row-s">Or drag the gap between two windows.</span></button></li>
+      <li><button data-play="tour-layout"><span class="keys"><kbd>⌘</kbd><kbd>L</kbd></span><span class="row-t">Another layout</span><span class="row-s">Each workspace remembers its own.</span></button></li>
+      <li><button data-play="tour-float"><span class="keys"><kbd>⌘</kbd><kbd>T</kbd></span><span class="row-t">Let it float</span><span class="row-s">Hold the key and drag it anywhere; drag with the right button to resize.</span></button></li>
+      <li><button data-play="tour-full"><span class="keys"><kbd>⌘</kbd><kbd>F</kbd></span><span class="row-t">Full screen</span><span class="row-s">The same key again puts it back in its place.</span></button></li>
+    </ol>
+    <div class="stage"><video muted playsinline preload="none"></video></div>
+  </div>
+</section>
+
+<!-- ================================================================ scrolling -->
+<section class="chapter" id="scrolling">
+  <div class="chapter-head">
+    <p class="eyebrow"><span class="num">2</span> Scrolling</p>
+    <h2>More windows than the screen can hold? Stand them on a strip.</h2>
+    <p>The scrolling layout lines windows up in columns on a strip that runs past the screen's edges, like a roll of film, and the screen slides along it instead of squeezing everything into view. It glides just far enough to show the column you're in, whole.</p>
+  </div>
+  <div class="tour" data-tour>
+    <ol class="rows">
+      <li><button data-play="tour-roll"><span class="keys"><kbd>⌘</kbd><kbd>L</kbd></span><span class="row-t">Roll them out</span><span class="row-s">Each window gets a column of its own.</span></button></li>
+      <li><button data-play="tour-along"><span class="keys"><kbd>⌘</kbd><kbd>← →</kbd></span><span class="row-t">Along the strip</span><span class="row-s">The screen goes where you go. Up and down go between windows that share a column.</span></button></li>
+      <li><button data-play="tour-movecol"><span class="keys"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>← →</kbd></span><span class="row-t">Move the column</span><span class="row-s">Put them in your own order.</span></button></li>
+      <li><button data-play="tour-share"><span class="keys"><kbd>⌘</kbd><kbd>[ ]</kbd></span><span class="row-t">Share a column</span><span class="row-s">Two that belong together, and out again.</span></button></li>
+      <li><button data-play="tour-width"><span class="keys"><kbd>⌘</kbd><kbd>R</kbd></span><span class="row-t">How wide</span><span class="row-s">A third, a half, two thirds. Or drag the gap beside a column.</span></button></li>
+      <li><button data-play="tour-fill"><span class="keys"><kbd>⌥</kbd><kbd>⌘</kbd><kbd>F</kbd></span><span class="row-t">Fill the screen</span><span class="row-s">The others wait past the edges.</span></button></li>
+    </ol>
+    <div class="stage"><video muted playsinline preload="none"></video></div>
+  </div>
+</section>
+
+<!-- ================================================================ mission -->
+<section class="chapter" id="mission">
+  <div class="chapter-head">
+    <p class="eyebrow"><span class="num">3</span> Workspaces and Mission Control</p>
+    <h2>Nine desks, one key each. And a way to see them all at once.</h2>
+    <p>Keep the browser on one and your work on another. F3, the Mac's own Mission Control key, flies every window into view, live, with the workspaces along the top. Rest on a workspace to look inside without leaving; drag a window onto another to trade their places, or onto a workspace to move it there.</p>
+  </div>
+  <figure class="screen">
+    <video data-src="media/mission.mp4" poster="media/mission.webp" muted loop playsinline preload="none"
+      aria-label="Mission Control opens: three windows fly into place over the blurred wallpaper; the pointer rests on the second workspace to show its windows, then on a window, which is ringed and titled; Escape flies them back."></video>
+  </figure>
+  <div class="tour tour-small" data-tour>
+    <ol class="rows">
+      <li><button data-play="tour-workspace"><span class="keys"><kbd>⌘</kbd><kbd>1 – 9</kbd></span><span class="row-t">Go to one</span><span class="row-s">The bar at the top shows where you are.</span></button></li>
+      <li><button data-play="tour-carry"><span class="keys"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>1 – 9</kbd></span><span class="row-t">Take the window</span><span class="row-s">The others stay where they were.</span></button></li>
+      <li><button data-play="tour-swipe"><span class="keys"><kbd class="glyph" aria-label="Trackpad">▭</kbd></span><span class="row-t">On the trackpad</span><span class="row-s">Three fingers sideways change workspace, four take the window along, four up open Mission Control.</span></button></li>
+    </ol>
+    <div class="stage"><video muted playsinline preload="none"></video></div>
+  </div>
+</section>
+
+<!-- ================================================================ bar -->
+<section class="chapter" id="bar-panels">
+  <div class="chapter-head">
+    <p class="eyebrow"><span class="num">4</span> The bar</p>
+    <h2>Each icon at the top opens a panel. Everything in them works from the keys too.</h2>
+    <p>Wi-Fi with its speed and DNS, Bluetooth with each device's battery, every app's own volume, your displays drawn to scale, the battery hour by hour, a calendar and a world clock. The bar keeps itself readable on any wallpaper, and listens to the system instead of asking it every second.</p>
+  </div>
+  <figure class="screen">
+    <video data-src="media/panels.mp4" poster="media/panels.webp" muted loop playsinline preload="none"
+      aria-label="The network, Bluetooth, sound, power and calendar panels open under the bar one after another."></video>
+  </figure>
+  <div class="cards" aria-label="The panels">
+    <figure class="card"><img src="shots/network.webp" alt="The network panel: Wi-Fi on, the network joined with its speed and ping, and the others in reach." loading="lazy" width="380" height="555"><figcaption><b>Wi-Fi</b> Networks, speed and DNS. Share one with a QR code.</figcaption></figure>
+    <figure class="card"><img src="shots/bluetooth.webp" alt="The Bluetooth panel: headphones and a keyboard connected with their batteries, and devices in reach." loading="lazy" width="380" height="501"><figcaption><b>Bluetooth</b> Your devices and their batteries. Headphones take the sound by themselves.</figcaption></figure>
+    <figure class="card"><img src="shots/audio.webp" alt="The sound panel: output and microphone levels, the devices, and a level for each app playing." loading="lazy" width="380" height="592"><figcaption><b>Sound</b> Speakers, microphone, and each app's own volume.</figcaption></figure>
+    <figure class="card"><img src="shots/display.webp" alt="The display panel: brightness, scale, refresh rate, and two displays drawn to scale." loading="lazy" width="380" height="483"><figcaption><b>Displays</b> Brightness and scale. Drag a second screen to where it stands.</figcaption></figure>
+    <figure class="card"><img src="shots/power.webp" alt="The power panel: the charge, time left, the last 24 hours and three power modes." loading="lazy" width="380" height="376"><figcaption><b>Power</b> The battery hour by hour, its health, and three modes.</figcaption></figure>
+    <figure class="card"><img src="shots/elsewhen.webp" alt="The world clock: a row per city with its time, weather and day from sunrise to sunset." loading="lazy" width="372" height="534"><figcaption><b>World clock</b> Where everyone is, and their weather. Drag along a day to see every city at that hour.</figcaption></figure>
+    <figure class="card"><img src="shots/calendar.webp" alt="The calendar: today written out, the year's progress and the month with week numbers." loading="lazy" width="592" height="428"><figcaption><b>Calendar</b> Click the clock for the month.</figcaption></figure>
+  </div>
+  <div class="split">
+    <figure class="screen screen-small">
+      <video data-src="media/notify.mp4" poster="media/notify.webp" muted loop playsinline preload="none"
+        aria-label="Three notifications arrive; two from the same app stack into a deck, which opens when the pointer rests on it."></video>
+    </figure>
+    <div class="split-text">
+      <h3>Notifications that stack</h3>
+      <p>Cards from one app gather into a deck, the newest in front. Rest the pointer on it to read them all; it holds them while you do. <kbd>⌘</kbd><kbd>,</kbd> acts on the latest, and with <kbd>⌃</kbd> you work them all from the keys.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================================ apps -->
+<section class="chapter" id="apps">
+  <div class="chapter-head">
+    <p class="eyebrow"><span class="num">5</span> Apps and the dock</p>
+    <h2>Three ways to open something, whichever your hands are nearest to.</h2>
+    <p><kbd>⌘</kbd><kbd>Space</kbd> and a few letters. F4, the Mac's app key, for every app as a grid you can search. Or the dock at the bottom edge, which slides away when a window needs the room, and sits on any side you like.</p>
+  </div>
+  <div class="split split-wide">
+    <figure class="screen">
+      <video data-src="media/grid.mp4" poster="media/grid.webp" muted loop playsinline preload="none"
+        aria-label="F4 opens the app grid; typing narrows it to the terminals, then to the calculator."></video>
+    </figure>
+    <figure class="screen">
+      <img src="shots/launcher.webp" alt="The launcher: a card in the middle of the screen, three letters typed and the matching apps under them." loading="lazy" width="1600" height="1000">
+    </figure>
+  </div>
+</section>
+
+<!-- ================================================================ themes -->
+<section class="chapter" id="themes">
+  <div class="chapter-head">
+    <p class="eyebrow"><span class="num">6</span> Make it yours</p>
+    <h2>Change the theme and everything follows.</h2>
+    <p>The bar, the dock, the panels, the menus, the window borders and the terminals all take their colours from one small file. Twenty-four come with it; pick one by looking, or ask your agent for one that feels like somewhere.</p>
+  </div>
+  <figure class="screen">
+    <video data-src="media/themes.mp4" poster="media/themes.webp" muted loop playsinline preload="none"
+      aria-label="The theme picker opens as a carousel; a theme is picked and the bar and dock change colour; then three letters find another."></video>
+  </figure>
+  <div class="themes" id="theme-gallery">
+    <figure class="theme-view">
+      <img id="theme-img" src="themes/scionux.png" alt="The Scionux theme: three windows tiled with the bar above them." width="1280" height="800" loading="lazy">
+      <figcaption id="theme-name">Scionux</figcaption>
+    </figure>
+    <div class="theme-list" id="theme-list" role="listbox" aria-label="Themes"></div>
+  </div>
+</section>
+
+<!-- ================================================================ agents -->
+<section class="chapter" id="agents">
+  <div class="chapter-head">
+    <p class="eyebrow"><span class="num">7</span> AI, on your terms</p>
+    <h2>Your agents in one panel, and a model that never leaves the machine.</h2>
+    <p>The robot in the bar shows every plan's limits at a glance: Claude, Codex, Grok and the pay-as-you-go providers. Agents started from the desktop run in a sandbox, with your project and nothing else of your home. And a small model runs here for asking and dictating, with nothing sent anywhere.</p>
+  </div>
+  <div class="tour" data-tour>
+    <ol class="rows">
+      <li><button data-play="tour-autoswitch"><span class="keys"><kbd class="glyph" aria-label="The agents panel">◎</kbd></span><span class="row-t">Switching by itself</span><span class="row-s">Two accounts? Before one runs out, the next takes over, and sessions already open carry on.</span></button></li>
+      <li><button data-play="tour-console"><span class="keys"><kbd>⌘</kbd><kbd>`</kbd></span><span class="row-t">The agent console</span><span class="row-s">One that drops over anything, and goes away again.</span></button></li>
+      <li><button data-play="tour-ask"><span class="keys"><kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>A</kbd></span><span class="row-t">Ask the local AI</span><span class="row-s">A model that runs on this machine. Nothing you ask leaves it.</span></button></li>
+      <li><button data-play="tour-dictate"><span class="keys"><kbd>⌥</kbd><kbd>Space</kbd></span><span class="row-t">Dictate</span><span class="row-s">Say it, and it's typed. Press to start, again to stop.</span></button></li>
+    </ol>
+    <div class="stage"><video muted playsinline preload="none"></video></div>
+  </div>
+  <div class="features">
+    <div class="feature">
+      <h3>Behind a boundary</h3>
+      <p>An agent you start from the desktop sees the folder it works in and nothing else of your home: no <code>~/.ssh</code>, no display, no session bus. Its home is its own, so nothing it writes reaches the agents you run outside.</p>
+    </div>
+    <div class="feature">
+      <h3>Agents that know the desktop</h3>
+      <p>Skills for making a theme, a bar plugin, an app or a game come with it, and each one looks at what it made before saying it's done, without touching your desktop.</p>
+    </div>
+    <div class="feature">
+      <h3>A model of your own</h3>
+      <p>The local model serves an OpenAI-compatible API on <code>127.0.0.1</code>, so any agent that takes a custom provider can use it. Dictation runs here too, and so does copying the text out of a picture.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================================ mac -->
+<section class="chapter" id="mac">
+  <div class="chapter-head">
+    <p class="eyebrow"><span class="num">8</span> Made on a Mac, for Macs</p>
+    <h2>The keys printed on your keyboard do what they say.</h2>
+    <p>Scionux is made on a 2013 MacBook Pro and set up for Apple hardware from the first boot: its Wi-Fi, camera, fans, trackpad and keys. The Retina screen runs at its own resolution, and everything is drawn larger instead, so nothing is ever blurry.</p>
+  </div>
+  <div class="mac">
+    <div class="keymap">
+      <div class="mac-row"><span class="keys"><kbd class="fkey">F3</kbd></span><span>Mission Control</span></div>
+      <div class="mac-row"><span class="keys"><kbd class="fkey">F4</kbd></span><span>Every app, as a grid</span></div>
+      <div class="mac-row"><span class="keys"><kbd>⌘</kbd></span><span>Super: every desktop key starts here</span></div>
+      <div class="mac-row"><span class="keys"><kbd class="fkey">F1 F2</kbd><kbd class="fkey">F5 – F12</kbd></span><span>Brightness, keyboard light, media and volume, with a card on screen</span></div>
+      <div class="mac-row"><span class="keys"><kbd>⌘</kbd><kbd>/</kbd></span><span>The key map, any time: more than a hundred keys, drawn on your keyboard</span></div>
+    </div>
+    <div class="gestures">
+      <p class="label">On the trackpad</p>
+      <table>
+      <thead><tr><th>Fingers</th><th>Sideways</th><th>Up</th><th>Down</th></tr></thead>
+      <tbody>
+        <tr><td>3</td><td>the workspace beside</td><td>the agent console</td><td>the system menu</td></tr>
+        <tr><td>4</td><td>take the window along</td><td>Mission Control</td><td></td></tr>
+      </tbody>
+      </table>
+    </div>
+  </div>
+  <figure class="screen keys-shot">
+    <img src="shots/keys-1.webp" alt="The key map: a keyboard drawn with what each key does while Super is held." loading="lazy" width="1755" height="1240">
+  </figure>
+  <p class="caption">The key map, a page for each key you hold. <a href="docs/hotkeys.pdf">Print it</a> (<a href="docs/hotkeys-dwl.pdf">the Wayland edition's</a>).</p>
+</section>
+
+<!-- ================================================================ editions -->
+<section class="chapter" id="editions">
+  <div class="chapter-head">
+    <p class="eyebrow"><span class="num">9</span> Editions</p>
+    <h2>Three desktops on one ISO. The installer asks which to keep.</h2>
+    <p>Start with the classic desktop, or go straight to tiling. Install all three and pick one at the login screen each time.</p>
+  </div>
+  <div class="editions">
+    <article class="edition">
+      <img src="shots/xfce-mc.webp" alt="The Xfce edition: Mission Control over a desktop with a file manager and a picture open." loading="lazy" width="1680" height="1050">
+      <h3>Scionux Xfce</h3>
+      <p class="edition-tag">Classic desktop, easy start</p>
+      <p>Windows that stay where you put them, a menu, a dock, and Mission Control on F3 and four fingers. On X11; for most machines.</p>
+    </article>
+    <article class="edition">
+      <img src="shots/tiled.webp" alt="The DWM edition: three windows tiled under the bar." loading="lazy" width="1600" height="1000">
+      <h3>Scionux DWM</h3>
+      <p class="edition-tag">Lean tiling, AI tools</p>
+      <p>Everything on this page, on X11 and dwm. The lightest of the three; it runs well on old and low-end hardware.</p>
+    </article>
+    <article class="edition">
+      <img src="shots/mission.webp" alt="The DWL edition: Mission Control with the workspaces along the top." loading="lazy" width="1600" height="1000">
+      <h3>Scionux DWL</h3>
+      <p class="edition-tag">Modern tiling on Wayland</p>
+      <p>The same desktop on Wayland and dwl, with rounded corners and blur, and each display at its own scale. Wants a GPU that handles Wayland well.</p>
+    </article>
+  </div>
+</section>
+
+<!-- ================================================================ get -->
+<section class="chapter get" id="get">
+  <div class="chapter-head">
+    <p class="eyebrow">Get Scionux</p>
+    <h2>The first ISO is on its way.</h2>
+    <p>Each release will be one ISO with all three editions and a graphical installer, its checksums signed with the project's own key and published on GitHub, so a copy from anywhere can be checked. Watch the repository to hear when it lands.</p>
+  </div>
+  <div class="get-grid">
+    <div class="get-card">
+      <h3>Watch for the release</h3>
+      <p>Releases appear on GitHub with their notes, checksums and signature.</p>
+      <a class="button button-main" href="https://github.com/SalDevX/scionux/releases">Releases on GitHub</a>
+    </div>
+    <div class="get-card">
+      <h3>Or build the session now</h3>
+      <p>On a system that has its tools, the session runs straight from its folder:</p>
+      <pre><code>git clone https://github.com/SalDevX/scionux
+cd scionux
+make            # the programs, and dwm
+make dwl        # the Wayland session
+make install    # its entries on the login screen</code></pre>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <svg class="foot-mark" viewBox="0 0 278 100" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M46,0 L98,0 L198,100 L170,100 L90,20 L54,20 L34,40 L98,40 L112,54 L66,100 L0,100 L20,80 L58,80 L78,60 L14,60 L0,46 ZM78,100 L106,100 L132,74 L118,60 ZM144,34 L178,0 L258,80 L258,0 L278,0 L278,100 L250,100 L178,28 L158,48 Z"/><path fill="#1793d1" d="M110,0 L166,0 L138,28 Z"/></svg>
+  <p class="foot-motto">Less is more.</p>
+  <p>Scionux is free software under the MIT licence. Some palettes, data and code come from other MIT-licensed projects, credited in its <a href="https://github.com/SalDevX/scionux/blob/main/LICENSE">LICENSE</a> and <a href="https://github.com/SalDevX/scionux/blob/main/themes/NOTICE">themes/NOTICE</a>; the world clock is Elsewhen, by Jason Fried. The wallpapers in the pictures are ones Scionux comes with.</p>
+  <p>Every picture and film here is of the real programs, on invented data.</p>
+</footer>
+
+<script src="site.js"></script>
+</body>
+</html>
