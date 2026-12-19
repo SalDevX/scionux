@@ -257,6 +257,7 @@ static void scrolling(Monitor *m);
 static Film *filmof(Monitor *m);
 static int laidout(Monitor *m, Client *c);
 /* client.h's, which comes after this file */
+static inline int client_is_x11(Client *c);
 static inline struct wlr_surface *client_surface(Client *c);
 static inline void client_get_size_hints(Client *c, struct wlr_box *max, struct wlr_box *min);
 
@@ -2095,8 +2096,33 @@ motionafter(struct wl_listener *l, void *data)
 		wlr_cursor_set_xcursor(cursor, cursor_mgr, "ew-resize");
 }
 
+/* Tells the windows a drag is resizing that it is, and that it's over: a
+ * terminal (foot) then waits to wrap its text again and to tell the shell its
+ * size, which would draw its prompt anew at every step, leaving bits of the
+ * last ones behind. A column's width is all its windows'; dwl doesn't tell
+ * for its own resizing either. */
 static void
-buttonafter(struct wl_listener *l, void *data)
+tellresizing(void)
+{
+	static int told;
+	Client *c, *col = coldrag.c, *one = cursor_mode == CurResize ? grabc : NULL;
+	Strip *s = col ? stripof(filmof(col->mon)) : NULL;
+	int i = s ? stripfind(s, col, NULL) : -1, on;
+
+	if (!told && !col && !one)
+		return;
+	wl_list_for_each(c, &clients, link) {
+		if (client_is_x11(c) || !client_surface(c)->mapped)
+			continue;
+		on = c == one || (i >= 0 && c->mon == col->mon && stripfind(s, c, NULL) == i);
+		if (c->surface.xdg->toplevel->scheduled.resizing != on)
+			wlr_xdg_toplevel_set_resizing(c->surface.xdg->toplevel, on);
+	}
+	told = col || one;
+}
+
+static void
+pressorrelease(struct wl_listener *l, void *data)
 {
 	struct wlr_pointer_button_event *e = data;
 	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
@@ -2132,6 +2158,13 @@ buttonafter(struct wl_listener *l, void *data)
 			stripchanged(selmon);
 		clicked = NULL;
 	}
+}
+
+static void
+buttonafter(struct wl_listener *l, void *data)
+{
+	pressorrelease(l, data);
+	tellresizing();
 }
 
 static struct wl_listener focuslistener = { .notify = focuschanged };
