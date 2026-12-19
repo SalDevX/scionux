@@ -45,7 +45,7 @@
  * folder's "windows", written when it sends "windows" on dwl's request FIFO
  * (asked again when the compositor's window list or dwl's state changes);
  * the pictures come from ext-image-copy-capture (dv_wcapture), the content
- * without dwl's border; the requests are view, cycle (going to a window),
+ * without dwl's border, and dwl's GPU puts them together (wdraw); the requests are view, cycle (going to a window),
  * send, swap, reorder and close. The wallpaper is sxn-background's file. A second run
  * asks this one to close through the folder's "mission-request" FIFO.
  */
@@ -92,6 +92,13 @@ typedef struct {
 	int n;                     /* how many are up to date */
 } Halves;
 
+/* Wayland: a part of the overview that dwl's GPU puts in its place. */
+typedef struct {
+	DvWsurface *s;
+	char *key;                 /* what its picture was drawn from */
+	double w, h;               /* its picture's size in pixels, the clear edge aside */
+} Layer;
+
 typedef struct {
 	Window id;
 	int desk;                  /* its workspace; -1 is every one */
@@ -115,6 +122,8 @@ typedef struct {
 	char tid[64];              /* Wayland: the compositor's identifier for it */
 	DvWcapture *cap;           /* Wayland: its pictures, w->surf the last one */
 	char *capkey;              /* the capture's way back to it: its identifier */
+	int serial;                /* which of its pictures it is */
+	Layer layer;
 } Win;
 
 typedef struct {
@@ -144,6 +153,13 @@ static DvWl *wl;
 static DvWsurface *wsurf;
 static int runfd = -1, reqfd = -1, outw, outh;
 static double fadealpha = 1;
+static cairo_surface_t *blursmall; /* the blurred wallpaper, small: dwl's GPU scales it up */
+static Layer lblur, lstrip, lring, lpill, lclose, ltile;
+static DvWsurface *stack[MAXWIN + 8]; /* the layers as they were last stacked */
+static int nstack, again;          /* again: one had no free buffer, so another frame */
+static int held;                   /* an animation's clock isn't running yet */
+static int redo;                   /* every layer again: our surface has another size or scale */
+static int walled;                 /* our own surface has the wallpaper */
 static struct { char tid[64]; Window id; } idmap[MAXWIN * 4];
 static int nidmap;
 static Window nextid = 1;
@@ -385,9 +401,24 @@ wloadwallpaper(void)
 	char *path = NULL;
 	cairo_surface_t *img;
 	cairo_t *cr;
-	double k;
-	int iw, ih;
+	GMappedFile *map;
+	double k = dv_wscale(wsurf);
+	int iw = (int)floor(monw * k + 0.5), ih = (int)floor(monh * k + 0.5);
 
+	/* the copy dwl shows, which needs no reading (display/wallpaper.c) */
+	path = g_strdup_printf("%s/scionux/wallpaper/%dx%d.xrgb", g_get_user_cache_dir(), iw, ih);
+	map = g_mapped_file_new(path, FALSE, NULL);
+	g_free(path);
+	path = NULL;
+	if (map && g_mapped_file_get_length(map) == (gsize)iw * ih * 4) {
+		wallsurf = cairo_image_surface_create_for_data((unsigned char *)g_mapped_file_get_contents(map),
+			CAIRO_FORMAT_RGB24, iw, ih, iw * 4);
+		cairo_surface_set_device_scale(wallsurf, k, k);
+		blurwallpaper();
+		return;
+	}
+	if (map)
+		g_mapped_file_unref(map);
 	if (!g_spawn_command_line_sync("sxn-background current", &path, NULL, NULL, NULL) || !path)
 		return;
 	g_strstrip(path);
@@ -449,6 +480,10 @@ blurwallpaper(void)
 	for (i = 0; i < blurpasses; i++)
 		dv_boxblur(cairo_image_surface_get_data(small), cw, ch, cairo_image_surface_get_stride(small), 2);
 	cairo_surface_mark_dirty(small);
+	if (wl) {
+		blursmall = small;
+		return;
+	}
 
 	/* Back on the server, scaled up there once: each frame only fades it in. */
 	blursurf = cairo_surface_create_similar(bufsurf, CAIRO_CONTENT_COLOR, monw, monh);
@@ -486,6 +521,11 @@ forget(Win *w)
 	freepix(w);
 	if (w->cap)
 		dv_wcapturestop(w->cap);
+	if (w->layer.s) {
+		dv_wdestroy(w->layer.s);
+		nstack = 0;
+	}
+	free(w->layer.key);
 	free(w->capkey);
 	if (w->damage)
 		XDamageDestroy(dpy, w->damage);
@@ -519,6 +559,7 @@ picready(cairo_surface_t *pic, void *data)
 	cairo_surface_set_device_scale(pic, k, k);
 	freehalves(&wins[i].half);
 	wins[i].surf = pic;
+	wins[i].serial++;
 	wins[i].pw = cairo_image_surface_get_width(pic) / k;
 	wins[i].ph = cairo_image_surface_get_height(pic) / k;
 	staletile(wins[i].desk);
@@ -1145,6 +1186,7 @@ animate(int ms, double target)
 	sto = target;
 	animms = ms;
 	animstart = now();
+	held = wl ? 2 : 0;
 	animating = 1;
 	dirty = 1;
 }
@@ -1238,6 +1280,10 @@ beginclose(void)
 		wins[i].vis0 = wins[i].vis;
 		if (wins[i].area == Shown)
 			wins[i].to = wins[i].home;
+	}
+	for (i = 0; i < ntiles; i++) {   /* a move of theirs is over, not to be made again */
+		tiles[i].fx = tiles[i].nx;
+		tiles[i].fy = tiles[i].ny;
 	}
 	animate(closems, 0);
 }
@@ -1430,46 +1476,62 @@ drawtile(cairo_t *cr, int i, Box b, int target)
 	}
 }
 
-/* The hovered (or selected) window's ring, title and close button. */
+/* The ring round a window at b. */
 static void
-drawchrome(cairo_t *cr, Win *w, int withclose)
+drawring(cairo_t *cr, Win *w, Box b)
 {
-	Box b = w->now;
-	PangoLayout *l;
-	double px, py, pw, cx, cy;
-	int tw, th;
-
 	dv_roundrect(cr, b.x - ringgap, b.y - ringgap, b.w + 2 * ringgap, b.h + 2 * ringgap, radiusof(w, b) + ringgap);
 	dv_rgba(cr, theme.accent, 1);
 	cairo_set_line_width(cr, border);
 	cairo_stroke(cr);
+}
 
-	if (w->title && *w->title) {
-		l = text(cr, w->title, titlesize, PANGO_WEIGHT_NORMAL, pillmax - 2 * pillpad);
-		pango_layout_get_pixel_size(l, &tw, &th);
-		pw = tw + 2 * pillpad;
-		px = round(b.x + (b.w - pw) / 2);
-		py = b.y + b.h + ringgap + pillgap;
-		if (py + pillh > winh - 4)
-			py = b.y + b.h - pillh - 10;
-		px = MAX(8, MIN(winw - pw - 8, px));
-		dv_roundrect(cr, px, py, pw, pillh, pillh / 2.0);
-		dv_rgba(cr, theme.bg, 0.94);
-		cairo_fill_preserve(cr);
-		dv_rgba(cr, theme.fg, 0.16);
-		cairo_set_line_width(cr, 1);
-		cairo_stroke(cr);
-		dv_rgba(cr, theme.fg, 1);
-		cairo_move_to(cr, px + pillpad, py + (pillh - th) / 2.0);
-		pango_cairo_show_layout(cr, l);
-		g_object_unref(l);
-	}
+/* A window's title, and where its pill goes: under it, or over its foot
+ * where there's no room. */
+static PangoLayout *
+titleof(cairo_t *cr, Win *w, Box *pill)
+{
+	Box b = w->now;
+	PangoLayout *l = text(cr, w->title, titlesize, PANGO_WEIGHT_NORMAL, pillmax - 2 * pillpad);
+	int tw, th;
 
-	if (!withclose)
-		return;
-	cx = b.x + b.w - closesize / 2.0 - 8;
-	cy = b.y + closesize / 2.0 + 8;
-	cairo_new_path(cr);   /* the title left its current point behind */
+	pango_layout_get_pixel_size(l, &tw, &th);
+	pill->w = tw + 2 * pillpad;
+	pill->h = pillh;
+	pill->x = round(b.x + (b.w - pill->w) / 2);
+	pill->y = b.y + b.h + ringgap + pillgap;
+	if (pill->y + pillh > winh - 4)
+		pill->y = b.y + b.h - pillh - 10;
+	pill->x = MAX(8, MIN(winw - pill->w - 8, pill->x));
+	return l;
+}
+
+static void
+drawpill(cairo_t *cr, Win *w)
+{
+	Box p;
+	PangoLayout *l = titleof(cr, w, &p);
+	int tw, th;
+
+	pango_layout_get_pixel_size(l, &tw, &th);
+	dv_roundrect(cr, p.x, p.y, p.w, p.h, p.h / 2);
+	dv_rgba(cr, theme.bg, 0.94);
+	cairo_fill_preserve(cr);
+	dv_rgba(cr, theme.fg, 0.16);
+	cairo_set_line_width(cr, 1);
+	cairo_stroke(cr);
+	dv_rgba(cr, theme.fg, 1);
+	cairo_move_to(cr, p.x + pillpad, p.y + (pillh - th) / 2.0);
+	pango_cairo_show_layout(cr, l);
+	g_object_unref(l);
+	cairo_new_path(cr);   /* the title leaves its current point behind */
+}
+
+static void
+drawclose(cairo_t *cr, Win *w)
+{
+	double cx = w->now.x + w->now.w - closesize / 2.0 - 8, cy = w->now.y + closesize / 2.0 + 8;
+
 	cairo_arc(cr, cx, cy, closesize / 2.0, 0, 2 * M_PI);
 	dv_rgba(cr, theme.bg, 0.94);
 	cairo_fill_preserve(cr);
@@ -1552,20 +1614,55 @@ tradeat(double x, double y, int i)
 	return -1;
 }
 
+/* How far the move under way has come, 0 to 1. Under Wayland its first frame
+ * carries the pictures it needs, which takes dwl a moment: the clock starts
+ * once that one is up, so the move itself runs whole. */
+static double
+progress(void)
+{
+	double t = 0;
+
+	if (!animating)
+		return 1;
+	if (held == 1)
+		animstart = now() - 16000;
+	if (held)
+		held--;
+	if (!held)
+		t = MIN(1.0, (now() - animstart) / (animms * 1000.0));
+	if (t >= 1)
+		animating = 0;
+	return dv_easeout(t);
+}
+
+/* The workspaces on their way along the top. */
+static void
+movetiles(double e)
+{
+	int i;
+
+	for (i = 0; i < ntiles; i++) {
+		tiles[i].nx = tiles[i].fx + (tiles[i].tx - tiles[i].fx) * e;
+		tiles[i].ny = tiles[i].fy + (tiles[i].b.y - tiles[i].fy) * e;
+	}
+}
+
+static void wdraw(void);
+
 static void
 draw(void)
 {
-	cairo_t *cr = cairo_create(bufsurf);
-	double e = 1, t;
+	cairo_t *cr;
+	double e;
 	int i, droptile = -1, deco;
 	Win *w;
 
-	if (animating) {
-		t = MIN(1.0, (now() - animstart) / (animms * 1000.0));
-		e = dv_easeout(t);
-		if (t >= 1)
-			animating = 0;
+	if (wl) {
+		wdraw();
+		return;
 	}
+	cr = cairo_create(bufsurf);
+	e = progress();
 	shown = sfrom + (sto - sfrom) * e;
 
 	/* The desktop as it is, then the blur and the scrim coming over it. */
@@ -1584,13 +1681,11 @@ draw(void)
 		cairo_save(cr);
 		cairo_translate(cr, 0, -(1 - shown) * stripbottom);
 		cairo_push_group(cr);
-		for (i = 0; i < ntiles; i++) {
-			tiles[i].nx = tiles[i].fx + (tiles[i].tx - tiles[i].fx) * e;
-			tiles[i].ny = tiles[i].fy + (tiles[i].b.y - tiles[i].fy) * e;
+		movetiles(e);
+		for (i = 0; i < ntiles; i++)
 			if (i != tiledrag)
 				drawtile(cr, i, (Box){ tiles[i].nx, tiles[i].ny, tiles[i].b.w, tiles[i].b.h },
 				         i == droptile && (tiles[i].plus || tiles[i].tag != wins[pressed].desk));
-		}
 		cairo_pop_group_to_source(cr);
 		cairo_paint_with_alpha(cr, shown);
 		cairo_restore(cr);
@@ -1640,8 +1735,14 @@ draw(void)
 
 	/* The ring, title and close button, once everything has settled. */
 	deco = keyboard_ ? selected : hover;
-	if (!animating && !closing && !dragging && deco >= 0 && deco < nwins && wins[deco].area != Off)
-		drawchrome(cr, &wins[deco], wins[deco].area == Shown && !keyboard_);
+	if (!animating && !closing && !dragging && deco >= 0 && deco < nwins && wins[deco].area != Off) {
+		w = &wins[deco];
+		drawring(cr, w, w->now);
+		if (w->title && *w->title)
+			drawpill(cr, w);
+		if (w->area == Shown && !keyboard_)
+			drawclose(cr, w);
+	}
 
 	if (dragging && pressed >= 0 && pressed < nwins) {
 		Box b = dragbox(&wins[pressed]);
@@ -1658,10 +1759,7 @@ draw(void)
 			dv_rgba(cr, theme.accent, dropalpha);
 			cairo_fill(cr);
 		}
-		dv_roundrect(cr, b.x - ringgap, b.y - ringgap, b.w + 2 * ringgap, b.h + 2 * ringgap, radiusof(w, b) + ringgap);
-		dv_rgba(cr, theme.accent, 1);
-		cairo_set_line_width(cr, border);
-		cairo_stroke(cr);
+		drawring(cr, w, b);
 	}
 
 	/* a workspace being dragged, over everything, under the pointer */
@@ -1673,23 +1771,417 @@ draw(void)
 
 	cairo_destroy(cr);
 	cairo_surface_flush(bufsurf);
-	if (wl) {
-		cairo_surface_t *out = dv_wbuffer(wsurf);
-
-		if (!out)
-			return; /* still dirty: drawn when a buffer comes back */
-		cr = cairo_create(out);
-		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-		cairo_set_source_surface(cr, bufsurf, 0, 0);
-		cairo_paint_with_alpha(cr, fadealpha);
-		cairo_destroy(cr);
-		dv_wpresent(wsurf);
-	} else {
-		XCopyArea(dpy, buf, win, gc, 0, 0, dv_pixels(winw, xk), dv_pixels(winh, xk), 0, 0);
-		XFlush(dpy);
-	}
+	XCopyArea(dpy, buf, win, gc, 0, 0, dv_pixels(winw, xk), dv_pixels(winh, xk), 0, 0);
+	XFlush(dpy);
 	dirty = 0;
 	lastdraw = now();
+}
+
+/* The same picture under Wayland, in layers. Our own surface is the wallpaper,
+ * drawn once; over it lie the blur, the workspaces, each window, and the ring,
+ * title and close button, each drawn again only when it changes. A frame says
+ * where they go and how far they've faded in, and dwl's GPU does the rest:
+ * drawing all of a Retina screen here took 50 ms a frame, and dwl had to take
+ * 20 MB of it in. */
+
+#define EDGE 16 /* px of nothing round a layer's picture: a place between whole
+                   pixels, or one a little larger than it, shows some of it */
+
+/* b on whole pixels: at a scale of 1.5 that's every other unit. */
+static Box
+whole(Box b)
+{
+	double k = dv_wscale(wsurf), x, y;
+	int m = 1;
+
+	while (m < 8 && fabs(m * k - round(m * k)) > 1e-6)
+		m++;
+	x = floor(b.x / m) * m, y = floor(b.y / m) * m;
+	return (Box){ x, y, ceil((b.x + b.w) / m) * m - x, ceil((b.y + b.h) / m) * m - y };
+}
+
+/* Puts a layer's picture at b, which needn't be whole. */
+static void
+place(Layer *l, Box b, double alpha)
+{
+	Box o = whole(b);
+	double kx = l->w / MAX(1, b.w), ky = l->h / MAX(1, b.h);
+	double src[4] = { EDGE + (o.x - b.x) * kx, EDGE + (o.y - b.y) * ky, o.w * kx, o.h * ky };
+
+	if (l->s)
+		dv_wsubplace(l->s, (int)o.x, (int)o.y, (int)o.w, (int)o.h, src, alpha * fadealpha);
+}
+
+/* Out of sight, off every screen: dwl keeps its picture. */
+static void
+hide(Layer *l)
+{
+	if (l->s)
+		dv_wsubplace(l->s, -30000, -30000, 1, 1, NULL, 1);
+}
+
+/* A new picture for a layer, w by h px, when key isn't what its last one was
+ * drawn from; else NULL, and NULL until there's a buffer for it. */
+static cairo_t *
+redraw(Layer *l, double w, double h, const char *key)
+{
+	cairo_surface_t *out;
+	cairo_t *cr;
+
+	if (!l->s && !(l->s = dv_wsub(wsurf)))
+		return NULL;
+	if (l->key && !strcmp(l->key, key))
+		return NULL;
+	if (!(out = dv_wsubbuffer(l->s, (int)ceil(w - 1e-6) + 2 * EDGE, (int)ceil(h - 1e-6) + 2 * EDGE))) {
+		again = 1;
+		return NULL;
+	}
+	free(l->key);
+	l->key = strdup(key);
+	l->w = w, l->h = h;
+	cr = cairo_create(out);
+	cairo_translate(cr, EDGE, EDGE);
+	return cr;
+}
+
+/* The same for b, in our units, to be drawn as it is on X. */
+static cairo_t *
+redrawbox(Layer *l, Box b, const char *key)
+{
+	double k = dv_wscale(wsurf);
+	cairo_t *cr = redraw(l, b.w * k, b.h * k, key);
+
+	if (cr) {
+		cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+		cairo_paint(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+		cairo_scale(cr, k, k);
+		cairo_translate(cr, -b.x, -b.y);
+	}
+	return cr;
+}
+
+/* A window at b; widest is the width it'll have at most in the move under
+ * way, so its picture is one for that, halved or whole, all the way. */
+static void
+placewin(Win *w, Box b, double widest, double alpha)
+{
+	double k = dv_wscale(wsurf), pw = w->surf ? w->pw : w->home.w, ph = w->surf ? w->ph : w->home.h, f, r;
+	cairo_surface_t *pic;
+	cairo_t *cr;
+	char key[64];
+	int n = 0;
+
+	if (pw < 1 || ph < 1 || b.w < 1 || b.h < 1)
+		return;
+	while (n < HALVES && widest / pw * (1 << n) < 0.5)
+		n++;
+	f = k / (1 << n);
+	snprintf(key, sizeof key, "%d %d %g %g", w->serial, n, pw * f, ph * f);
+	if ((cr = redraw(&w->layer, pw * f, ph * f, key))) {
+		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+		cairo_rectangle(cr, 0, 0, ceil(pw * f - 1e-6), ceil(ph * f - 1e-6));
+		if (w->surf) {
+			r = 0.75 / (1 << n);
+			pic = shrunk(w->surf, w->pw, w->ph, &r, &w->half);
+			cairo_scale(cr, k, k);
+			cairo_set_source_surface(cr, pic, 0, 0);
+			cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_NEAREST); /* pixel for pixel */
+			cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
+			cairo_fill(cr);
+			cairo_scale(cr, 1 / k, 1 / k);
+		} else {
+			dv_rgba(cr, theme.bg, 1);
+			cairo_fill(cr);
+		}
+		/* what's outside its rounded shape goes */
+		cairo_set_operator(cr, CAIRO_OPERATOR_DEST_OUT);
+		cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+		cairo_rectangle(cr, -EDGE, -EDGE, ceil(pw * f) + 2 * EDGE, ceil(ph * f) + 2 * EDGE);
+		dv_roundrect(cr, 0, 0, pw * f, ph * f, radius * f);
+		cairo_set_source_rgba(cr, 0, 0, 0, 1);
+		cairo_fill(cr);
+		cairo_destroy(cr);
+	}
+	place(&w->layer, b, alpha);
+}
+
+/* The blur with the scrim on it: a few pixels, which fill our surface. dwl
+ * isn't told that it covers all: it would leave our own surface out then, and
+ * send no word of its frames. */
+static void
+drawblur(void)
+{
+	int w = blursmall ? cairo_image_surface_get_width(blursmall) : 4;
+	int h = blursmall ? cairo_image_surface_get_height(blursmall) : 4;
+	double src[4] = { 0, (winy - mony) / monh * h, (double)w * winw / monw, (double)h * winh / monh };
+	cairo_surface_t *out;
+	cairo_t *cr;
+
+	if (!lblur.s && !(lblur.s = dv_wsub(wsurf))) {
+		fputs("sxn-mission: the compositor can't put layers together\n", stderr);
+		exit(1);
+	}
+	if (!lblur.key && (out = dv_wsubbuffer(lblur.s, w, h))) {
+		cr = cairo_create(out);
+		if (blursmall) {
+			cairo_set_source_surface(cr, blursmall, 0, 0);
+			cairo_paint(cr);
+		}
+		dv_rgba(cr, theme.bg, blursmall ? scrimalpha : 1);
+		cairo_paint(cr);
+		cairo_destroy(cr);
+		lblur.key = strdup("");
+	}
+	dv_wsubplace(lblur.s, 0, 0, winw, winh, src, shown * fadealpha);
+}
+
+/* The workspaces, drawn again when one looks or stands otherwise; a new
+ * picture on one waits for the end of a move. */
+static void
+drawstrip(int droptile)
+{
+	Box b = whole((Box){ 0, 0, winw, stripbottom + 8 });
+	GString *key = g_string_new(NULL);
+	unsigned long stale = 0;
+	cairo_t *cr;
+	int i, target;
+
+	g_string_printf(key, "%g %d", b.h, tiledrag);
+	for (i = 0; i < ntiles; i++) {
+		target = i == droptile && (tiles[i].plus || tiles[i].tag != wins[pressed].desk);
+		g_string_append_printf(key, " %d,%d,%g,%g,%g,%g,%d%d%d%d%d", tiles[i].tag, tiles[tileslot(i)].tag,
+			tiles[i].nx, tiles[i].ny, tiles[i].b.w, tiles[i].b.h, tiles[i].plus, target,
+			hovertile == i && tiledrag < 0, tiles[i].removable && hovertile == i && !dragging, hovertileclose);
+		if (!tiles[i].plus)
+			stale |= tilestale & 1ul << tiles[i].tag;
+	}
+	g_string_append_printf(key, " %d %d", ws, cur);
+	if (stale && !animating) {
+		free(lstrip.key);
+		lstrip.key = NULL;
+	}
+	if ((cr = redrawbox(&lstrip, b, key->str))) {
+		for (i = 0; i < ntiles; i++)
+			if (i != tiledrag)
+				drawtile(cr, i, (Box){ tiles[i].nx, tiles[i].ny, tiles[i].b.w, tiles[i].b.h },
+				         i == droptile && (tiles[i].plus || tiles[i].tag != wins[pressed].desk));
+		cairo_destroy(cr);
+	}
+	g_string_free(key, TRUE);
+	b.y -= (1 - shown) * stripbottom;
+	place(&lstrip, b, shown);
+}
+
+/* The ring round w at b, filled in as well when it's to trade places. */
+static void
+placering(Win *w, Box b, int fill)
+{
+	Box o = { b.x - ringgap - border, b.y - ringgap - border, b.w + 2 * (ringgap + border), b.h + 2 * (ringgap + border) };
+	char key[96];
+	cairo_t *cr;
+
+	snprintf(key, sizeof key, "%g %g %g %d", b.w, b.h, radiusof(w, b), fill);
+	if (!dragging)
+		o = whole(o);   /* still: as sharp as it can be */
+	if (!dragging)
+		snprintf(key + strlen(key), sizeof key - strlen(key), " %g %g", b.x, b.y);
+	if ((cr = redrawbox(&lring, o, key))) {
+		if (fill) {
+			dv_roundrect(cr, b.x, b.y, b.w, b.h, radiusof(w, b));
+			dv_rgba(cr, theme.accent, dropalpha);
+			cairo_fill(cr);
+		}
+		drawring(cr, w, b);
+		cairo_destroy(cr);
+	}
+	place(&lring, o, 1);
+}
+
+/* The layers one over another, told only when that changes. */
+static void
+restack(void)
+{
+	DvWsurface *want[LENGTH(stack)];
+	Layer *over[] = { &lring, &lpill, &lclose, &ltile };
+	int n = 0, i, top = dragging && pressed >= 0 ? pressed : front;
+
+	want[n++] = lblur.s;
+	want[n++] = lstrip.s;
+	for (i = 0; i < nwins; i++)
+		if (i != top && wins[i].layer.s)
+			want[n++] = wins[i].layer.s;
+	if (top >= 0 && top < nwins && wins[top].layer.s)
+		want[n++] = wins[top].layer.s;
+	for (i = 0; i < (int)LENGTH(over); i++)
+		if (over[i]->s)
+			want[n++] = over[i]->s;
+	if (n == nstack && !memcmp(want, stack, n * sizeof *want))
+		return;
+	for (i = 0; i < n; i++)
+		if (want[i])
+			dv_wsubabove(want[i], i ? want[i - 1] : wsurf);
+	memcpy(stack, want, n * sizeof *want);
+	nstack = n;
+}
+
+/* Our own surface, shown at the next frame: the wallpaper where it is on the
+ * screen. */
+static void
+drawwall(void)
+{
+	cairo_surface_t *out;
+	cairo_t *cr;
+
+	if (walled)
+		return;
+	if (!(out = dv_wbuffer(wsurf))) {
+		again = 1;
+		return;
+	}
+	cr = cairo_create(out);
+	drawwallpaper(cr, (Box){ monx - winx, mony - winy, monw, monh }, 1);
+	cairo_destroy(cr);
+	dv_wopaque(wsurf);
+	walled = 1;
+}
+
+static void
+wdraw(void)
+{
+	Layer *all[] = { &lblur, &lstrip, &lring, &lpill, &lclose, &ltile };
+	double e = progress();
+	int i, droptile = -1, trade = -1, deco, ring = 0, pill = 0, shut = 0;
+	char key[640];
+	cairo_t *cr;
+	Box b;
+	Win *w;
+
+	shown = sfrom + (sto - sfrom) * e;
+	again = 0;
+	if (redo) {
+		for (i = 0; i < (int)LENGTH(all) + nwins; i++) {
+			Layer *l = i < (int)LENGTH(all) ? all[i] : &wins[i - LENGTH(all)].layer;
+
+			free(l->key);
+			l->key = NULL;
+		}
+		redo = walled = 0;
+	}
+	dv_wcapturehold(wl, animating || closing);
+	if (dragging && pressed >= 0)
+		droptile = tileat(mousex, mousey);
+	drawblur();
+	movetiles(e);
+	drawstrip(droptile);
+
+	for (i = 0; i < nwins; i++) {
+		w = &wins[i];
+		if (w->area != Shown) {
+			hide(&w->layer);
+			continue;
+		}
+		w->now = lerp(w->from, w->to, e);
+		w->vis = w->vis0 + (1 - w->vis0) * e;
+		if (!dragging || i != pressed)
+			placewin(w, w->now, animating ? MAX(w->from.w, w->to.w) : w->now.w, i == front ? 1 : w->vis);
+	}
+
+	if (!nshown) {
+		b = whole((Box){ area_.x + area_.w / 2 - 200, area_.y + area_.h / 2 - 20, 400, 40 });
+		snprintf(key, sizeof key, "none %g %g", b.x, b.y);
+		if ((cr = redrawbox(&lpill, b, key))) {
+			PangoLayout *l = text(cr, "No windows on this workspace", textsize, PANGO_WEIGHT_NORMAL, 0);
+			int tw, th;
+
+			pango_layout_get_pixel_size(l, &tw, &th);
+			dv_rgba(cr, theme.fg, 0.55);
+			cairo_move_to(cr, area_.x + (area_.w - tw) / 2, area_.y + (area_.h - th) / 2);
+			pango_cairo_show_layout(cr, l);
+			g_object_unref(l);
+			cairo_destroy(cr);
+		}
+		place(&lpill, b, shown);
+		pill = 1;
+	}
+
+	deco = keyboard_ ? selected : hover;
+	if (!animating && !closing && !dragging && deco >= 0 && deco < nwins && wins[deco].area == Shown) {
+		w = &wins[deco];
+		placering(w, w->now, 0);
+		ring = 1;
+		if (w->title && *w->title) {
+			cr = cairo_create(bufsurf);
+			g_object_unref(titleof(cr, w, &b));
+			cairo_destroy(cr);
+			b = whole((Box){ b.x - 1, b.y - 1, b.w + 2, b.h + 2 });
+			snprintf(key, sizeof key, "%g %g %g %.500s", b.x, b.y, b.w, w->title);
+			if ((cr = redrawbox(&lpill, b, key))) {
+				drawpill(cr, w);
+				cairo_destroy(cr);
+			}
+			place(&lpill, b, 1);
+			pill = 1;
+		}
+		if (!keyboard_) {
+			b = whole(closebox(w));
+			snprintf(key, sizeof key, "%g %g %d", b.x, b.y, hoverclose);
+			if ((cr = redrawbox(&lclose, b, key))) {
+				drawclose(cr, w);
+				cairo_destroy(cr);
+			}
+			place(&lclose, b, 1);
+			shut = 1;
+		}
+	}
+
+	if (dragging && pressed >= 0 && pressed < nwins) {
+		w = &wins[pressed];
+		b = dragbox(w);
+		trade = droptile < 0 ? tradeat(mousex, mousey, pressed) : -1;
+		placewin(w, b, w->to.w, trade < 0 ? 1 : dragalpha);
+		if (trade >= 0)
+			placering(&wins[trade], wins[trade].now, 1);
+		else
+			placering(w, b, 0);
+		ring = 1;
+	}
+	if (!ring)
+		hide(&lring);
+	if (!pill)
+		hide(&lpill);
+	if (!shut)
+		hide(&lclose);
+
+	if (tiledrag >= 0) {
+		tiles[tiledrag].nx = mousex - dragfx;
+		tiles[tiledrag].ny = mousey - dragfy;
+		b = (Box){ tiles[tiledrag].nx - 4, tiles[tiledrag].ny - 4, tilew + 8, tileh + labelgap + labelsize + 16 };
+		snprintf(key, sizeof key, "%d %d %d %g", tiles[tiledrag].tag, tileslot(tiledrag), cur, tilew);
+		if ((cr = redrawbox(&ltile, b, key))) {
+			drawtile(cr, tiledrag, (Box){ tiles[tiledrag].nx, tiles[tiledrag].ny, tilew, tileh }, 1);
+			cairo_destroy(cr);
+		}
+		place(&ltile, b, 1);
+	} else {
+		hide(&ltile);
+	}
+
+	restack();
+	if (leaving)
+		dv_walpha(wsurf, 0);   /* the blur covers it, and fades off the workspace */
+	drawwall();
+	dv_wframe(wsurf);
+	dirty = again;
+	lastdraw = now();
+}
+
+/* dwl has drawn the last frame, so the next can go; or a tenth of a second
+ * passed, since it doesn't tell while the screen is off. */
+static int
+framedue(void)
+{
+	return dv_wready(wsurf) || now() >= lastdraw + 100000;
 }
 
 /* ------------------------------------------------------------------ actions */
@@ -2395,8 +2887,9 @@ tick(void)
 	long long t = now(), due, next = -1;
 
 	if (leaving) {
-		leave();
-		return 16;
+		if (!wl || framedue())
+			leave();
+		return wl ? 100 : 16;
 	}
 	if (closing)
 		peekat = changedat = 0;
@@ -2415,12 +2908,12 @@ tick(void)
 	else if (peekat)
 		next = next < 0 ? peekat : MIN(next, peekat);
 	if (animating || dirty) {
-		due = lastdraw + 16000;
-		if (now() >= due) {
+		due = lastdraw + (wl ? 100000 : 16000);   /* Wayland: dwl's word that a frame is up comes first */
+		if (wl ? framedue() : now() >= due) {
 			draw();
 			if (!animating && closing)
 				finish();
-			due = now() + 16000;
+			due = lastdraw + (wl ? 100000 : 16000);
 		}
 		if (animating || dirty)
 			next = next < 0 ? due : MIN(next, due);
@@ -2430,7 +2923,7 @@ tick(void)
 
 /* ------------------------------------------------------------------ Wayland */
 
-static double bufk; /* bufsurf's scale */
+static double bufk; /* bufsurf's scale; text is measured on it and workspaces' pictures made like it */
 
 static void
 wconfigure(DvWsurface *s, int w, int h, void *data)
@@ -2445,8 +2938,8 @@ wconfigure(DvWsurface *s, int w, int h, void *data)
 	if (bufsurf)
 		cairo_surface_destroy(bufsurf);
 	bufk = dv_wscale(s);
-	bufsurf = dv_scaledimage(CAIRO_FORMAT_RGB24, winw, winh, bufk);
-	dirty = 1;
+	bufsurf = dv_scaledimage(CAIRO_FORMAT_RGB24, 8, 8, bufk);
+	redo = dirty = 1;
 }
 
 static void
@@ -2480,12 +2973,26 @@ toplevelschanged(void *data)
 		refresh();
 }
 
+/* Whether a window shown has no picture yet. */
+static int
+lacking(void)
+{
+	int i;
+
+	for (i = 0; i < nwins; i++)
+		if (wins[i].area == Shown && wins[i].cap && !wins[i].surf)
+			return 1;
+	return 0;
+}
+
 static int
 wmain(void)
 {
 	static const char *const names[] = { "windows", "bar" };
 	struct pollfd pfd[2];
 	int i, n, timeout, ow[4], oh[4], lockfd;
+	PangoLayout *l;
+	cairo_t *cr;
 	unsigned hits;
 	char buf[64];
 
@@ -2532,6 +3039,20 @@ wmain(void)
 		wins[i].vis0 = wins[i].vis = 1;
 	}
 	startcaptures();
+	/* Its first frame is the screen as it is, so with the windows' pictures:
+	 * they take dwl a frame or two, and meanwhile what else it needs is made
+	 * (the first text is slow: it starts up the fonts). */
+	dv_wpoll(wl, NULL, 0, 0);
+	redo = 0;
+	drawwall();
+	drawblur();
+	cr = cairo_create(bufsurf);
+	l = text(cr, "1", labelsize, PANGO_WEIGHT_BOLD, 0);
+	pango_cairo_show_layout(cr, l);
+	g_object_unref(l);
+	cairo_destroy(cr);
+	for (i = 0; i < 15 && lacking(); i++)
+		dv_wpoll(wl, NULL, 0, 10);
 	/* the focused window, last in dwl's list, is the one selected */
 	for (i = nwins - 1; i >= 0; i--)
 		if (wins[i].area == Shown) {
@@ -2539,7 +3060,6 @@ wmain(void)
 			break;
 		}
 	shown = 0;
-	draw();
 	animate(openms, 1);
 
 	for (;;) {
@@ -2695,13 +3215,14 @@ main(int argc, char *argv[])
 			selected = i;
 	}
 	shown = 0;
+	animate(openms, 1);   /* so what's mapped is its start, not its end */
 	draw();
 	XMapRaised(dpy, win);
 	if (!grab()) {
 		fputs("sxn-mission: couldn't take the keyboard and pointer\n", stderr);
 		return 1;
 	}
-	animate(openms, 1);
+	animstart = now();
 
 	pfd.fd = ConnectionNumber(dpy);
 	pfd.events = POLLIN;

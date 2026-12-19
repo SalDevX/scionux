@@ -21,6 +21,7 @@
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "alpha-modifier-v1-client-protocol.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "ext-foreign-toplevel-list-v1-client-protocol.h"
 #include "ext-image-capture-source-v1-client-protocol.h"
@@ -43,6 +44,8 @@ struct DvWl {
 	struct ext_session_lock_manager_v1 *lockmanager;
 	struct wp_viewporter *viewporter;
 	struct wp_fractional_scale_manager_v1 *fractions;
+	struct wl_subcompositor *subcompositor;
+	struct wp_alpha_modifier_v1 *alphas;
 	struct zxdg_output_manager_v1 *xdgoutputs;
 
 	/* The outputs, as the registry names them. */
@@ -83,6 +86,8 @@ struct DvWl {
 	uint32_t sourcesname, copyname;
 	struct ext_foreign_toplevel_image_capture_source_manager_v1 *sources;
 	struct ext_image_copy_capture_manager_v1 *copier;
+	DvWcapture *captures;
+	int capturehold;
 
 	/* The seat: one pointer and one keyboard, as dwl has. */
 	struct wl_seat *seat;
@@ -120,6 +125,12 @@ struct DvWsurface {
 	struct zwlr_layer_surface_v1 *layer;
 	struct ext_session_lock_surface_v1 *locksurface;
 	struct wl_output *output;       /* a lock surface's */
+	struct wl_subsurface *sub;      /* a layer in another surface (dv_wsub) */
+	struct wp_alpha_modifier_surface_v1 *alphamod;
+	double alpha;                   /* as last set; 0 until it is */
+	int placed[4], mapped;          /* a layer's place, and whether it has a picture */
+	wl_fixed_t source[4];           /* and the part of the picture shown there */
+	struct wl_callback *frame;      /* asked of the compositor: its next frame */
 	int w, h, configured, closed;   /* w and h in the compositor's units */
 	/* Drawn at the output's scale: buffers scale times the size, cairo's
 	 * device scale making the programs' units the compositor's. The
@@ -300,6 +311,10 @@ global(void *data, struct wl_registry *registry, uint32_t name, const char *inte
 		wl->viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
 	else if (!strcmp(interface, wp_fractional_scale_manager_v1_interface.name))
 		wl->fractions = wl_registry_bind(registry, name, &wp_fractional_scale_manager_v1_interface, 1);
+	else if (!strcmp(interface, wl_subcompositor_interface.name))
+		wl->subcompositor = wl_registry_bind(registry, name, &wl_subcompositor_interface, 1);
+	else if (!strcmp(interface, wp_alpha_modifier_v1_interface.name))
+		wl->alphas = wl_registry_bind(registry, name, &wp_alpha_modifier_v1_interface, 1);
 	else if (!strcmp(interface, zxdg_output_manager_v1_interface.name)) {
 		wl->xdgoutputs = wl_registry_bind(registry, name, &zxdg_output_manager_v1_interface, version < 3 ? version : 3);
 		xdgoutputs(wl);
@@ -1380,6 +1395,12 @@ dv_wdestroy(DvWsurface *s)
 		return;
 	if (s->wl->pointerin == s)
 		s->wl->pointerin = NULL;
+	if (s->frame)
+		wl_callback_destroy(s->frame);
+	if (s->alphamod)
+		wp_alpha_modifier_surface_v1_destroy(s->alphamod);
+	if (s->sub)
+		wl_subsurface_destroy(s->sub);
 	if (s->layer)
 		zwlr_layer_surface_v1_destroy(s->layer);
 	if (s->locksurface)
@@ -1400,6 +1421,153 @@ void
 dv_wroundtrip(DvWl *wl)
 {
 	wl_display_roundtrip(wl->display);
+}
+
+/* ------------------------------------------------- layers, and the frames */
+
+DvWsurface *
+dv_wsub(DvWsurface *parent)
+{
+	DvWl *wl = parent->wl;
+	DvWsurface *s;
+
+	if (!wl->subcompositor || !wl->viewporter || !wl->alphas || !(s = calloc(1, sizeof *s)))
+		return NULL;
+	s->wl = wl;
+	s->scale = 1;   /* its pictures are in pixels, the viewport sizes them */
+	s->surface = wl_compositor_create_surface(wl->compositor);
+	s->sub = wl_subcompositor_get_subsurface(wl->subcompositor, s->surface, parent->surface);
+	s->viewport = wp_viewporter_get_viewport(wl->viewporter, s->surface);
+	dv_wpassthrough(s);
+	return s;
+}
+
+cairo_surface_t *
+dv_wsubbuffer(DvWsurface *s, int pw, int ph)
+{
+	Buffer *b = NULL;
+	int i;
+
+	for (i = 0; i < 2 && !b; i++)
+		if (!s->buf[i].busy)
+			b = &s->buf[i];
+	if (!b || pw <= 0 || ph <= 0)
+		return NULL;
+	if (b->buffer && (b->w != pw || b->h != ph))
+		bufferfree(b);
+	if (!b->buffer && buffernew(s->wl, b, pw, ph) < 0) {
+		bufferfree(b);
+		return NULL;
+	}
+	cairo_surface_set_device_scale(b->cairo, 1, 1);
+	s->current = b;
+	return b->cairo;
+}
+
+/* The opacity, when it isn't what it was; returns whether. */
+static int
+setalpha(DvWsurface *s, double alpha)
+{
+	if (!s->wl->alphas || (s->alphamod && s->alpha == alpha))
+		return 0;
+	if (!s->alphamod)
+		s->alphamod = wp_alpha_modifier_v1_get_surface(s->wl->alphas, s->surface);
+	s->alpha = alpha;
+	wp_alpha_modifier_surface_v1_set_multiplier(s->alphamod, (uint32_t)(fmax(0, fmin(1, alpha)) * UINT32_MAX));
+	return 1;
+}
+
+void
+dv_wsubplace(DvWsurface *s, int x, int y, int w, int h, const double *src, double alpha)
+{
+	Buffer *b = s->current;
+	int place[4] = { x, y, w, h }, change = 0, i;
+	wl_fixed_t f[4];
+
+	if ((!b && !s->mapped) || w <= 0 || h <= 0)
+		return;
+	if (b) {
+		wl_surface_attach(s->surface, b->buffer, 0, 0);
+		wl_surface_damage_buffer(s->surface, 0, 0, b->w, b->h);
+		b->busy = 1;
+		s->current = NULL;
+		s->mapped = change = 1;
+		s->w = b->w, s->h = b->h;
+	}
+	/* the part shown never reaches past the picture: that's an error */
+	for (i = 0; i < 2; i++) {
+		double most = i ? s->h : s->w, at = fmax(0, fmin(most - 1, src ? src[i] : 0));
+
+		f[i] = wl_fixed_from_double(at);
+		f[i + 2] = wl_fixed_from_double(fmax(1, src ? src[i + 2] - (at - src[i]) : most));
+		if (f[i] + f[i + 2] > wl_fixed_from_int((int)most))
+			f[i + 2] = wl_fixed_from_int((int)most) - f[i];
+	}
+	if (memcmp(f, s->source, sizeof f)) {
+		wp_viewport_set_source(s->viewport, f[0], f[1], f[2], f[3]);
+		memcpy(s->source, f, sizeof f);
+		change = 1;
+	}
+	if (w != s->placed[2] || h != s->placed[3]) {
+		wp_viewport_set_destination(s->viewport, w, h);
+		change = 1;
+	}
+	if (x != s->placed[0] || y != s->placed[1])
+		wl_subsurface_set_position(s->sub, x, y);   /* the parent's commit does it */
+	memcpy(s->placed, place, sizeof place);
+	if (setalpha(s, alpha) || change)
+		wl_surface_commit(s->surface);
+}
+
+void
+dv_wsubabove(DvWsurface *s, DvWsurface *below)
+{
+	wl_subsurface_place_above(s->sub, below->surface);
+}
+
+void
+dv_walpha(DvWsurface *s, double alpha)
+{
+	setalpha(s, alpha);
+}
+
+void
+dv_wopaque(DvWsurface *s)
+{
+	struct wl_region *all = wl_compositor_create_region(s->wl->compositor);
+
+	wl_region_add(all, 0, 0, INT32_MAX, INT32_MAX);
+	wl_surface_set_opaque_region(s->surface, all);
+	wl_region_destroy(all);
+}
+
+static void
+framedone(void *data, struct wl_callback *cb, uint32_t time)
+{
+	((DvWsurface *)data)->frame = NULL;
+	wl_callback_destroy(cb);
+}
+
+static const struct wl_callback_listener framedonelistener = { framedone };
+
+void
+dv_wframe(DvWsurface *s)
+{
+	if (!s->frame) {
+		s->frame = wl_surface_frame(s->surface);
+		wl_callback_add_listener(s->frame, &framedonelistener, s);
+	}
+	if (s->current)
+		dv_wpresent(s);
+	else
+		wl_surface_commit(s->surface);
+	wl_display_flush(s->wl->display);
+}
+
+int
+dv_wready(DvWsurface *s)
+{
+	return !s->frame;
 }
 
 /* ------------------------------------------------------- the session lock */
@@ -2076,6 +2244,7 @@ dv_wheadapply(DvWl *wl, const DvWhead *want, int n, void (*done)(int result, voi
 
 struct DvWcapture {
 	DvWl *wl;
+	DvWcapture *next;
 	struct ext_image_capture_source_v1 *source;
 	struct ext_image_copy_capture_session_v1 *session;
 	struct ext_image_copy_capture_frame_v1 *frame;
@@ -2176,8 +2345,7 @@ fready(void *data, struct ext_image_copy_capture_frame_v1 *f)
 	int bgr = c->format == WL_SHM_FORMAT_ABGR8888 || c->format == WL_SHM_FORMAT_XBGR8888;
 	cairo_format_t cf = c->format == WL_SHM_FORMAT_XRGB8888 || c->format == WL_SHM_FORMAT_XBGR8888
 		? CAIRO_FORMAT_RGB24 : CAIRO_FORMAT_ARGB32;
-	cairo_t *cr;
-	uint32_t *p, v;
+	uint32_t *from, *to;
 	int x, y, stride;
 
 	ext_image_copy_capture_frame_v1_destroy(f);
@@ -2188,27 +2356,21 @@ fready(void *data, struct ext_image_copy_capture_frame_v1 *f)
 			cairo_surface_destroy(c->pic);
 		c->pic = cairo_image_surface_create(cf, c->buf.w, c->buf.h);
 	}
-	cairo_surface_mark_dirty(c->buf.cairo);
-	/* pixel for pixel: the program may have given the last picture its
-	 * output's scale, which would draw this one that much too large */
+	/* pixel for pixel, whatever scale the program gave the last one; cairo's
+	 * pixels are ARGB, so from ABGR red and blue trade places */
 	cairo_surface_set_device_scale(c->pic, 1, 1);
-	cr = cairo_create(c->pic);
-	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-	cairo_set_source_surface(cr, c->buf.cairo, 0, 0);
-	cairo_paint(cr);
-	cairo_destroy(cr);
 	cairo_surface_flush(c->pic);
-	if (bgr) {
-		/* red and blue trade places: cairo's pixels are ARGB */
-		stride = cairo_image_surface_get_stride(c->pic) / 4;
-		p = (uint32_t *)cairo_image_surface_get_data(c->pic);
-		for (y = 0; y < c->buf.h; y++, p += stride)
-			for (x = 0; x < c->buf.w; x++) {
-				v = p[x];
-				p[x] = (v & 0xff00ff00) | (v & 0xff) << 16 | (v >> 16 & 0xff);
-			}
-		cairo_surface_mark_dirty(c->pic);
+	stride = cairo_image_surface_get_stride(c->pic);
+	for (y = 0; y < c->buf.h; y++) {
+		from = (uint32_t *)((char *)c->buf.data + (size_t)y * cairo_image_surface_get_stride(c->buf.cairo));
+		to = (uint32_t *)(cairo_image_surface_get_data(c->pic) + (size_t)y * stride);
+		if (!bgr)
+			memcpy(to, from, c->buf.w * 4);
+		else
+			for (x = 0; x < c->buf.w; x++)
+				to[x] = (from[x] & 0xff00ff00) | (from[x] & 0xff) << 16 | (from[x] >> 16 & 0xff);
 	}
+	cairo_surface_mark_dirty(c->pic);
 	capturenext(c);
 	if (c->ready)
 		c->ready(c->pic, c->data);
@@ -2234,7 +2396,7 @@ static const struct ext_image_copy_capture_frame_v1_listener framelistener = {
 static void
 capturenext(DvWcapture *c)
 {
-	if (!c->session || !c->buf.buffer || c->frame)
+	if (!c->session || !c->buf.buffer || c->frame || (c->wl->capturehold && c->pic))
 		return;
 	c->frame = ext_image_copy_capture_session_v1_create_frame(c->session);
 	ext_image_copy_capture_frame_v1_add_listener(c->frame, &framelistener, c);
@@ -2268,14 +2430,35 @@ dv_wcapture(DvWl *wl, const char *id, void (*ready)(cairo_surface_t *pic, void *
 	c->source = ext_foreign_toplevel_image_capture_source_manager_v1_create_source(wl->sources, t->handle);
 	c->session = ext_image_copy_capture_manager_v1_create_session(wl->copier, c->source, 0);
 	ext_image_copy_capture_session_v1_add_listener(c->session, &sessionlistener, c);
+	c->next = wl->captures;
+	wl->captures = c;
 	return c;
+}
+
+void
+dv_wcapturehold(DvWl *wl, int hold)
+{
+	DvWcapture *c;
+
+	if (wl->capturehold == !!hold)
+		return;
+	wl->capturehold = !!hold;
+	for (c = wl->captures; c && !hold; c = c->next)
+		capturenext(c);
 }
 
 void
 dv_wcapturestop(DvWcapture *c)
 {
+	DvWcapture **p;
+
 	if (!c)
 		return;
+	for (p = &c->wl->captures; *p; p = &(*p)->next)
+		if (*p == c) {
+			*p = c->next;
+			break;
+		}
 	if (c->frame)
 		ext_image_copy_capture_frame_v1_destroy(c->frame);
 	if (c->session)

@@ -399,6 +399,31 @@ DvWsurface *dv_wpanel(DvWl *wl, const char *name, void (*configure)(DvWsurface *
 void dv_wpanelhold(DvWsurface *s, int hold);
 void dv_wdestroy(DvWsurface *s);
 
+/* Layers in a surface (subsurfaces), which the compositor's GPU puts together:
+ * moving, scaling or fading one sends where it goes and draws nothing here.
+ * dv_wsub makes one above those there are, taking no input; NULL when the
+ * compositor can't (wl_subcompositor, viewporter, alpha-modifier). Its picture
+ * is drawn in dv_wsubbuffer's pw by ph pixels (at no scale, old contents
+ * undefined; NULL while both buffers are in use). dv_wsubplace puts the new
+ * picture up, or the one there is, at x, y, w, h in its parent's units, at an
+ * opacity; src is the part of the picture, in its pixels, that fills that
+ * place (NULL for all of it), so a place between whole units is one a little
+ * larger with the picture's clear edge in it. All of it shows at the parent's
+ * next dv_wframe, at once. */
+DvWsurface *dv_wsub(DvWsurface *parent);
+cairo_surface_t *dv_wsubbuffer(DvWsurface *s, int pw, int ph);
+void dv_wsubplace(DvWsurface *s, int x, int y, int w, int h, const double *src, double alpha);
+void dv_wsubabove(DvWsurface *s, DvWsurface *below); /* below may be the parent */
+/* A surface's own opacity, and that it covers all that's behind it (while its
+ * opacity is 1), which the compositor then leaves out; on its next commit. */
+void dv_walpha(DvWsurface *s, double alpha);
+void dv_wopaque(DvWsurface *s);
+/* Shows what was drawn and placed, as dv_wpresent does, and asks to be told
+ * when the compositor has drawn it: dv_wready is 1 from then on, the time to
+ * send the next frame. It isn't told while the output is off. */
+void dv_wframe(DvWsurface *s);
+int dv_wready(DvWsurface *s);
+
 /* Waits for the compositor to answer everything sent so far, running what
  * it sends meanwhile. */
 void dv_wroundtrip(DvWl *wl);
@@ -463,6 +488,9 @@ int dv_wheadapply(DvWl *wl, const DvWhead *want, int n, void (*done)(int result,
 typedef struct DvWcapture DvWcapture;
 DvWcapture *dv_wcapture(DvWl *wl, const char *id, void (*ready)(cairo_surface_t *pic, void *data), void *data);
 void dv_wcapturestop(DvWcapture *c);
+/* No new pictures while hold is on (a first one still comes), as during an
+ * animation they would hold up; off, those changed meanwhile come. */
+void dv_wcapturehold(DvWl *wl, int hold);
 
 /* The session lock (ext-session-lock): dv_wlock asks for it and waits for
  * the answer; NULL if refused (another locker holds it) or not offered.

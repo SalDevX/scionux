@@ -40,3 +40,6 @@ its own copyright notice and licence.
   wayland-protocols 1.50, as above. Copyright 2022 Kenny Levinsen, 2013-2016
   Collabora, Ltd., 2017 Red Hat Inc.; MIT (Expat), in the files. Drawing at a
   scale between whole ones, such as 1.5.
+- alpha-modifier-v1.xml: staging/alpha-modifier from wayland-protocols 1.50,
+  as above. Copyright 2024 Xaver Hugl; MIT (Expat), in the file. A layer's
+  opacity, for Mission Control.
