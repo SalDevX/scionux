@@ -84,6 +84,14 @@ typedef struct { double x, y, w, h; } Box;
 
 enum { Off, Shown, Minimized };   /* where a window is in the overview */
 
+#define HALVES 4
+
+/* A picture halved, and halved again: what it's drawn from when it's small. */
+typedef struct {
+	cairo_surface_t *pic[HALVES];
+	int n;                     /* how many are up to date */
+} Halves;
+
 typedef struct {
 	Window id;
 	int desk;                  /* its workspace; -1 is every one */
@@ -93,6 +101,7 @@ typedef struct {
 	Pixmap pix;                /* its composite pixmap, border and all */
 	cairo_surface_t *surf;
 	double pw, ph;             /* the picture's size */
+	Halves half;
 	Damage damage;
 	double bw;                 /* dwm's border, part of the picture */
 	unsigned long masks[3];    /* the picture's red, green and blue */
@@ -120,6 +129,7 @@ static int screen;
 static Window root, win;
 static Pixmap buf;
 static cairo_surface_t *bufsurf, *wallsurf, *blursurf;
+static Halves wallhalf;
 static GC gc;
 static int sw, sh, monx, mony, monw, monh, winw, winh;
 static double winx, winy;          /* our window's place: its whole pixel, in units */
@@ -150,10 +160,10 @@ static int nwins, cur, ndesk = 9;
 static int ws;                     /* the workspace shown: the one in view, cur, or one picked out along the top */
 static Tile tiles[MAXTAGS];
 static int ntiles;
-/* Each workspace's picture, drawn on the server once and again only when one
- * of its windows changes: shrinking a window this far with a good filter is
- * done in memory, too slow to do for every tile on every frame. */
+/* Each workspace's picture, drawn once and again only when one of its windows
+ * changes, and the size they were made at. */
 static cairo_surface_t *tilepics[MAXTAGS];
+static double tilepicw, tilepich;
 static unsigned long tilestale = ~0ul;
 static double tilew, tileh, stripbottom;
 static Box area_;                  /* where the windows go */
@@ -321,10 +331,51 @@ text(cairo_t *cr, const char *s, int px, PangoWeight weight, int maxw)
 
 /* --------------------------------------------------------------- wallpaper */
 
+/* s, w by h, to be drawn at *f of its size: from its halves when that's under
+ * a half, *f then what's left to scale. The server halves it, bilinear at
+ * exactly a half being the mean of four pixels, and what's left is bilinear
+ * too. cairo's good filter, under three quarters, fetches the whole picture
+ * and shrinks it in memory: 30 ms and more a window on a Retina screen. */
+static cairo_surface_t *
+shrunk(cairo_surface_t *s, double w, double h, double *f, Halves *half)
+{
+	cairo_t *cr;
+	int i;
+
+	for (i = 0; i < HALVES && *f < 0.5; i++, *f *= 2, s = half->pic[i - 1]) {
+		w /= 2, h /= 2;
+		if (i < half->n)
+			continue;
+		if (!half->pic[i])
+			half->pic[i] = cairo_surface_create_similar(s, cairo_surface_get_content(s), (int)w + 2, (int)h + 2);
+		cr = cairo_create(half->pic[i]);
+		cairo_scale(cr, 0.5, 0.5);
+		cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+		cairo_set_source_surface(cr, s, 0, 0);
+		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+		cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD); /* its edge goes on: no dark one */
+		cairo_paint(cr);
+		cairo_destroy(cr);
+		half->n = i + 1;
+	}
+	return s;
+}
+
+static void
+freehalves(Halves *half)
+{
+	int i;
+
+	for (i = 0; i < HALVES; i++)
+		if (half->pic[i])
+			cairo_surface_destroy(half->pic[i]);
+	memset(half, 0, sizeof *half);
+}
 
 /* The desktop's wallpaper is the root's pixmap (feh sets _XROOTPMAP_ID). A
  * small copy of it, blurred as the lock's is, lies behind the overview. */
 static void blurwallpaper(void);
+static void drawwallpaper(cairo_t *cr, Box b, double alpha);
 
 /* Under Wayland: sxn-background's file, filling the output as swaybg
  * -m fill does, then blurred as on X. */
@@ -384,10 +435,7 @@ blurwallpaper(void)
 	/* Shrunk on the server first, so only a small picture crosses over. */
 	mid = cairo_surface_create_similar(wallsurf, CAIRO_CONTENT_COLOR, cw * 4, ch * 4);
 	cr = cairo_create(mid);
-	cairo_scale(cr, 4.0 * cw / monw, 4.0 * ch / monh);
-	cairo_set_source_surface(cr, wallsurf, -monx, -mony);
-	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
-	cairo_paint(cr);
+	drawwallpaper(cr, (Box){ 0, 0, cw * 4, ch * 4 }, 1);
 	cairo_destroy(cr);
 	small = cairo_image_surface_create(CAIRO_FORMAT_RGB24, cw, ch);
 	cr = cairo_create(small);
@@ -419,6 +467,7 @@ blurwallpaper(void)
 static void
 freepix(Win *w)
 {
+	freehalves(&w->half);
 	if (wl) { /* the capture's own picture */
 		w->surf = NULL;
 		return;
@@ -468,6 +517,7 @@ picready(cairo_surface_t *pic, void *data)
 	 * the compositor's units is that much smaller */
 	k = dv_wscale(wsurf);
 	cairo_surface_set_device_scale(pic, k, k);
+	freehalves(&wins[i].half);
 	wins[i].surf = pic;
 	wins[i].pw = cairo_image_surface_get_width(pic) / k;
 	wins[i].ph = cairo_image_surface_get_height(pic) / k;
@@ -1197,7 +1247,8 @@ beginclose(void)
 static void
 drawwin(cairo_t *cr, Win *w, Box b, double alpha)
 {
-	double r, lw;
+	cairo_surface_t *pic;
+	double r, lw, f, k;
 
 	if (b.w < 1 || b.h < 1)
 		return;
@@ -1207,10 +1258,12 @@ drawwin(cairo_t *cr, Win *w, Box b, double alpha)
 	dv_roundrect(cr, b.x, b.y, b.w, b.h, r);
 	cairo_clip(cr);
 	if (w->surf) {
+		k = f = b.w / w->pw;
+		pic = shrunk(w->surf, w->pw, w->ph, &f, &w->half);
 		cairo_translate(cr, b.x, b.y);
-		cairo_scale(cr, b.w / w->pw, b.h / w->ph);
-		cairo_set_source_surface(cr, w->surf, 0, 0);
-		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+		cairo_scale(cr, f, b.h / w->ph * f / k);
+		cairo_set_source_surface(cr, pic, 0, 0);
+		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
 		cairo_paint_with_alpha(cr, alpha);
 	} else {
 		dv_rgba(cr, theme.bg, alpha);
@@ -1233,12 +1286,17 @@ drawwin(cairo_t *cr, Win *w, Box b, double alpha)
 static void
 drawwallpaper(cairo_t *cr, Box b, double alpha)
 {
+	cairo_surface_t *pic;
+	double f, k;
+
 	cairo_save(cr);
 	if (wallsurf) {
+		k = f = b.w / monw;
+		pic = shrunk(wallsurf, sw, sh, &f, &wallhalf);
 		cairo_translate(cr, b.x, b.y);
-		cairo_scale(cr, b.w / monw, b.h / monh);
-		cairo_set_source_surface(cr, wallsurf, -monx, -mony);
-		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+		cairo_scale(cr, f, b.h / monh * f / k);
+		cairo_set_source_surface(cr, pic, -monx * k / f, -mony * k / f);
+		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
 		cairo_paint_with_alpha(cr, alpha);
 	} else {
 		dv_rgba(cr, theme.bg, alpha);
@@ -1246,27 +1304,6 @@ drawwallpaper(cairo_t *cr, Box b, double alpha)
 		cairo_fill(cr);
 	}
 	cairo_restore(cr);
-}
-
-/* A picture's size in the units drawn in: its pixels over its scale. */
-static int
-picw(cairo_surface_t *s)
-{
-	double k;
-
-	cairo_surface_get_device_scale(s, &k, &k);
-	return (int)((cairo_surface_get_type(s) == CAIRO_SURFACE_TYPE_XLIB ? cairo_xlib_surface_get_width(s)
-		: cairo_image_surface_get_width(s)) / k);
-}
-
-static int
-pich(cairo_surface_t *s)
-{
-	double k;
-
-	cairo_surface_get_device_scale(s, &k, &k);
-	return (int)((cairo_surface_get_type(s) == CAIRO_SURFACE_TYPE_XLIB ? cairo_xlib_surface_get_height(s)
-		: cairo_image_surface_get_height(s)) / k);
 }
 
 /* The workspace's picture, the wallpaper and its windows, drawn again if a
@@ -1280,16 +1317,23 @@ tilepic(Tile *t)
 	cairo_t *cr;
 	int i;
 
-	if (*pic && (picw(*pic) != (int)b.w || pich(*pic) != (int)b.h)) {
-		cairo_surface_destroy(*pic);
-		*pic = NULL;
+	/* The size is kept, not read back from a picture: cairo drops a part of a
+	 * pixel, so at a scale of 1.5 an odd one came back a unit short, and every
+	 * frame drew every workspace again. */
+	if (tilepicw != b.w || tilepich != b.h) {
+		for (i = 0; i < MAXTAGS; i++)
+			if (tilepics[i]) {
+				cairo_surface_destroy(tilepics[i]);
+				tilepics[i] = NULL;
+			}
+		tilepicw = b.w, tilepich = b.h;
 	}
 	if (*pic && !(tilestale & 1ul << t->tag))
 		return *pic;
-	if (!*pic)
-		*pic = cairo_surface_create_similar(bufsurf, CAIRO_CONTENT_COLOR, b.w, b.h);
+	if (!*pic)   /* a unit more than it shows, for that part of a pixel */
+		*pic = cairo_surface_create_similar(bufsurf, CAIRO_CONTENT_COLOR, b.w + 1, b.h + 1);
 	cr = cairo_create(*pic);
-	drawwallpaper(cr, (Box){ -monx * k, -mony * k, sw * k, sh * k }, 1);
+	drawwallpaper(cr, (Box){ 0, 0, b.w, b.h }, 1);
 	for (i = 0; i < nwins; i++) {
 		Win *w = &wins[i];
 		Box h = w->home;
@@ -2283,6 +2327,7 @@ event(XEvent *ev)
 		XDamageSubtract(dpy, de->damage, None, None);
 		if ((i = find(de->drawable)) >= 0) {
 			wins[i].bknown = 0;   /* focus may have recoloured its border */
+			wins[i].half.n = 0;
 			staletile(wins[i].desk);
 		}
 		dirty = 1;
