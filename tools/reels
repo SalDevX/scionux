@@ -7,8 +7,11 @@
 #                                 1280x800 desktop tools/shots' pictures show),
 #                                 with a home, a runtime folder and a bus of
 #                                 its own, filmed by wf-recorder: scrolling,
-#                                 mission, grid, themes, notify, panels
+#                                 mission, grid, themes, notify, panels; and
+#                                 the editions' pictures, edition-dwl and
+#                                 edition-dwm (X in Xephyr there, unseen)
 #   tools/reels                   both
+# The Xfce edition's picture is the test VM's, taken by hand.
 # The desktop shows a wallpaper, and this machine's folder holds the user's
 # own artwork, which is private: SXN_SHARE must name a tree whose
 # backgrounds/scionux is the ISO's, as for tools/shots. SXN_REEL_RENDERER is
@@ -187,6 +190,7 @@ pointer() { . <("$root/tools/wl-test" pointer); at 1279 400; }
 at() { ptr move "$1" "$(( $2 * 720 / 800 ))"; }
 key() { wtype "$@"; }
 super() { wtype -M logo "$@" -m logo; }
+narrower() { wtype -M logo -M alt -k r -m alt -m logo; }   # the column's width before
 
 # The bar and the dock over the wallpaper, as at a login.
 desk() {
@@ -340,6 +344,148 @@ panels() {
   down
 }
 
+# ------------------------------------------------------------- stills
+
+# name [png]: a picture for the site, site/media/<name>.webp at the films'
+# 1600x1000; without png, the dwl output as it is now.
+still() {
+  local f=${2:-$work/$1.png}
+  [[ -n ${2:-} ]] || grim "$f"
+  magick "$f" -filter Lanczos -resize 1600x1000 -quality 86 -define webp:method=6 "$out/$1.webp"
+  printf '%-22s %s\n' "$1.webp" "$(du -k "$out/$1.webp" | cut -f1)K"
+}
+
+# Some of the ISO's photographs in Pictures, for the file manager and the
+# picture viewers (its own names: one of its other wallpapers names another
+# distribution).
+pictures() {
+  local p
+  for p in ameer-basheer ashim-d-silva benjamin-voros blue-desert casey-horner cristina-gottardi \
+    greg-rakozy jonatan-pie kace-rodriguez luca-micheli milad-fakurian iswanto-arif; do
+    cp "$(find "$share/backgrounds/scionux" -name "$p*" | head -1)" "$HOME/Pictures/"
+  done
+}
+picture() { find "$HOME/Pictures" -name "$1*" | head -1; }
+
+# The agents panel's invented records: Claude's two accounts, Codex and a
+# prepaid balance. The panel runs from a copy without the updater beside it,
+# so they stay.
+agents() {
+  mkdir -p "$work/agents"; cp -r "$root/agents/sxn-agents" "$root/agents/marks" "$work/agents/"
+  python3 -I - "$state/agents" <<'PY'
+import datetime as dt, json, os, sys, time
+base = sys.argv[1]
+now, ms = dt.datetime.now(dt.timezone.utc), int(time.time() * 1000)
+at = lambda h: (now + dt.timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+def limits(session, week, h=2.3):
+    return [{"title": "Session", "percent": session, "resetsAt": at(h)}, {"title": "Weekly", "percent": week, "resetsAt": at(74)}]
+def account(i, label, plan, active, lim):
+    return {"id": i, "label": label, "plan": plan, "active": active, "fetchedAt": ms, "limits": lim}
+days = [{"date": (now - dt.timedelta(days=6 - i)).strftime("%Y-%m-%d"), "messageCount": n}
+        for i, n in enumerate([3.1e6, 5.2e6, 4.4e6, 8.9e6, 6.1e6, 1.2e6, 4e6])]
+full = limits(0.62, 0.41)
+records = [
+    {"id": "claude", "name": "Claude", "ready": True, "tierLabel": "Max", "limits": full, "limitsFetchedAt": ms, "recentDays": days,
+     "accounts": [account("a", "Studio", "Max", True, full), account("b", "Personal", "Pro", False, limits(0.12, 0.23, 4.1))]},
+    {"id": "codex", "name": "Codex", "ready": True, "tierLabel": "Plus", "limits": limits(0.34, 0.48, 3.2), "limitsFetchedAt": ms},
+    {"id": "openrouter", "name": "OpenRouter", "ready": True, "balance": {"remaining": 18.4, "funded": 25, "currency": "USD"}}]
+for d in ("usage", "accounts"):
+    os.makedirs(f"{base}/{d}", exist_ok=True)
+for r in records:
+    json.dump(r, open(f"{base}/usage/{r['id']}.json", "w"))
+json.dump({"switch": "auto", "threshold": 95, "active": "a"}, open(f"{base}/accounts/claude.json", "w"))
+PY
+}
+
+# dwl: the strip of columns running past the screen's edge, with rounded
+# corners: the file manager, a column of two terminals, a picture.
+edition-dwl() {
+  up; desk
+  palette scionux
+  super -k l; super -k l; super -k l   # dwl's layouts: [@] []= [M] [S]
+  sleep 0.5
+  # no system bus: its drives are this machine's
+  DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent sxn-files "$HOME/Pictures" >"$work/folio.log" 2>&1 &
+  sleep 4                              # a column of half the screen
+  edit scionux "$root/lib/draw.c"; sleep 1.2
+  narrower; sleep 0.6                  # a third
+  term scionux bash --norc -c "cal; echo; cd '$root' && git log --color --format='%C(cyan)%h%Creset %s' -9 | cut -c1-59; sleep 600"
+  sleep 1.2
+  super -k bracketleft; sleep 0.8      # into the column on its left
+  mpv --no-config --vo=wlshm --image-display-duration=inf --no-osc --osd-level=0 --keep-open=yes \
+    --panscan=1.0 --title=luca-micheli "$(picture luca-micheli)" >"$work/mpv.log" 2>&1 &
+  sleep 2
+  narrower; sleep 0.6
+  super -k Left; sleep 0.6; super -k Left; sleep 1.2   # the file manager: the rest slide right
+  still edition-dwl
+  down
+}
+
+# dwm: X, unseen: a Xwayland without a root on the headless dwl and Xephyr
+# at the screen's size on that, as tools/xfce-look does; the session's scale
+# 1.5 set by hand as sxn-dwm-scale sets it. Tiled windows, a picture
+# floating in its title bar, the agents panel open under the bar.
+edition-dwm() {
+  local xw xe p
+  up
+  Xwayland -displayfd 3 -noreset 3>"$work/xwayland.display" >"$work/xwayland.log" 2>&1 &
+  for _ in {1..50}; do [[ -s $work/xwayland.display ]] && break; sleep 0.1; done
+  xw=$(head -1 "$work/xwayland.display")
+  DISPLAY=:$xw Xephyr -displayfd 3 -screen 1920x1200 -dpi 96 -ac -br -noreset \
+    3>"$work/xephyr.display" >"$work/xephyr.log" 2>&1 &
+  for _ in {1..50}; do [[ -s $work/xephyr.display ]] && break; sleep 0.1; done
+  xe=$(head -1 "$work/xephyr.display")
+  [[ -n $xw && -n $xe ]] || { echo "reels: no X servers; see $work/xwayland.log, $work/xephyr.log" >&2; down; return 1; }
+  # the session's corners at the scale; xrender, whose pictures a screenshot
+  # reads in Xephyr; the bar cuts its own corners
+  cat >"$work/picom.conf" <<'EOF'
+backend = "xrender";
+use-damage = false;
+corner-radius = 15;
+rounded-corners-exclude = [ "class_g = 'sxn-bar'" ];
+shadow = false;
+fading = false;
+EOF
+  (
+    unset WAYLAND_DISPLAY
+    export DISPLAY=:$xe
+    xprop -root -f _SXN_SCALE 32c -set _SXN_SCALE 150
+    xrdb -merge <<<"Xft.dpi: 144"
+    sxn-theme restore >/dev/null 2>&1
+    sxn-background set "$(picture benjamin-voros)" >"$work/background.log" 2>&1
+    picom --config "$work/picom.conf" >"$work/picom.log" 2>&1 &
+    "$root/dwm/dwm" >"$work/dwm.log" 2>&1 &
+    sleep 1
+    sxn-dwm-bar >"$work/bar.log" 2>&1 &
+    sxn-dock >"$work/dock.log" 2>&1 &
+    sleep 3
+    # the newest window is dwm's main one: the log, then the code beside it
+    alacritty --config-file "$state/alacritty.toml" -e bash --norc -c \
+      "cd '$root' && git log --color --format='%C(cyan)%h%Creset %s' -24 | cut -c1-72; sleep 600" >/dev/null 2>&1 &
+    sleep 1.5
+    alacritty --config-file "$state/alacritty.toml" -e nvim -u NONE \
+      -c 'set notermguicolors nu noshowmode laststatus=0 | syntax on' "$root/lib/draw.c" >/dev/null 2>&1 &
+    sleep 1.5
+    mpv --no-config --vo=x11 --image-display-duration=inf --no-osc --osd-level=0 --keep-open=yes \
+      --panscan=1.0 --geometry=900x600 --title=cristina-gottardi "$(picture cristina-gottardi)" >"$work/mpv.log" 2>&1 &
+    sleep 2
+    xdotool key super+t; sleep 0.8                 # it floats, in its title bar
+    xdotool getactivewindow windowsize 900 600 windowmove 400 440; sleep 1
+    # the bar's status ran the usage updater as it started, which wrote
+    # records of its own for this home's missing logins: the invented ones
+    # again, and the next update is 15 minutes away
+    rm -rf "$state/agents/usage"; agents
+    "$work/agents/sxn-agents" "${SXN_AGENTS_X:-1688}" >"$work/agents.log" 2>&1 &
+    sleep 2.5
+    import -window root "$work/edition-dwm.png"
+    for p in $(pgrep -u "$(id -u)"); do
+      tr '\0' '\n' 2>/dev/null <"/proc/$p/environ" | grep -qx "DISPLAY=:$xe" && kill "$p" 2>/dev/null
+    done
+  )
+  still edition-dwm "$work/edition-dwm.png"
+  down
+}
+
 desktop() {
   local w
   [[ -n $share ]] || {
@@ -380,10 +526,14 @@ if [[ ${1:-} == --inside ]]; then
   export XDG_DATA_DIRS="$share:/usr/share"
   ln -sfn "$root/themes/scionux" "$state/current/theme"; echo scionux >"$state/theme.name"
   echo "$SXN_WALLPAPER" >"$state/background"
-  [[ $# -gt 0 ]] || set -- scrolling mission grid themes notify panels
+  # Folio reads the theme from its own upstream's path, as sxn-theme keeps it
+  mkdir -p "$HOME/.local/state/omarchy/current"; ln -sfn "$root/themes/scionux" "$HOME/.local/state/omarchy/current/theme"
+  pictures; agents
+  printf '[Default Applications]\nimage/jpeg=mpv.desktop\nimage/png=mpv.desktop\n' >"$HOME/.config/mimeapps.list"
+  [[ $# -gt 0 ]] || set -- scrolling mission grid themes notify panels edition-dwl edition-dwm
   for scene in "$@"; do
     case $scene in
-      scrolling | mission | grid | themes | notify | panels) "$scene" ;;
+      scrolling | mission | grid | themes | notify | panels | edition-dwl | edition-dwm) "$scene" ;;
       *) echo "reels: no scene $scene" >&2 ;;
     esac
   done
