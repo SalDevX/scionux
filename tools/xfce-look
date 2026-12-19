@@ -1,0 +1,203 @@
+#!/bin/bash
+# Xfce as it looks on the built-in screen, in X servers nobody sees, for
+# calibrating its scale: a headless dwl of its own, a rootless Xwayland on it,
+# and Xephyr at the screen's size inside that, running a copy of your Xfce
+# settings.
+#   tools/xfce-look up <dir> old|new   start one in <dir> (emptied first);
+#        old: the screen at the size Xfce ran at before `sxn-dwm-scale xfce on`
+#        (its state's mode), with Xfce's own settings from before;
+#        new: the screen at its own size, as `sxn-dwm-scale xfce` sets it at
+#        login (the copy in <dir>/bin, from session/ when it starts)
+#   tools/xfce-look run <dir> <command> [args]   a command there, with its
+#        HOME, XDG folders, bus and DISPLAY (end it with `&` to leave it
+#        running: down ends it)
+#   tools/xfce-look shot <dir> <file.png>        the whole screen
+#   tools/xfce-look down <dir>                   end it all
+# The X servers say 96 dots an inch, as the real one does (Xephyr's own 75
+# shrinks text where Xfce leaves the dots an inch unset). Xfce's core runs
+# there: xfsettingsd, xfwm4, xfdesktop, xfce4-panel, Plank and picom (xrender,
+# whose pictures a screenshot reads). The settings are copied from yours into
+# <dir>/home (xfconf, the panel's plugins, dconf for Plank, rofi, GTK, picom,
+# Alacritty, the scale's state); your own fonts, icons, themes and
+# applications are copied too, so a program there writes to the copies. Left
+# out: ~/.local/bin (a script there may pkill by name, which reaches the real
+# session; the bench's own ~/.local/bin is on its PATH), the weather plugin
+# (it asks the network about your place), the desktop's picture, the displays'
+# profile. Every process started carries SXN_XFCELOOK=<dir>; down ends only
+# those, so several can run side by side and the real session is never touched.
+
+root="$(dirname "$(readlink -f "$0")")/.."
+real=$HOME
+rstate="${XDG_STATE_HOME:-$HOME/.local/state}/scionux"
+
+usage() {
+  sed -n '6,17p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+# the built-in screen's own size, from the kernel
+native() {
+  local c
+  for c in /sys/class/drm/card*-{eDP,LVDS,DSI}-*; do
+    [[ -r $c/status && $(<"$c/status") == connected ]] || continue
+    [[ $(head -n 1 "$c/modes" 2>/dev/null) =~ ^([0-9]+x[0-9]+) ]] && { echo "${BASH_REMATCH[1]}"; return; }
+  done
+  echo 2880x1800
+}
+
+envfile() { echo "$1/env"; }
+
+run() { # dir command...
+  local dir=$1 vars=()
+  shift
+  [[ -f $(envfile "$dir") ]] || { echo "xfce-look: nothing up in $dir" >&2; return 1; }
+  mapfile -t vars <"$(envfile "$dir")"
+  env -i "${vars[@]}" "$@"
+}
+
+# a server's display number, written to a file through -displayfd
+displayof() { # file
+  local i
+  for (( i = 0; i < 100; i++ )); do
+    [[ -s $1 ]] && { tr -dc '0-9' <"$1"; return 0; }
+    sleep 0.1
+  done
+  return 1
+}
+
+seed() { # home
+  local h=$1 f
+  mkdir -p "$h/.config" "$h/.cache" "$h/.local/state/scionux" "$h/.local/share" "$h/.local/bin"
+  for f in xfce4 rofi plank gtk-3.0 gtk-4.0 dconf alacritty fontconfig picom picom.conf xfdashboard; do
+    [[ -e $real/.config/$f ]] && cp -r "$real/.config/$f" "$h/.config/"
+  done
+  for f in fonts icons themes applications rofi; do
+    [[ -e $real/.local/share/$f ]] && cp -r "$real/.local/share/$f" "$h/.local/share/"
+  done
+  for f in .fonts .icons .themes; do
+    [[ -e $real/$f ]] && cp -r "$real/$f" "$h/"
+  done
+  for f in scale text-size xfce-scale; do
+    [[ -f $rstate/$f ]] && cp "$rstate/$f" "$h/.local/state/scionux/"
+  done
+  f=$h/.config/xfce4/xfconf/xfce-perchannel-xml
+  rm -f "$f/displays.xml"
+  [[ -f $f/xfce4-panel.xml ]] && sed -i 's/value="weather"/value="separator"/' "$f/xfce4-panel.xml"
+  [[ -f $f/xfce4-desktop.xml ]] && sed -Ei 's/(name="image-style" type="int" value=")[0-9]+/\10/; s/(name="last-image" type="string" value=")[^"]*/\1/' "$f/xfce4-desktop.xml"
+  rm -rf "$h/.config/autostart"
+  # picom's xrender backend, which a screenshot reads in Xephyr
+  for f in "$h/.config/picom.conf" "$h/.config/picom/picom.conf"; do
+    [[ -f $f ]] || continue
+    sed -Ei '/^[ \t]*(backend|use-damage|vsync)[ \t]*[=:]/d' "$f"
+    printf 'backend = "xrender";\nuse-damage = false;\nvsync = false;\n' >>"$f"
+  done
+}
+
+up() { # dir old|new
+  local dir=$1 look=$2 h size socket dwl lock fd i xw xe bus mode
+  [[ -n $dir && $look =~ ^(old|new)$ ]] || usage
+  [[ -d $dir && -f $(envfile "$dir") ]] && down "$dir"
+  rm -rf "$dir"
+  mkdir -p "$dir/run" "$dir/bin"
+  chmod 700 "$dir/run"
+  dir=$(readlink -f "$dir")
+  h=$dir/home
+  seed "$h"
+  mode=$(awk '$1 == "mode" { print $2 }' "$h/.local/state/scionux/xfce-scale" 2>/dev/null)
+  if [[ $look == old ]]; then
+    size=${mode:-1680x1050}
+  else
+    size=$(native)
+  fi
+  # the scale script, its built-in screen Xephyr's only output
+  sed 's/(eDP|LVDS|DSI)/(eDP|LVDS|DSI|default)/' "$root/session/sxn-dwm-scale" >"$dir/bin/sxn-dwm-scale"
+  chmod +x "$dir/bin/sxn-dwm-scale"
+  cp "$root/session/"{sxn-xfce-scale.desktop.in,sxn-xfce-rofi} "$dir/bin/"
+
+  WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 \
+    SXN_WLTEST=1 SXN_XFCELOOK=$dir HOME=$h XDG_CACHE_HOME=$h/.cache XDG_STATE_HOME=$h/.local/state \
+    XDG_CONFIG_HOME=$h/.config env -u DISPLAY -u WAYLAND_DISPLAY \
+    setsid "$root/dwl/dwl" -s 'cat >/dev/null' >"$dir/dwl.log" 2>&1 &
+  dwl=$!
+  for (( i = 0; i < 50; i++ )); do
+    for fd in /proc/$dwl/fd/*; do
+      lock=$(readlink "$fd" 2>/dev/null)
+      [[ $lock =~ ^$XDG_RUNTIME_DIR/(wayland-[0-9]+)\.lock$ ]] && socket=${BASH_REMATCH[1]}
+    done
+    [[ -n $socket ]] && break
+    sleep 0.1
+  done
+  [[ -n $socket ]] || { echo "xfce-look: dwl didn't start; see $dir/dwl.log" >&2; down "$dir"; return 1; }
+  SXN_XFCELOOK=$dir WAYLAND_DISPLAY=$socket env -u DISPLAY setsid Xwayland -displayfd 3 -noreset 3>"$dir/xwayland.display" >"$dir/xwayland.log" 2>&1 &
+  xw=$(displayof "$dir/xwayland.display") || { echo "xfce-look: Xwayland didn't start" >&2; down "$dir"; return 1; }
+  SXN_XFCELOOK=$dir DISPLAY=:$xw setsid Xephyr -displayfd 3 -screen "$size" -dpi 96 -ac -br -noreset 3>"$dir/xephyr.display" >"$dir/xephyr.log" 2>&1 &
+  xe=$(displayof "$dir/xephyr.display") || { echo "xfce-look: Xephyr didn't start" >&2; down "$dir"; return 1; }
+
+  cat >"$(envfile "$dir")" <<EOF
+PATH=$dir/bin:$h/.local/bin:/usr/local/bin:/usr/bin:/bin
+DISPLAY=:$xe
+HOME=$h
+XDG_CONFIG_HOME=$h/.config
+XDG_CACHE_HOME=$h/.cache
+XDG_STATE_HOME=$h/.local/state
+XDG_DATA_HOME=$h/.local/share
+XDG_DATA_DIRS=/usr/local/share:/usr/share
+XDG_RUNTIME_DIR=$dir/run
+XDG_CURRENT_DESKTOP=XFCE
+XDG_SESSION_TYPE=x11
+LANG=${LANG:-en_US.UTF-8}
+GIO_USE_VFS=local
+NO_AT_BRIDGE=1
+SXN_XFCELOOK=$dir
+EOF
+  bus=$(run "$dir" dbus-daemon --session --fork --print-address=1 --nopidfile) || { down "$dir"; return 1; }
+  echo "DBUS_SESSION_BUS_ADDRESS=$bus" >>"$(envfile "$dir")"
+
+  if [[ $look == old ]]; then
+    # as `xfce off` leaves it, but for the mode
+    run "$dir" bash -c 'source <(sed "/^case \${1:-} in/,\$d" "$0"); xfcesizes 100' "$dir/bin/sxn-dwm-scale"
+  else
+    # as at login, with the scale set afresh
+    sed -i '/^applied /d' "$h/.local/state/scionux/xfce-scale" 2>/dev/null
+  fi
+  run "$dir" setsid xfsettingsd --no-daemon >"$dir/xfsettingsd.log" 2>&1 &
+  sleep 1
+  run "$dir" xsetroot -cursor_name left_ptr
+  if [[ $look == new ]]; then
+    run "$dir" setsid sxn-dwm-scale xfce >"$dir/scale.log" 2>&1 &   # ends as picom
+  else
+    run "$dir" setsid picom >"$dir/picom.log" 2>&1 &
+  fi
+  sleep 1
+  run "$dir" setsid xfwm4 >"$dir/xfwm4.log" 2>&1 &
+  sleep 0.5
+  run "$dir" setsid xfdesktop >"$dir/xfdesktop.log" 2>&1 &
+  run "$dir" setsid xfce4-panel >"$dir/panel.log" 2>&1 &
+  run "$dir" setsid plank >"$dir/plank.log" 2>&1 &
+  sleep 3
+  echo ":$xe $size"
+}
+
+down() { # dir
+  local dir p
+  dir=$(readlink -f "$1" 2>/dev/null) || return 0
+  [[ -d $dir ]] || return 0
+  for p in $(pgrep -u "$(id -u)"); do
+    (( p == $$ )) && continue
+    tr '\0' '\n' 2>/dev/null </proc/$p/environ | grep -qx "SXN_XFCELOOK=$dir" && kill "$p" 2>/dev/null
+  done
+  sleep 0.5
+  for p in $(pgrep -u "$(id -u)"); do
+    (( p == $$ )) && continue
+    tr '\0' '\n' 2>/dev/null </proc/$p/environ | grep -qx "SXN_XFCELOOK=$dir" && kill -9 "$p" 2>/dev/null
+  done
+  rm -f "$(envfile "$dir")"
+}
+
+case ${1:-} in
+  up) up "$2" "$3" ;;
+  run) [[ -n ${2:-} && -n ${3:-} ]] || usage; dir=$2; shift 2; run "$dir" "$@" ;;
+  shot) [[ -n ${2:-} && -n ${3:-} ]] || usage; run "$2" import -window root "$3" ;;
+  down) [[ -n ${2:-} ]] || usage; down "$2" ;;
+  *) usage ;;
+esac

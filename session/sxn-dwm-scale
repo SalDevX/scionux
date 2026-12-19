@@ -11,9 +11,9 @@
 #                                before dwl, which starts the built-in screen
 #                                at it (both sessions share the file)
 #   sxn-dwm-scale xfce on|off    Xfce at the built-in screen's own mode and
-#                                the scale, or back as it was (below)
-#   sxn-dwm-scale xfce           at Xfce's login (its autostart): its sizes
-#                                for the scale, then picom
+#                                the scale made whole, or back as it was (below)
+#   sxn-dwm-scale xfce           at Xfce's login (its autostart): its scale,
+#                                then picom
 #
 # Scionux's programs and dwm follow the root's _SXN_SCALE as it changes.
 # Other programs read what else is set here as they start: the text's dots an
@@ -135,17 +135,20 @@ compositor() {
 }
 
 # ------------------------------------------------------------------- Xfce
-# Xfce draws its panel, window borders, desktop icons and Plank's in pixels,
-# and its text by the dots an inch xfsettingsd keeps. With `xfce on` it runs
-# the built-in screen at its own mode as dwm does (in Xfce's display profile
-# too, so its login no longer switches modes, which blanked the screen), and
-# at each login its autostart entry sets those sizes for the shared scale (1
-# when the screen isn't at its own mode), then starts picom with its sizes.
-# Only when the scale differs from the one set last ($state/xfce-scale): a
-# size changed in Xfce's settings meanwhile stays. Sizes go by the ratio of
-# the two scales, the text by the text size as in dwm, the window borders by
-# the theme's -hdpi or -xhdpi copy when it has one. `xfce off` puts it all
-# back as it was.
+# With `xfce on` Xfce runs the built-in screen at its own mode as dwm does (in
+# Xfce's display profile too, so its login no longer switches modes, which
+# blanked the screen), and its autostart entry sets the scale at each login,
+# then starts picom with its sizes. Everything is to be as large on the glass
+# as it was at the mode Xfce ran at before (xfcetimes), and each program takes
+# its size from somewhere else. GTK on X scales only by whole numbers, so it
+# takes the shared scale rounded to one (1.5 is 2); its widgets and padding
+# stay that, its text (Gdk/UnscaledDPI, in 1024ths, which Chromium, Electron
+# and Firefox size all they draw by) and Xfce's own sizes in pixels are made
+# smaller for it. Xft/DPI is everyone else's: Alacritty and Qt 6 draw at it
+# over 96. The window borders, rofi and Mission Control have their own below.
+# Only when the scale differs from the one set last ($state/xfce-scale, with
+# what Xfce had before): a setting changed meanwhile stays. `xfce off` puts it
+# all back as it was.
 xfcestate() {
   awk -v k="$1" '$1 == k { $1 = ""; sub(/^ /, ""); print; exit }' "$state/xfce-scale" 2>/dev/null
 }
@@ -154,8 +157,8 @@ xfcekeep() { # key value
   { grep -v "^$1 " "$state/xfce-scale" 2>/dev/null; echo "$1 $2"; } >"$state/xfce-scale.new"
   mv "$state/xfce-scale.new" "$state/xfce-scale"
 }
-xfceset() { # channel property value, when it differs
-  [[ $(xfconf-query -c "$1" -p "$2" 2>/dev/null) == "$3" ]] || xfconf-query -c "$1" -p "$2" -s "$3"
+xfceint() { # channel property value, when it differs
+  [[ $(xfconf-query -c "$1" -p "$2" 2>/dev/null) == "$3" ]] || xfconf-query -c "$1" -p "$2" -n -t int -s "$3"
 }
 themehas() {
   local d
@@ -172,45 +175,278 @@ atnative() {
   [[ -n $full ]] && xrandr --current 2>/dev/null | grep -Eq "^$output connected (primary )?${full}x${tall}\+"
 }
 
-xfcesizes() { # hundredths
-  local k=$1 was text v p theme t want
-  was=$(xfcestate applied)
-  [[ $was =~ ^[0-9]+$ ]] || was=100
-  (( k == was )) && return
+# the whole scale for a shared one, in hundredths
+xfcewhole() {
+  echo $(( ($1 + 50) / 100 * 100 ))
+}
+
+# A size from before `xfce on`, as it must be now to be as large on the glass:
+# times the screen's own width over the one Xfce ran at (1.714 for 1680 on
+# 2880), else the scale, to the nearest whole number. What GTK draws is
+# multiplied by its whole scale again, so that is divided out: the panel's 27
+# is 23, drawn at 46, where it was 46.
+xfcetimes() { # whole hundredths, size [what it's multiplied by after]
+  local by=${3:-1} output full tall mm old
+  read -r output full tall mm < <(builtin)
+  old=$(xfcestate mode)
+  old=${old%%x*}
+  if (( $1 > 100 )) && [[ $old =~ ^[0-9]+$ ]] && (( old > 0 && old < full )); then
+    echo $(( (2 * $2 * full + old * by) / (2 * old * by) ))
+  else
+    echo $(( (2 * $2 * $1 + 100 * by) / (200 * by) ))
+  fi
+}
+
+# rofi isn't GTK: it draws its text at 96 dots an inch unless told (-dpi) and
+# its themes in the screen's pixels, so at the screen's own resolution its
+# menus were the old size in pixels, 1.71 times smaller on the glass. It can
+# take a fraction: session/sxn-xfce-rofi runs it at 96 times the screen's
+# width over the one Xfce ran at (165 for 1680 on 2880) on copies of its
+# themes with their px multiplied as much, in Xfce only. It is found as rofi
+# through a shim in ~/.local/bin, which comes before /usr/bin on PATH there;
+# the dots an inch are the state's `rofi` line. 0 removes both (a shim of
+# someone else's is left alone).
+xfcerofi() { # dots an inch, or 0
+  local shim="$HOME/.local/bin/rofi" wrap
+  wrap="$(dirname "$(readlink -f "$0")")/sxn-xfce-rofi"
+  if (( $1 > 0 )); then
+    xfcekeep rofi "$1"
+    [[ -e $shim ]] && return
+    mkdir -p "${shim%/*}"
+    printf '%s\n' '#!/bin/bash' \
+      "# sxn-dwm-scale's: rofi at Xfce's scale (\`sxn-dwm-scale xfce off\` removes it)" \
+      "[[ -x $(printf %q "$wrap") ]] && exec $(printf %q "$wrap") \"\$@\"" \
+      'exec /usr/bin/rofi "$@"' >"$shim"
+    chmod +x "$shim"
+  else
+    [[ -f $state/xfce-scale ]] && { grep -v '^rofi ' "$state/xfce-scale" >"$state/xfce-scale.new"; mv "$state/xfce-scale.new" "$state/xfce-scale"; }
+    [[ -f $shim ]] && grep -q "^# sxn-dwm-scale's" "$shim" && rm -f "$shim"
+  fi
+}
+
+# Xfce's own sizes in pixels, which GTK's whole scale draws 2 times as large:
+# the panel and its icons, the Whisker menu, the desktop's icons. Kept from
+# before in the state as `<channel>:<property> <value>` (- when it wasn't
+# set), and put back at scale 1. Plank's can't go below its 24.
+xfcedrop() { # key
+  [[ -f $state/xfce-scale ]] || return 0
+  grep -v "^$1 " "$state/xfce-scale" >"$state/xfce-scale.new"
+  mv "$state/xfce-scale.new" "$state/xfce-scale"
+}
+xfcepixels() { # channel property type, whole hundredths [the size it has at 0]
+  local key="$1:$2" was size
+  was=$(xfcestate "$key")
+  if (( $4 == 100 )); then
+    [[ -n $was ]] || return 0
+    if [[ $was == - ]]; then
+      xfconf-query -c "$1" -p "$2" -r 2>/dev/null
+    else
+      xfconf-query -c "$1" -p "$2" -n -t "$3" -s "$was"
+    fi
+    xfcedrop "$key"
+    return
+  fi
+  if [[ -z $was ]]; then
+    was=$(xfconf-query -c "$1" -p "$2" 2>/dev/null)
+    [[ $was =~ ^[0-9]+$ ]] || was=-
+    xfcekeep "$key" "$was"
+  fi
+  size=$was
+  [[ $size == - || $size == 0 ]] && size=${5:-}
+  [[ -z $size ]] || xfconf-query -c "$1" -p "$2" -n -t "$3" -s "$(xfcetimes "$4" "$size" $(( $4 / 100 )))"
+}
+
+# the icon size xfce4-panel takes for a row when it is automatic
+# (xfce_panel_plugin_get_icon_size in libxfce4panel 4.20)
+panelicon() { # row
+  if (( $1 < 20 )); then echo 12
+  elif (( $1 < 28 )); then echo 16
+  elif (( $1 < 36 )); then echo 24
+  elif (( $1 < 42 )); then echo 32
+  else echo $(( $1 - 4 ))
+  fi
+}
+
+xfceshell() { # whole hundredths
+  local p row
+  while read -r p; do
+    row=$(xfcestate "xfce4-panel:$p/size")   # before the scale
+    [[ -n $row ]] || row=$(xfconf-query -c xfce4-panel -p "$p/size")
+    xfcepixels xfce4-panel "$p/size" uint "$1"
+    xfcepixels xfce4-panel "$p/border-width" uint "$1"
+    xfcepixels xfce4-panel "$p/icon-size" uint "$1" "$(panelicon "$row")"
+  done < <(xfconf-query -c xfce4-panel -l 2>/dev/null | sed -n 's|^\(/panels/panel-[0-9]*\)/size$|\1|p')
+  while read -r p; do
+    xfcepixels xfce4-panel "$p/menu-width" int "$1"
+    xfcepixels xfce4-panel "$p/menu-height" int "$1"
+  done < <(xfconf-query -c xfce4-panel -l -v 2>/dev/null | awk '$1 ~ /^\/plugins\/plugin-[0-9]+$/ && $2 == "whiskermenu" { print $1 }')
+  xfcepixels xfce4-desktop /desktop-icons/icon-size uint "$1"
+}
+
+# xfwm4 draws its theme's pictures as they are, and a theme has them at 1, 1.5
+# (-hdpi) and 2 (-xhdpi): a copy of the nearest one above, at the old look's
+# size, found as <theme>-sxn through a link in the user's themes. Fails for a
+# theme with other pictures than PNG (an XPM's colours follow GTK's, which a
+# resized one would lose) or without ImageMagick.
+xfwmcopy() { # whole hundredths, theme without -hdpi or -xhdpi
+  local d base="" src="" s=100 v dest="$state/xfce/themes/$2-sxn" link="${XDG_DATA_HOME:-$HOME/.local/share}/themes/$2-sxn" k stamp f
+  command -v magick >/dev/null || return 1
+  k=$(xfcetimes "$1" 10000)
+  (( k > 10000 )) || return 1
+  for v in "" -hdpi -xhdpi; do
+    for d in "$HOME/.themes" "${XDG_DATA_HOME:-$HOME/.local/share}/themes" /usr/share/themes; do
+      [[ -f $d/$2$v/xfwm4/themerc ]] || continue
+      [[ -z $v ]] && base=$d/$2/xfwm4
+      case $v in -hdpi) s=150 ;; -xhdpi) s=200 ;; esac
+      src=$d/$2$v/xfwm4
+      break
+    done
+    (( s * 100 >= k )) && break
+  done
+  [[ -n $base && -n $src ]] || return 1
+  compgen -G "$src/*.png" >/dev/null || return 1
+  for f in "$src"/*.{xpm,svg,gif,bmp,jpg}; do [[ -e $f ]] && return 1; done
+  stamp="$src $k $(stat -c %Y "$src/themerc")"
+  if [[ $(cat "$dest/.made" 2>/dev/null) != "$stamp" ]]; then
+    rm -rf "$dest"
+    mkdir -p "$dest/xfwm4"
+    magick mogrify -path "$dest/xfwm4" -filter Lanczos -resize "$(( k / s )).$(printf %02d $(( k * 100 / s % 100 )))%" "$src/*.png" || return 1
+    awk -v k="$k" -F= '
+      /^(button_offset|button_spacing|maximized_offset|title_(horizontal_offset|vertical_offset_active|vertical_offset_inactive))=-?[0-9]+/ {
+        n = $2 * k / 10000; $0 = $1 "=" int(n + (n < 0 ? -0.5 : 0.5)) }
+      { print }' "$base/themerc" >"$dest/xfwm4/themerc"
+    echo "$stamp" >"$dest/.made"
+  fi
+  mkdir -p "${link%/*}"
+  ln -sfn "$dest" "$link"
+}
+
+# Mission Control, the xfdashboard fork: Clutter on its own X11 backend, whose
+# stage takes GTK's whole scale but lays the windows' pictures out at their
+# size in pixels: at 2 they came out up to twice their size. So it runs at 1
+# (CLUTTER_SCALE; GDK_SCALE for GDK's monitors, which then are in libwnck's
+# pixels as the windows are), where Xft/DPI alone gives its text the old size,
+# and its theme's lengths are made larger in a copy found before the theme
+# itself (XFDASHBOARD_THEME_PATH), made again when the theme's files or the
+# size change. Its launcher reads the variables from
+# $state/xfce/xfdashboard.env; at 1 there is no file. The applications opened
+# from it must not inherit them (GTK would draw those at 1), so it drops those
+# XFDASHBOARD_PRIVATE_ENV names for them, and a build that doesn't know that
+# name is left as it is.
+xfcedashboard() { # whole hundredths
+  local k=$1 r dir="$state/xfce/xfdashboard" env="$state/xfce/xfdashboard.env"
+  local name d src="" stamp f fork="$HOME/.local/opt/xfdashboard"
+  if (( k == 100 )) || ! grep -qs XFDASHBOARD_PRIVATE_ENV "$fork/lib/libxfdashboard.so.0"; then
+    rm -rf "$dir" "$env"
+    return
+  fi
+  r=$(xfcetimes "$k" 100)
+  name=$(xfconf-query -c xfdashboard -p /theme 2>/dev/null)
+  name=${name:-xfdashboard}
+  # where it looks for themes, in its order
+  for d in "${XDG_DATA_HOME:-$HOME/.local/share}/themes" "$HOME/.themes" "$fork/share/themes"; do
+    [[ -f $d/$name/xfdashboard-1.0/xfdashboard.theme ]] && { src=$d/$name/xfdashboard-1.0; break; }
+  done
+  [[ -n $src ]] || return
+  stamp="1 $r $src $(stat -c %Y "$src"/* | sort -n | tail -n 1)"
+  if [[ $(cat "$dir/$name/stamp" 2>/dev/null) != "$stamp" ]]; then
+    rm -rf "$dir/$name.new"
+    mkdir -p "$dir/$name.new"
+    cp -r "$src" "$dir/$name.new/"
+    for f in "$dir/$name.new/xfdashboard-1.0"/*.{css,xml}; do
+      [[ -f $f ]] || continue
+      # whole pixels for what is laid out (the windows view floors its boxes,
+      # which cut a title a pixel short of its text); lines, corners and
+      # blurs as they come
+      awk -v k="$r" '
+        function times(s, whole,   out, n, v) {
+          out = ""
+          while (match(s, /-?[0-9]+(\.[0-9]+)?/)) {
+            n = substr(s, RSTART, RLENGTH); v = n * k / 100
+            out = out substr(s, 1, RSTART - 1) (n ~ /\./ && !whole ? sprintf("%.2f", v) : sprintf(n ~ /\./ ? "%d.0" : "%d", v + (v < 0 ? -0.5 : 0.5)))
+            s = substr(s, RSTART + RLENGTH)
+          }
+          return out s
+        }
+        FILENAME ~ /\.css$/ && match($0, /^[ \t]*(padding|spacing|margin(-(top|bottom|left|right))?|corner-radius|window-corner-radius|outline-width|(normal-)?icon-size|collapsed-size|list-width|slider-(width|radius)|(title|close|workspace-name)-padding|trigger-size|hover-preview-blur|background-blur)[ \t]*:[^;]*/) {
+          n = RLENGTH
+          $0 = times(substr($0, 1, n), $0 !~ /(outline-width|radius|blur)[ \t]*:/) substr($0, n + 1)
+        }
+        FILENAME ~ /\.xml$/ && match($0, /<property name="(x|y|width|height|offset|spacing|padding|margin-(top|bottom|left|right)|icon-size)">[-0-9.]+</) {
+          at = RSTART; n = RLENGTH
+          $0 = substr($0, 1, at - 1) times(substr($0, at, n), 1) substr($0, at + n)
+        }
+        { print }' "$f" >"$f.new" && mv "$f.new" "$f"
+    done
+    # xfdashboard's own lengths, which a theme may leave as they are
+    # (label.c, background.c, edge-panel.c, popup-menu-item-separator.c),
+    # first so that the theme's own rules win
+    awk -v k="$r" 'BEGIN {
+      p = 4 * k / 100; i = int(16 * k / 100 + 0.5); l = k / 100
+      printf "XfdashboardLabel { padding: %d.0; spacing: %d.0; icon-size: %d; }\n", p + 0.5, p + 0.5, i
+      printf "XfdashboardBackground { outline-width: %.2f; }\n", l
+      printf "XfdashboardEdgePanel { push-gap: %d.0; }\n", 8 * k / 100 + 0.5
+      printf "XfdashboardPopupMenuItemSeparator { minimum-height: %d.0; line-width: %.2f; }\n", p + 0.5, l
+    }' >"$dir/$name.new/xfdashboard-1.0/sxn-scale.css"
+    sed -i 's/^Style=/Style=sxn-scale.css;/' "$dir/$name.new/xfdashboard-1.0/xfdashboard.theme"
+    echo "$stamp" >"$dir/$name.new/stamp"
+    rm -rf "$dir/$name"
+    mv "$dir/$name.new" "$dir/$name"
+  fi
+  {
+    echo CLUTTER_SCALE=1
+    echo GDK_SCALE=1
+    echo "XFDASHBOARD_THEME_PATH=\"$dir\""
+    echo XFDASHBOARD_PRIVATE_ENV=CLUTTER_SCALE:GDK_SCALE:XFDASHBOARD_THEME_PATH:XFDASHBOARD_PRIVATE_ENV
+  } >"$env.new"
+  mv "$env.new" "$env"
+}
+
+xfcesizes() { # whole hundredths: 100, 200, 300
+  local k=$1 w=$(( $1 / 100 )) v dpi theme t want
+  [[ $(xfcestate applied) == "$k" ]] && return
   if [[ -z $(xfcestate cursor) ]]; then   # Xfce's own, before any scale
     v=$(xfconf-query -c xsettings -p /Gtk/CursorThemeSize 2>/dev/null)
     [[ $v =~ ^[0-9]+$ ]] && (( v > 0 )) || v=16
-    xfcekeep cursor $(( (v * 100 + was / 2) / was ))
-    xfcekeep dpi "$(xfconf-query -c xsettings -p /Xft/DPI 2>/dev/null || echo -1)"
+    xfcekeep cursor "$v"
+    v=$(xfconf-query -c xsettings -p /Xft/DPI 2>/dev/null)
+    xfcekeep dpi "${v:--1}"
   fi
-  xfceset xsettings /Gtk/CursorThemeSize $(( ($(xfcestate cursor) * k + 50) / 100 ))
-  if (( k == 100 )); then
-    xfceset xsettings /Xft/DPI "$(xfcestate dpi)"
+  dpi=$(xfcestate dpi)
+  [[ $dpi =~ ^-?[0-9]+$ ]] || dpi=-1
+  # a pointer's smallest picture is 24, which is what an asked 16 drew
+  v=$(xfcestate cursor)
+  (( w == 1 || v >= 24 )) || v=24
+  xfceint xsettings /Gtk/CursorThemeSize $(( v * w ))
+  if (( w == 1 )); then
+    xfconf-query -c xsettings -p /Gdk/UnscaledDPI -r 2>/dev/null
+    xfceint xsettings /Xft/DPI "$dpi"
+    xfcerofi 0
   else
-    text=$(cat "$state/text-size" 2>/dev/null)
-    [[ $text =~ ^[0-9]+$ ]] && (( text >= 9 && text <= 20 )) || text=12
-    xfceset xsettings /Xft/DPI $(( (text * 8 * k + 50) / 100 ))
+    (( dpi > 0 )) || dpi=96
+    xfceint xsettings /Gdk/UnscaledDPI "$(xfcetimes "$k" $(( dpi * 1024 )) "$w")"
+    xfceint xsettings /Xft/DPI "$(xfcetimes "$k" "$dpi")"
+    xfcerofi "$(xfcetimes "$k" 96)"
   fi
-  for p in $(xfconf-query -c xfce4-panel -l 2>/dev/null | grep -E '^/panels/panel-[0-9]+/size$'); do
-    v=$(xfconf-query -c xfce4-panel -p "$p" 2>/dev/null)
-    [[ $v =~ ^[0-9]+$ ]] && xfceset xfce4-panel "$p" $(( (v * k + was / 2) / was ))
-  done
-  v=$(xfconf-query -c xfce4-desktop -p /desktop-icons/icon-size 2>/dev/null)
-  [[ $v =~ ^[0-9]+$ ]] && xfceset xfce4-desktop /desktop-icons/icon-size $(( (v * k + was / 2) / was ))
-  v=$(dconf read /net/launchpad/plank/docks/dock1/icon-size 2>/dev/null)
-  [[ $v =~ ^[0-9]+$ ]] && dconf write /net/launchpad/plank/docks/dock1/icon-size $(( (v * k + was / 2) / was ))
+  xfceint xsettings /Gdk/WindowScalingFactor "$w"
   theme=$(xfconf-query -c xfwm4 -p /general/theme 2>/dev/null)
   if [[ -n $theme ]]; then
-    t=${theme%-hdpi}
+    t=${theme%-sxn}
+    t=${t%-hdpi}
     t=${t%-xhdpi}
     want=$t
-    if (( k >= 175 )) && themehas "$t-xhdpi"; then
-      want=$t-xhdpi
-    elif (( k >= 125 )) && themehas "$t-hdpi"; then
-      want=$t-hdpi
+    if (( w >= 2 )); then
+      if xfwmcopy "$k" "$t"; then
+        want=$t-sxn
+      elif themehas "$t-xhdpi"; then
+        want=$t-xhdpi
+      elif themehas "$t-hdpi"; then
+        want=$t-hdpi
+      fi
     fi
-    xfceset xfwm4 /general/theme "$want"
+    [[ $theme == "$want" ]] || xfconf-query -c xfwm4 -p /general/theme -s "$want"
   fi
+  xfceshell "$k"
   xfcekeep applied "$k"
 }
 
@@ -260,7 +496,7 @@ xfceturn() { # on|off
       old=$(xrandr --current | awk -v o="$output" '$1 == o { for (i = 3; i <= NF; i++) if ($i ~ /^[0-9]+x[0-9]+\+/) { split($i, s, "+"); print s[1]; exit } }')
       xfcekeep mode "${old:-${full}x${tall}}"
     fi
-    xfceswitch "$output" "${full}x${tall}"
+    atnative || xfceswitch "$output" "${full}x${tall}"
     mkdir -p "$auto"
     sed "s|@ROOT@|$(dirname "$(readlink -f "$0")")/..|" "$(dirname "$(readlink -f "$0")")/sxn-xfce-scale.desktop.in" >"$auto/sxn-xfce-scale.desktop"
     while read -r f; do
@@ -270,7 +506,7 @@ xfceturn() { # on|off
       hid+=("$f")
     done < <(picomentries)
     (( ${#hid[@]} )) && xfcekeep hid "$(IFS='|'; echo "${hid[*]}")"
-    xfcesizes "$(startscale)"
+    xfcesizes "$(xfcewhole "$(startscale)")"
   else
     xfcesizes 100
     old=$(xfcestate mode)
@@ -280,7 +516,10 @@ xfceturn() { # on|off
     for f in "${hid[@]}"; do
       [[ -f $f ]] && sed -i '/^Hidden=true$/d' "$f"
     done
-    rm -f "$state/xfce-scale"
+    for f in "${XDG_DATA_HOME:-$HOME/.local/share}"/themes/*-sxn; do
+      [[ -L $f && $(readlink "$f") == "$state/xfce/"* ]] && rm -f "$f"
+    done
+    rm -rf "$state/xfce-scale" "$state/xfce"
   fi
 }
 
@@ -318,10 +557,12 @@ case ${1:-} in
       sizes) scale=$3 ;;
       "")
         scale=100
-        atnative && scale=$(startscale)
+        atnative && scale=$(xfcewhole "$(startscale)")
         xfcesizes "$scale"
         ;;
     esac
+    xfcedashboard "$scale"
+    scale=$(xfcetimes "$scale" 100)
     if (( scale == 100 )); then
       xprop -root -remove _SXN_SCALE
     else

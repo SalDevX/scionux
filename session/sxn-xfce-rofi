@@ -1,0 +1,161 @@
+#!/bin/bash
+# rofi at Xfce's scale. Xfce at the built-in screen's own resolution draws
+# GTK at a whole scale, but rofi isn't GTK: its text is at 96 dots an inch
+# unless -dpi says otherwise (it doesn't read Xft.dpi), and its themes' px are
+# the screen's pixels, so its menus came out at the old size in pixels, 1.71
+# times smaller on the glass than when Xfce ran at 1680x1050. While
+# `sxn-dwm-scale xfce` has set a scale above 1 (its state's `rofi` line, the
+# dots an inch for it: 96 times the screen's width over the one Xfce ran at),
+# this runs rofi at those dots an inch (its text, em, ch and mm) on copies of
+# its config and themes with every px multiplied as much (rofi takes a
+# fraction where GTK can't), kept in $XDG_RUNTIME_DIR and made again when a
+# source changes. Anywhere else (the dwm session, Xfce at scale 1) it is
+# rofi. The scale step puts a shim named rofi in ~/.local/bin, ahead of
+# /usr/bin on PATH, that runs this, and takes it away at scale 1.
+
+real=/usr/bin/rofi
+state="${XDG_STATE_HOME:-$HOME/.local/state}/scionux"
+dpi=$(awk '$1 == "rofi" { print $2; exit }' "$state/xfce-scale" 2>/dev/null)
+[[ ${XDG_CURRENT_DESKTOP:-} == XFCE && $dpi =~ ^[0-9]+$ ]] && (( dpi > 96 )) || exec "$real" "$@"
+for a in "$@"; do
+  case $a in
+    -h | -help | --help | -v | -version | --version | -dump-config | -dump-theme | -dump-xresources | -list-keybindings) exec "$real" "$@" ;;
+  esac
+done
+
+cache="${XDG_RUNTIME_DIR:-/tmp/sxn-rofi-$UID}/sxn-rofi/$dpi"
+cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+
+# Every px times dpi/96, and the bare numbers distances take as px; numbers
+# after * or / in calc() are factors, and strings stay as they are.
+scale() {
+  awk -v f="$dpi" '
+    function px(n) { n = n * f / 96; return int(n + (n < 0 ? -0.5 : 0.5)) }
+    function bare(s,   out, c, b) {   # a distance property'"'"'s value
+      out = ""
+      while (match(s, /-?[0-9]+(\.[0-9]+)?/)) {
+        b = substr(s, 1, RSTART - 1); c = substr(s, RSTART + RLENGTH, 1)
+        if (c ~ /[0-9a-zA-Z%.]/ || b ~ /([*\/]|modulo)[ \t]*$/ || b ~ /[a-zA-Z#_-]$/) {
+          out = out b substr(s, RSTART, RLENGTH)
+        } else {
+          out = out b px(substr(s, RSTART, RLENGTH)) "px"
+        }
+        s = substr(s, RSTART + RLENGTH)
+      }
+      return out s
+    }
+    function plain(s,   out, v, k) {    # outside strings
+      out = ""
+      while (match(s, /-?[0-9]+(\.[0-9]+)?px/)) {
+        out = out substr(s, 1, RSTART - 1) px(substr(s, RSTART, RLENGTH - 2)) "px"
+        s = substr(s, RSTART + RLENGTH)
+      }
+      s = out s
+      out = ""
+      while (match(s, /(^|[^a-z-])(padding|margin|border|border-radius|spacing|width|height|size|x-offset|y-offset|handle-width|cursor-width)[ \t]*:[^;}]*/)) {
+        out = out substr(s, 1, RSTART - 1)
+        v = substr(s, RSTART, RLENGTH)
+        s = substr(s, RSTART + RLENGTH)
+        k = index(v, ":")
+        out = out substr(v, 1, k) bare(substr(v, k + 1))
+      }
+      return out s
+    }
+    {
+      n = split($0, part, "\"")
+      line = ""
+      for (i = 1; i <= n; i++) line = line (i > 1 ? "\"" : "") (i % 2 ? plain(part[i]) : part[i])
+      print line
+    }'
+}
+
+# where rofi finds an @import or @theme (relative to the file naming it, else
+# the theme folders), or -theme (no file)
+resolve() { # name [file naming it]
+  local n=$1 d f
+  [[ $n == "~/"* ]] && n=$HOME/${n#"~/"}
+  [[ $n == /* && -f $n ]] && { echo "$n"; return; }
+  for f in "$n" "$n.rasi" "$n.rasinc"; do
+    for d in ${2:+"$(dirname "$2")"} "$cfg/rofi/themes" "$cfg/rofi" "$data/rofi/themes" /usr/share/rofi/themes; do
+      [[ $f == /* ]] && continue
+      [[ -f $d/$f ]] && { echo "$d/$f"; return; }
+    done
+  done
+  [[ $1 != /* && -f $1 ]] && { readlink -f "$1"; return; }
+  return 1
+}
+
+# the scaled copy of a file, made when missing or older than the file, its
+# @imports and @themes pointing at their copies
+copy() { # file
+  local src=$1 dst=$cache/file$1 line kind name to lines=()
+  if [[ -f $dst && ! $src -nt $dst ]]; then
+    while read -r kind name; do
+      if [[ $kind == theme ]]; then root "$name"; else copy "$name"; fi >/dev/null
+    done < <(sed -nE 's|^[ \t]*[@?](import\|theme)[ \t]+"'"$cache"'/(file\|root)([^"]*)".*|\1 \3|p' "$dst")
+    echo "$dst"
+    return
+  fi
+  mkdir -p "$(dirname "$dst")"
+  mapfile -t lines < <(scale <"$src")
+  for line in "${lines[@]}"; do
+    if [[ $line =~ ^([[:space:]]*)([@?])(import|theme)([[:space:]]+)\"([^\"]*)\"(.*)$ ]] && name=$(resolve "${BASH_REMATCH[5]}" "$src"); then
+      if [[ ${BASH_REMATCH[3]} == theme ]]; then
+        to=$(root "$name")
+      else
+        to=$(copy "$name")
+      fi
+      line="${BASH_REMATCH[1]}${BASH_REMATCH[2]}${BASH_REMATCH[3]}${BASH_REMATCH[4]}\"$to\"${BASH_REMATCH[6]}"
+    fi
+    printf '%s\n' "$line"
+  done >"$dst.$$"
+  mv -f "$dst.$$" "$dst"
+  echo "$dst"
+}
+
+# A theme loaded afresh (@theme, -theme): rofi's own sizes in px under it
+# (box and list spacing 2, icons 16, the cursor 2), scaled, then the copy.
+root() { # file
+  local dst=$cache/root$1 to
+  to=$(copy "$1")
+  if [[ ! -f $dst ]]; then
+    mkdir -p "$(dirname "$dst")"
+    printf '* { spacing: 2px; size: 16px; cursor-width: 2px; }\n' | scale >"$dst.$$"
+    printf '@import "%s"\n' "$to" >>"$dst.$$"
+    mv -f "$dst.$$" "$dst"
+  fi
+  echo "$dst"
+}
+
+args=()
+config=$cfg/rofi/config.rasi
+base=""
+while (( $# )); do
+  if (( $# == 1 )); then
+    args+=("$1")
+    break
+  fi
+  case $1 in
+    -no-config | --no-config) config=""; args+=("$1"); shift ;;
+    -config | --config) config=$2; shift 2 ;;
+    -dpi | --dpi) [[ $2 =~ ^[0-9]+$ ]] && (( $2 > 1 )) && base=$2; shift 2 ;;
+    -theme | --theme)
+      if t=$(resolve "$2"); then args+=(-theme "$(root "$t")"); else args+=("$1" "$2"); fi
+      shift 2
+      ;;
+    -theme-str | --theme-str) args+=("$1" "$(scale <<<"$2")"); shift 2 ;;
+    -theme+* | --theme+*) # -theme+window+width 400px
+      t=$(scale <<<"${1##*+}: $2")
+      args+=("$1" "${t#*: }")
+      shift 2
+      ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+if [[ -n $config && -f $config ]]; then
+  [[ -n $base ]] || base=$(sed 's|/\*.*\*/||g' "$config" | awk -F'[:;]' '$1 ~ /^[ \t]*dpi[ \t]*$/ && $2 + 0 > 1 { print $2 + 0; exit }')
+  args=(-config "$(copy "$(readlink -f "$config")")" "${args[@]}")
+fi
+base=${base:-96}
+exec "$real" -dpi $(( (base * dpi + 48) / 96 )) "${args[@]}"
