@@ -1,5 +1,5 @@
 #!/bin/bash
-# Local models for the dwl session: llama.cpp serves one text model at a time on an
+# Local models for the sessions: llama.cpp serves one text model at a time on an
 # OpenAI-compatible endpoint, and whisper.cpp's models wait on disk for
 # dictation. Nothing runs until a model is started, and it stops when you
 # have logged out of every session.
@@ -89,6 +89,19 @@ key() {
   cat "$config/key"
 }
 
+# The unit, with this folder in it, wherever the folder is: written again at
+# each start, so a folder moved since is followed. An older version linked the
+# unit instead; the link goes first, or this would write through it.
+writeunit() {
+  local dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user" text here
+  here=${root%/session/..}
+  here=${here//%/%%}         # systemd's specifiers start with %
+  text="$(<"$root/session/$unit")"
+  mkdir -p "$dir"
+  rm -f "$dir/$unit"
+  printf '%s\n' "${text//@ROOT@/"$here"}" >"$dir/$unit.new" && mv "$dir/$unit.new" "$dir/$unit"
+}
+
 # The unit runs whatever text model is the default, so starting another one
 # makes it the default first.
 start() {
@@ -102,7 +115,7 @@ start() {
   mkdir -p "$config"
   echo "$name" >"$config/text"
   key >/dev/null
-  systemctl --user link "$root/session/$unit" >/dev/null 2>&1
+  writeunit || exit 1
   systemctl --user daemon-reload
   systemctl --user restart "$unit"
   echo "Starting $name on http://127.0.0.1:$port/v1"

@@ -1,11 +1,12 @@
 # The local text model, served by llama.cpp on 127.0.0.1:11435.
-# `sxn-models start` links this unit and (re)starts it; it runs the default
+# `sxn-models start` writes this unit into the user's systemd folder, with
+# the folder it runs from in ExecStart, and (re)starts it; it runs the default
 # text model. It ends with the user's last session, freeing the memory.
 [Unit]
 Description=scionux local text model (llama.cpp)
 
 [Service]
-ExecStart=%h/dev/scionux-session/session/sxn-models serve
+ExecStart="@ROOT@/session/sxn-models" serve
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes
