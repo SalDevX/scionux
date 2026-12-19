@@ -40,8 +40,8 @@ runs every entry that matches a key, so a duplicate does both things at once.
 - Workspace keys come from `TAGKEYS(XK_1, 0)` and the rest: Super + number views,
   with Shift it moves the window and follows.
 - `tools/hotkeys-pdf` redraws `docs/hotkeys.pdf`, the printable map of every key;
-  run it after changing keys, and update README's table if the change is one it
-  lists.
+  run it after changing keys, and update `docs/guide.md`'s tables if the change
+  is one they list.
 
 Programs that hold the keyboard while open (the app grid, menus, panels, the
 notification keyboard mode) get dwm's keys themselves while open, so a key they

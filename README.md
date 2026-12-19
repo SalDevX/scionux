@@ -1,23 +1,87 @@
-# scionux-session: the suckless Scionux session
+# Scionux
 
-A tiling session for Scionux on the MacBook, with its own hotkeys, themes and local AI. Today's daily session is dwm on X11, next to Xfce. The dwl (Wayland) session is becoming the main one: the programs are moving to it one at a time (the on-screen display first), and dwm stays as the fallback until they all have (`docs/ROADMAP.md`). Everything runs from this folder; nothing is installed system-wide except the login entries.
+**A desktop for the Mac that stays out of your way.** Scionux is a Linux distribution with a desktop of its own, written from the ground up in C: windows that arrange themselves, a bar and panels that answer at once, Mission Control, twenty-four themes and your AI agents, the whole desktop running in about 100 MB of memory ([measured](docs/benchmarks.md)).
+
+**[See it moving: saldevx.github.io/scionux](https://saldevx.github.io/scionux/)**
+
+![The DWL edition: a strip of windows with rounded corners, the file manager, a column of code and a terminal, and a photograph running on past the screen's edge.](site/media/edition-dwl.webp)
+
+## Where it is
+
+The first ISO is on its way: one ISO with three editions and a graphical installer, published on GitHub's [releases](https://github.com/SalDevX/scionux/releases). Until then the sessions can be built from this repository and run from its folder, beside the desktop you have.
+
+It is made on a 2013 MacBook Pro (MacBookPro11,2). The ISO sets Apple's hardware up from the first boot; the sessions make the keys printed on the keyboard do what they say, and run the Retina screen at its own resolution with everything drawn larger, so nothing is blurry.
+
+| Edition | What it is |
+| --- | --- |
+| Scionux Xfce | The classic desktop, with a dock and Mission Control. On X11, for most machines. It comes with the ISO; this repository holds its welcome and its scaling |
+| Scionux DWM | Tiling on X11 with dwm, and everything in [the guide](docs/guide.md). The lightest of the three |
+| Scionux DWL | The same desktop on Wayland with dwl, each display at its own scale |
+
+## Build it
+
+On a system with pacman. Each `make` target clones the code it builds from (dwm, dwl and dwlb, Folio, llama.cpp and whisper.cpp) the first time, at the commit [`upstream`](upstream) pins.
+
+```bash
+git clone https://github.com/SalDevX/scionux
+cd scionux
+
+# Scionux's programs and dwm
+sudo pacman -S --needed base-devel git cairo pango librsvg gdk-pixbuf2 libjpeg-turbo libwebp \
+  glib2 json-glib libx11 libxext libxft libxinerama libxrandr libxcomposite libxdamage libxfixes \
+  wayland libxkbcommon pam polkit upower libnm libpulse qrencode
+make
+
+# dwl, for the Wayland session
+sudo pacman -S --needed wlroots0.20 scenefx wayland-protocols libinput xcb-util-wm \
+  xorg-xwayland fcft pixman tllist
+make dwl
+
+# Folio, the file manager
+sudo pacman -S --needed cmake ninja qt6-base qt6-declarative qt6-tools
+make folio
+
+# Optional: llama.cpp and whisper.cpp, for the local model and dictation
+# (several minutes each on four cores)
+make ai
+
+# "Scionux DWM" and "Scionux DWL" on the login screen. It asks for sudo, and is
+# needed again if the folder moves: the entries run the sessions from here.
+make install
+```
+
+What the sessions run, beside Scionux's own programs:
+
+```bash
+sudo pacman -S --needed picom alacritty foot feh flameshot gammastep xss-lock i3lock \
+  clipmenu dmenu xcolor slop xdotool xsel xorg-xprop xorg-xrandr xorg-xrdb xorg-xinput \
+  brightnessctl playerctl libnotify imagemagick tesseract tesseract-data-eng libqalculate \
+  ffmpeg curl python bubblewrap swayidle wl-clipboard wtype grim slurp wf-recorder \
+  networkmanager bluez-utils pipewire-pulse wireplumber tlp ttf-jetbrains-mono-nerd
+```
+
+The trackpad gestures need libinput-gestures, which isn't in the official repositories. Log out and back in to pick up a rebuild: the sessions run the binaries in this folder.
+
+## What's here
+
+Each program is a folder of its own, in C on the shared library in `lib/`, with its sizes in its `config.h` and its colours from the theme.
 
 | Folder | What it is |
 | --- | --- |
 | `dwm/` | dwm 6.8, cloned by `tools/fetch-upstream`. All our changes live in `config.h`, a link to `wm/dwm/config.h`; `dwm.c` is upstream's, untouched |
-| `dwl/` | dwl v0.9, cloned by `tools/fetch-upstream`, for the Wayland session. Our changes live in `config.h` (a link to `wm/dwl/config.h`), plus one line in `dwl.c` (`setuptheme`), XWayland in `config.mk`, and SceneFX's rounded corners and blur (dwl-patches' `scenefx`, ported to v0.9), applied from `wm/dwl/scionux.patch` |
+| `dwl/` | dwl v0.9, cloned by `tools/fetch-upstream`, for the Wayland session. Our changes live in `config.h` (a link to `wm/dwl/config.h`) and `wm/dwl/scionux.patch`: one line in `dwl.c` (`setuptheme`), XWayland in `config.mk`, and SceneFX for the rounded corners (dwl-patches' `scenefx`, ported to v0.9) |
 | `wm/` | Our changes to dwm and dwl, kept here because their folders are other people's repositories |
-| `lib/` | libscionux, what the C programs share: the theme, drawing helpers, the easing curves, the icon theme, pictures (JPEG, WebP and PNG, read by their first bytes), what's playing as the media daemon publishes it, the panels' controls (buttons, switch, text field, tooltip), and the X11 window, grab and monitor code. Linked into each statically |
+| `lib/` | libscionux, what the C programs share: the theme, drawing helpers, the easing curves, the icon theme, pictures (JPEG, WebP and PNG, read by their first bytes), what's playing as the media daemon publishes it, the panels' controls (buttons, switch, text field, tooltip), and both kinds of window: X11's (popups, grabs, monitors, the session's scale) and Wayland's (layer surfaces, panels, the session lock, input, the displays and their scale). Linked into each statically |
 | `bar/` | The top bar, in C, for both sessions (a layer surface under dwl, in place of dwlb); its layout and glyphs are in `bar/config.h` |
-| `dock/` | The dwm session's dock and app grid, in C; their sizes and pins are in `dock/config.h` |
+| `dock/` | The dock and the app grid, in C, for both sessions, and `sxn-dock-settings`, its settings panel; their sizes and pins are in `dock/config.h` |
 | `lock/` | The lock screen, in C, for both sessions (ext-session-lock under dwl); its sizes and text are in `lock/config.h` |
 | `menu/` | The menus and launcher of both sessions, in C, in place of dmenu and fuzzel; its sizes are in `menu/config.h` |
 | `notify/` | The notifications, in C, for both sessions, in place of dunst and mako; its sizes and timings are in `notify/config.h` |
 | `mission/` | Mission Control, in C, for both sessions; its sizes are in `mission/config.h` |
-| `picker/` | The dwm session's theme and background pickers, an image carousel in C; its sizes are in `picker/config.h` |
-| `polkit/` | The dwm session's password dialog for administrator actions, in C, in place of polkit-gnome's; its sizes and text are in `polkit/config.h` |
+| `picker/` | The theme and background pickers, an image carousel in C, for both sessions; its sizes are in `picker/config.h` |
+| `polkit/` | The password dialog for administrator actions, in C, for both sessions, in place of polkit-gnome's; its sizes and text are in `polkit/config.h` |
 | `osd/` | The on-screen display for volume and brightness, in C, for both sessions; its sizes and glyphs are in `osd/config.h` |
-| `intro/` | The animated welcome at a user's first login: the logo drawn, then a tour of the desktop (Xfce), or the keys to try and a tour of everything here (dwm); `sxn-intro tour [xfce]` plays one again |
+| `intro/` | The animated welcome at a user's first login: the logo drawn, then a tour of the desktop (Xfce), or the keys to try and a tour of everything here (dwm); `sxn-intro tour [xfce]` plays one again. The boot splash's opening is drawn by it too |
 | `tools/shots` | Takes the tour's pictures and the themes' previews: the real programs on invented data, in a headless session of their own |
 | `network/` | The bar's network panel, in C on NetworkManager (libnm); the bar's network button opens it through `sxn-panel network`. `sxn-network --demo` shows it with invented networks. Its sizes are in `network/config.h` |
 | `agents/` | The bar's agents panel, in C: each subscription's limits (several accounts per agent, with Use and Autoswitch), pay-as-you-go balances and spend, the week's tokens, the default agent, signing in (subscriptions through the browser, API keys saved in OpenCode), and starter tasks. `sxn-agent-usage` runs its usage collectors (`agents/collectors/`, MIT) into `~/.local/state/scionux/agents/usage/`; `accounts/account-state` is the account registry, behind `session/sxn-agent-account` |
@@ -28,8 +92,8 @@ A tiling session for Scionux on the MacBook, with its own hotkeys, themes and lo
 | `media/` | What's playing, a media service in C: `sxn-media daemon` follows the MPRIS players on the session bus, picks the active one and publishes it on the root for the bar, the audio panel and its card (album art, title, artist and album, previous, play and next, and the players to choose between). The media keys and the bar's now-playing button go through it, with the OSD; `sxn-media --demo` shows the card with invented players |
 | `elsewhen/` | The world clock, Elsewhen (by Jason Fried) in C: a row per city with its time, weather, the people there and its day lit from sunrise to sunset; drag a strip or press Left and Right to move every clock; "+ Add a city" searches the zones and Open-Meteo's places |
 | `calendar/` | The clock's panel, in C: today written out, the year's progress (and a life's, from a birth year), and the month with ISO week numbers; `sxn-calendar --today YYYY-MM-DD` pretends it's another day |
-| `dwlb/` | The dwl session's bar, built from source (cloned) |
-| `folio/` | Folio, a file manager, built from source (cloned); `session/sxn-files` runs it |
+| `dwlb/` | dwl's bar before `bar/` replaced it, built from source (cloned) and run only when `bar/` isn't built |
+| `folio/` | Folio, the file manager, built from source (cloned); `session/sxn-files` runs it |
 | `session/` | The session launchers and every `sxn-*` helper; the sessions put this folder on `PATH`. `sxn-dwm-*` belong to dwm, `sxn-dwl-*` to dwl, the rest serve both |
 | `tools/wl-test`, `tools/wl-pointer` | A headless dwl and a test pointer for it, to try a program on Wayland without a login |
 | `tools/hotkeys-pdf` | Draws `docs/hotkeys.pdf`, the keyboard map, from `dwm/config.h` (`tools/hotkeys-pdf dwl` for dwl's) |
@@ -37,117 +101,18 @@ A tiling session for Scionux on the MacBook, with its own hotkeys, themes and lo
 | `themes/`, `themed/` | Palettes as `colors.toml` files, and the templates rendered from them |
 | `models/catalog` | The local models that fit this machine |
 | `llama.cpp/`, `whisper.cpp/` | The local model runtimes, built from source (cloned) |
-| `upstream` | The repositories cloned into the folders above, each at a pinned commit; none of them is committed here |
+| `upstream`, `tools/fetch-upstream` | The repositories cloned into the folders above, each at a pinned commit, and the script that clones them; none of them is committed here |
 | `tools/baseline` | Measures the session's memory, idle CPU, battery draw and how fast windows open; results in `docs/benchmarks.md` |
+| `docs/` | The guide, the keyboard maps (`hotkeys.pdf`, `hotkeys-dwl.pdf`), the roadmap, the changelog and the benchmarks |
 | `site/`, `tools/reels` | The web site, on GitHub Pages (`saldevx.github.io/scionux`): one page, put together by `site/build` and published by `.github/workflows/pages.yml` on a push to `main`. Its films are `tools/reels`': the welcome's drawings frame by frame, and the real desktop on invented data in a headless dwl, as `tools/shots` takes its pictures |
 
-## Build
+## More
 
-```bash
-# The tools the session uses that aren't installed yet
-sudo pacman -S --needed dmenu i3lock xss-lock clipmenu xcolor slop
+- [The guide](docs/guide.md): the sessions part by part, the local AI, and making things with an agent
+- [The keys](docs/hotkeys.pdf), and [dwl's](docs/hotkeys-dwl.pdf)
+- [The roadmap](docs/ROADMAP.md), [the changelog](docs/CHANGELOG.md) and [the benchmarks](docs/benchmarks.md)
+- [`CLAUDE.md`](CLAUDE.md): the rules for changing the code, and why things are as they are
 
-# dwm and our programs. dwm is cloned first if it isn't here (tools/fetch-upstream)
-make
+## Licence
 
-# Optional, each cloned on first use:
-make folio   # Folio, the dwm session's file manager
-make dwl     # dwl and its bar, the Wayland session (needs tllist and scenefx)
-make ai      # the local model runtimes, several minutes each on the MacBook's four cores
-
-# The old dashboard, only if mission/ isn't built: your xfdashboard fork's
-# dwm branch, in a worktree beside the fork, installed apart from Xfce's build
-cd ~/dev/xfdashboard-dwm
-meson setup build --native-file ~/dev/xfdashboard-build-tools/native.ini \
-  --prefix="$HOME/.local/opt/xfdashboard-dwm" --buildtype=debugoptimized \
-  -Dc_link_args="-Wl,-rpath,$HOME/.local/opt/xfdashboard-dwm/lib"
-meson compile -C build && meson install -C build
-cd -
-
-# Add "Scionux DWM" and "Scionux DWL" to the login screen, once (and again if this folder moves)
-make install
-```
-
-## The dwm session
-
-Files is Folio, on `Super + Shift + F` and in the dock; Thunar stays Xfce's. Folio follows the theme through a link `sxn-theme` keeps pointing at the current theme, in the one place Folio reads it. It uses what's already on the system where it can: Alacritty (your own config, with the theme's colours laid over it), flameshot, feh, picom (your `~/.config/picom.conf`), gammastep and polkit-gnome. On top of those come clipmenu for clipboard history (shown in our own menu), xss-lock for locking (with i3lock behind our own lock screen, in case it isn't built), slop for picking a recording region and xcolor for picking colours.
-
-The top bar is in `bar/`: a small C program drawn with cairo and pango, in place of dwm's own bar, which dwm's `config.h` hides while keeping its space. On the left are the menu button, which opens the system menu (`session/sxn-dwm-menu`), and the workspaces (dwm's tags), 1 to 5 and any others with windows; the one in view shows the layout's glyph, and clicking it changes the layout. In the middle is the clock (the right button shows the date), with nightlight, silenced notifications and staying awake beside it while they're on, and left of those what's playing: the play or pause glyph and the title and artist, scrolling while it plays if they're longer than the space. A left click plays or pauses, the middle button skips, the wheel goes back or on, and the right button opens a card with the album art, the controls and, with several players, which one to follow. On the right are the tray, tucked behind a chevron until the pointer comes to it, then Bluetooth, audio, network and battery. `session/sxn-bar-status` feeds it, listening to PipeWire, NetworkManager, BlueZ and UPower rather than polling. Clicks go to `session/sxn-bar-action`: the left button opens a panel, the right one mutes, turns Bluetooth off and on or shows the battery's percentage, and the wheel over audio changes the volume (with the OSD; the right button over audio mutes the speakers and the microphone together). A right click on an empty part of the bar opens Bar Settings (`bar/sxn-bar-settings`): the style, Auto (the default), Glass, Solid or Minimal; the corners, Square (the default) or Round; the text, Auto, Light or Dark; and Glass's opacity. Auto keeps the bar readable whatever the wallpaper: each time the wallpaper changes it reads the strip behind the bar and keeps the wallpaper showing with the theme's text if that reads well there, else turns the text dark, else adds the least backdrop that makes it readable (4.5:1 against the lightest and darkest parts of the strip). The choices are kept in `style`, `corners`, `text` and `opacity` in `~/.config/scionux/bar/` and apply at once. The bar draws its own corners: picom's config leaves it out of its rounding (`"class_g = 'sxn-bar'"` in `rounded-corners-exclude`).
-
-The lock screen is in `lock/`: a small C program like the bar, drawn with cairo and pango. It shows the wallpaper blurred and, in the middle of each screen, one field that says "Enter Password". Each key typed adds a dot; Enter checks the password through PAM (`system-auth`), and the field says "Checking…" meanwhile. A wrong password shakes the field and turns it red with "Authentication failed (n)", and whatever PAM says goes beneath it: after 3 wrong passwords in a row `pam_faillock` refuses even the right one for 10 minutes, and says so there. Escape or `Ctrl + U` clears the field. It locks after 5 idle minutes (not while something plays: `session/sxn-dwm-idle` turns the idle timer off while a sound stream or an MPRIS player is playing, so a film watched without touching anything doesn't lock), before sleep and on Lock in the power menu: xss-lock runs `session/sxn-dwm-lock`, which starts `lock/sxn-lock` with the wallpaper and lets sleep go ahead once the screen is locked. Before it locks it closes whatever holds the keyboard (a menu, a panel, the app grid), since a lock can't start over them. It is up in under a second; the blurred wallpaper is cached in `~/.cache/scionux`, made at login and whenever you pick a wallpaper. If the lock is missing or dies, i3lock takes over in the theme's colour.
-
-The menus are in `menu/`: a card in the middle of the screen, dimmed behind, with a search line that shows the prompt and the options under it. Typing narrows them (a word at the start of a label comes first), the arrows, Page Up and Down, Home and End move, Enter picks and Escape or a click outside cancels; Tab copies the option into the search line and Shift + Enter takes what's typed. It reads options on stdin and prints the pick, as dmenu does, so every menu goes through it: `sxn-ui menu` and `ask` (power, theme, background, toggles, capture, the agent, the dock's right-click menus), the launcher on `Super + Space` (`sxn-ui run`, the commands on your `PATH`) and clipboard history (clipmenu, with `CM_LAUNCHER=sxn-menu`). An option may carry a glyph and a line of subtext, written `glyph<TAB>label<TAB>subtext`.
-
-Notifications are in `notify/`, in place of dunst: cards hanging from the top-right corner under the bar, with the sender's picture or its app's icon (or its first letter), a bold title and two lines of body. Cards from one app stack into a deck, the newest in front and two more peeking out beneath; the pointer over a deck opens it, shows each card's full text and holds every card on screen while it's there. A click runs the card's default action or brings its app's window up, a right click dismisses it, and its actions are buttons along its bottom edge. Low urgency stays 5 seconds and normal 8 (up to 30 if the sender asks); critical stays until dismissed. `Super + comma` clicks the newest, `Super + Alt + comma` dismisses it, `Super + Shift + comma` dismisses them all and `Super + Shift + Alt + comma` brings back the last six closed in the past day, for 20 seconds (or "No recent notifications" if there are none). `Super + Ctrl + comma` works the cards from the keyboard: the newest is selected and tinted, with its buttons numbered; Down, j or Tab and Up, k or Shift + Tab move through them, Enter clicks, Delete or Backspace dismisses, 1 to 9 press its buttons, and Escape, or ten seconds without a key, lets go. A card five minutes old says how long ago it came (`7m`, then the time, `yesterday`, then the day), where the close mark shows on hover. Silenced (`Super + Ctrl + Alt + comma`, the bar shows it), or with a fullscreen window in view, only critical ones show; the rest go to the history. `sxn-notify daemon` serves `org.freedesktop.Notifications`, and the other `sxn-notify` commands talk to it over D-Bus. If it isn't built, the session starts dunst as before.
-
-The theme and background pickers are the image picker, in `picker/`: a carousel over the desktop, the image picked large in the middle and the others as slanted, dimmed slices either side. Left and Right (or Tab, or the wheel) move through them, as does moving the pointer across them; Enter or a click picks, Escape or a click away cancels. The theme picker (`Super + Shift + Ctrl + Space`, or Appearance › Theme) shows each theme's `preview.png` with its name underneath, and typing narrows it; the background picker (`Super + Ctrl + Space`, or Appearance › Background) shows the current theme's own wallpapers (its `backgrounds/`) first, then those in `/usr/share/backgrounds/scionux` and `~/Pictures/Wallpapers`. Images are decoded once, on a thread of their own, and kept in `~/.cache/scionux/picker/`; the session makes them at login, at low priority, so the pickers open at once.
-
-Web apps: Install › Web App in the system menu asks for a name and an address and makes the site an app of its own, opened in a browser window without tabs or an address bar, in the app grid and the dock like any other (`session/sxn-webapp`). It takes the site's own icon, or asks for one when there's none. The window is the default browser's (Brave) in your own profile, so the site is signed in as it is in the browser. Remove › Web App takes one away; `sxn-webapp install <name> <url> [icon]`, `remove`, `list` and `launch <url>` do the same from a terminal. Each is `~/.local/share/applications/sxn-webapp-<name>.desktop`, so Xfce's menu has them too.
-
-The emoji picker is on `Super + Ctrl + E` and under Trigger in the system menu: `sxn-menu --grid` over an emoji list (`menu/emojis.tsv`), a grid you search by name. The emoji picked is pasted into the window you were in (through both selections and Shift + Insert); the clipboard is put back after, and clipboard history doesn't record it.
-
-The password dialog for administrator actions (pkexec, mounting, package tools) is in `polkit/`, in place of polkit-gnome's window: a card in the middle of the screen over a dimmed scrim, a padlock and one password field, with what's being asked for in a pill above it (for pkexec, "Authorize running command" and the command). A wrong password shakes the card and says "Wrong", and it asks again; PAM's own messages, such as faillock's, show in the pill. Escape cancels, as does the Cancel pill that appears once the pointer moves. `sxn-polkit` is the session's polkit agent; if it isn't built, the session starts polkit-gnome as before.
-
-The on-screen display is in `osd/`: a card near the bottom of the screen with a glyph, a bar and the percentage, or a glyph and a message, gone after a moment. The volume, mute, microphone, screen and keyboard-light keys show it: dwm runs `session/sxn-volume`, `sxn-mic-mute` and `sxn-brightness`, which change the level and then call `sxn-osd -i <icon> -p <percent>` (or `-m <message>`). Changing the volume unmutes it and keeps it between 0 and 100%. `sxn-osd daemon`, started with the session, draws the card; it sleeps until a request lands on the root window's `_SXN_OSD` property, takes no clicks, and reads the theme's colours each time it shows. In the dwl session it's the same program on Wayland: the card is a layer surface, the request a file in `$XDG_RUNTIME_DIR/sxn-<display>/`, and dwl's level keys run the same scripts.
-
-The panels are C programs on the shared library; each has its own folder. Audio (`audio/sxn-audio`) has a switch muting everything, the output and microphone levels (the microphone's with a live meter), the devices to use and a level for each app playing, up to 150%, each app named as its media player names itself (Spotify's stream is only "audio-src") and the one the bar follows in bold; behind a speaker tuning or EasyEffects the output level is the speakers', as the volume keys' are; j/k walk the rows, h/l move the slider the cursor is on, m mutes, and a right click on a slider mutes it. Network (`network/sxn-network`) has Wi-Fi on and off and the networks in reach, asking for a password in the panel. Bluetooth (`bluetooth/sxn-bluetooth`) has power, the devices connected with their battery, the paired ones and, while it's open, the ones in reach (several with one name folded into a group), to connect, pair, disconnect or forget; a connected headset becomes the default output. Power (`power/sxn-power`) has the charge, the time left or to full and the draw, the battery's size, health and cycles, the last 24 hours as a column an hour with the screen-on time and what was used, and TLP's three modes (power-saver, balanced, performance; switching asks for your password, since TLP runs as root). Lock, suspend and the rest are under System in the system menu (`Super + Escape`). Display (`display/sxn-display`, the screen button beside the battery, or `Super + Ctrl + D`) has the screen's brightness, the text size, the scale (a display you plug in has its resolution instead), the refresh rate, and with another display connected, mirror or extend and a map of the displays to drag into place; right-click one, or press r, to rotate it. The scale is how things get bigger, at the screen's full sharpness. X11 has one for every display; Scionux's own programs and dwm change at once, other programs the next time they start (GTK's scale their text but not their icons). The text size and the scale together set `Xft.dpi`, which GTK, Qt, Chromium, Electron and Alacritty read when they start. The wheel over the display button changes the brightness. The globe first on the right, or the clock's middle button, opens the world clock (`elsewhen/sxn-elsewhen`, Elsewhen): a row per city with its time and offset (a click on either switches 12 and 24 hours, or offsets from here and from UTC), the weather (a click switches °C and °F), the date or, while you hover, how people there greet each other at that hour, and the city's day as a strip lit from its sunrise to its sunset with the sun or tonight's moon at now. Drag along a strip, or press Left and Right, to see every clock at another time; drag a row to reorder it, × to remove it, the person button (or p) to say who's there (names, or @handles for their GitHub faces); click a row, or walk them with j/k, to turn the little globe there. "+ Add a city" (or a) searches the time zones and, from three letters, Open-Meteo's places; the caption, or w, asks where you are, and a place in another time zone moves the machine's clock there (it asks for your password). Settings are in `~/.config/scionux/elsewhen.json`; the weather and places found are cached in `~/.cache/scionux/elsewhen/`. The big globe view isn't here yet. The clock opens a calendar (`calendar/sxn-calendar`): today, the year's progress, and the month with week numbers; h/l or the wheel step a month, j/k a year, t comes back to today, w or a click on W starts weeks on Sunday or Monday, and a double click on the year asks for a birth year to add a life's progress (a double click on that line takes it away). A panel drops from the bar under its button, takes the keyboard while open, and goes away on Escape or a click elsewhere; `sxn-panel <name>` opens one from anywhere. In the dwl session the panels are the same programs. There the display panel has a scale for each display in place of the text size: on a 2880x1800 Retina panel 2× looks like 1440x900, 1.5× like 1920x1200 and 1× is every pixel, always drawn at the panel's own resolution, so nothing gets blurry; mirroring isn't there, since dwl has none.
-
-The app grid is part of the dock: every app on one card in the middle of the screen, opened by F4 (the MacBook's app grid key, without Fn), the dock's apps button or `Super + Alt + Space` (again to close it; `sxn-dock apps` does the same). Type to narrow it (the ranking: the name's start first, then the id, the description and keywords, and initials), arrows to move, Enter to open; Backspace, Ctrl + Backspace and Ctrl + U edit the search, and Escape clears it, then closes. The app in focus shows its package's version. The right button opens it, or keeps it in the dock or takes it out; dragging an app down onto the dock keeps it there, in the gap the dock opens for it. It follows apps being installed and removed while open. Apps with `Terminal=true` open in a Scionux terminal. It lists what app menus would (no `NoDisplay`, `OnlyShowIn`/`NotShowIn` for this session, `TryExec` found) and draws icons from your icon theme at full colour.
-
-The dock is in `dock/`: a small C program like dwm's bar, drawn with cairo, in both sessions. Mission Control comes first, then the apps button, then your pinned apps and anything else that's running, on a see-through shelf that floats just off the bottom edge (picom blurs behind it). It stays out on an empty tag; once the tag has a window it slides away until the pointer reaches the bottom edge, and a fullscreen window hides it. Clicking an app brings its window forward, again for the next one, or opens it; Terminal and Agent always open another. Dragging an app along the dock moves it there and keeps it in the dock in that place. The middle button opens another window; the right button keeps an app in the dock, takes it out or quits it, and its menu ends with Dock Settings… (the only row on the dock's own buttons), which opens the settings panel (`dock/sxn-dock-settings`): which edge it sits on (left, bottom or right), how large its icons are (24 to 64 px; it draws them smaller when that many wouldn't fit along the edge), when it shows, and its style: the shelf Glass (see-through), Solid or Minimal (icons only), and the icons as silhouettes in the theme's text colour or in the icon theme's full colour. Pins are kept in `~/.config/scionux/dock/pins`, one desktop file a line (the dock writes its defaults there the first time it runs), and the settings in `position`, `size`, `visibility`, `style` and `icons` beside it; it picks up edits to any of them at once. `session/sxn-dwm-dock` writes hidden desktop files for the Scionux apps into `~/.local/share/applications/` and starts it. It takes its colours from the theme and its icons from your GTK icon theme, picked from the theme's small set (Gruvbox's silhouettes) and drawn in the theme's text colour; `iconlookup` and `tinticons` in `dock/config.h` change that.
-
-Each workspace has its own layout, picked with `Super + L` (with Alt, back) or the bar's glyph: dwindle (where every workspace starts), dwm's main and stack, monocle, zones, scrolling and floating. Scrolling (`[S]`, a carousel on the bar) stands windows in columns on a strip that runs past the screen's edges, like a roll of film, and the screen slides along it instead of squeezing every window into view. A new window opens in a column of its own right of the one you're in, half the screen wide; when focus moves (the arrows, a click, the dock, a window opening or closing) the strip glides just far enough to show that column whole, and while everything fits it sits in the middle. The pointer focuses a column at the edge without moving anything; a click brings it in. `Super + Left / Right` go a column, `Up / Down` a window in it, `Home / End` (fn and the arrows) to the ends; with Shift they move the column or the window. `Super + [` and `]` take a window into the column beside it, or out of a shared one into its own. `Super + R` steps a column's width through a third, a half and two thirds (Alt goes back), `Super + Alt + F` fills the screen with it and gives it back, `Super + minus / equal` narrow and widen it; a drag in the gap right of a column, or `Super` and a right drag on a window, sets its width. `Super + Shift` and the wheel, or `Super` and a sideways scroll, step along the columns. A window keeps its place while it floats or goes full screen. The dwl session has the same layout and keys, with one difference that goes for every layout there: a monitor keeps one layout for all its workspaces, where dwm remembers one a workspace. The tour has a chapter on it (`sxn-intro tour 2`).
-
-Tiled windows are rearranged from the keys or with the pointer, the same in both sessions. `Super + Shift` and an arrow trades the window's place with the one on that side (in zones, an empty zone there takes it); `Super + J` trades it with the main one. Or hold `Super` and drag a window: a mark in the accent shows the place it would take, and letting go puts it there. Dropped on another window the two trade places, dropped on an empty zone it moves there, and dropped on its own place nothing changes. In the scrolling layout it goes beside the window under the pointer: the left or right quarter makes it a column of its own on that side, the upper or lower half puts it above or below in that column, and held at the screen's left or right edge the strip slides on. On another monitor it joins the windows there. To take a window out of the layout instead, drag it with `Super + Alt`, or press `Super + T`; a floating window moves with `Super` and a drag, as before.
-
-Mission Control is our own, in `mission/`: F3 (the MacBook's Mission Control key, without Fn), the dock's first button or a four-finger swipe up opens it, and again (or Escape) closes it. The windows on the workspace in view fly from where they are to places side by side, live and rounded as on screen, over the wallpaper blurred and dimmed in the theme's background; the bar stays in view. The workspaces run along the top as small live pictures, the same ones the bar shows. As in macOS, "+" adds a workspace (Mission Control stays open), and the last one added has a ✕ on hover that removes it, its windows going to the one before; the first five always stay. dwm has nine; the bar, Mission Control and the trackpad swipes all show and step through the ones you have (any other workspace with windows shows too), and the number is kept for the next login; minimized windows wait, dimmed, along the bottom. Hovering a window rings it in the accent and shows its title and a close button. Resting the pointer on a workspace shows its windows there in place of these, to click, drag or close; your desktop stays as it is until you pick something, and Escape takes you back to it. A click on a window goes to it, on a workspace goes there, on nothing to the workspace shown. Dragging a workspace along the top gives it another place, its windows, layout, strip and zones with it, and the ones between move up; dragging a window onto a workspace moves it there, and onto another window trades their places (the other is marked in the accent while you hold it there; floating windows and monocle's have no places to trade); the middle button closes a window. The arrows (or h j k l) and Tab move, Shift and an arrow trades the selected window's place with the one that way, Enter goes, 1 to 9 go to a workspace, Ctrl and Left or Right show the workspace beside (with Shift too, they move the one shown), Delete closes the window selected. It starts when it's asked for and ends when it closes, and uses no CPU while open and still: the pictures are the windows' own, redrawn only when they change. dwm's stacked windows are thin strips beside the master, so small windows are shown larger than their share, up to three times.
-
-If `mission/` isn't built, `session/sxn-dashboard` falls back to your xfdashboard fork with its focus theme, as in Xfce: F3 (the MacBook's Mission Control key, without Fn), the dock's first button (drawn like that key) or a four-finger swipe up opens it, and again closes it. It fills the screen below the bar, which stays in view, and the dock comes up over it from the bottom edge as usual. It shows the windows of the tag in view, the nine tags along its top edge with their windows, and search. `session/sxn-dashboard` starts it hidden at login and toggles it over D-Bus. The session runs the fork's `dwm` branch (worktree `~/dev/xfdashboard-dwm`, installed to `~/.local/opt/xfdashboard-dwm`): dwm parks windows on hidden tags off the screen, so the branch draws them where dwm last laid them out, which dwm publishes as `_SXN_CLIENT_GEOMETRY`. Xfce keeps its own build and settings are shared (the `xfdashboard` xfconf channel). For it, dwm's `config.h` also handles minimize, sticky windows, moving a window to a tag and closing on request, which dwm leaves out.
-
-The trackpad gestures are in `session/gestures.conf`, run by libinput-gestures through `session/sxn-dwm-gestures` (Xfce keeps `~/.config/libinput-gestures.conf`):
-
-| Fingers | Left / right | Up | Down |
-|---|---|---|---|
-| 3 | previous / next workspace | the console (Super + `` ` ``) | the system menu |
-| 4 | take the window to the previous / next workspace | Mission Control | |
-
-Pinching zooms out and in. `session/sxn-dwm-workspace view|carry next|prev` does the workspace moves.
-
-In the dwm session the built-in screen runs at its own resolution and everything is drawn larger instead, by the scale the display panel picks (`session/sxn-dwm-scale`, kept in `~/.local/state/scionux/scale`). The first login works it out: the one nearest the resolution picked before there was a scale, else from how dense the screen is (1.5× on a 15-inch Retina). What else the panel changes (each display's mode, rate, rotation and place) is kept in `~/.local/state/scionux/displays` and put back at login, and the text size in `~/.local/state/scionux/text-size`. In the dwl session it runs at its own resolution at the same scale, which dwl starts the built-in screen at and its panel keeps in the same file, and the same text size, so the bar, dock and panels are the size they are in dwm; dwl draws the wallpaper itself from a copy made ahead at each display's size (`sxn-display --wallpaper`, in `~/.cache/scionux/wallpaper`), so it's there from the first frame. What else is picked there is kept in `~/.local/state/scionux/displays-wayland` for each set of displays it was picked with (the laptop alone, the laptop and the monitor at work), and put back at login and whenever one is plugged in or out. Xfce can do the same (`session/sxn-dwm-scale xfce on`, `off` to undo): the built-in screen at its own mode in Xfce's display profile, so its login doesn't switch modes either, and everything as large on the glass as it was at the mode Xfce ran at before, each part sized where it takes its size from (GTK's whole window scale with its text and Xfce's own sizes made smaller for it, a resized copy of the window borders' theme, rofi through `session/sxn-xfce-rofi`, Mission Control through a copy of its theme). `tools/xfce-look` draws the old look and the new one side by side in X servers nobody sees. The session's log is `~/.local/state/scionux/dwm.log`.
-
-## Local AI
-
-| Do this | To |
-| --- | --- |
-| `sxn-models use qwen3.5-4b` | Download the recommended text model and start it |
-| `sxn-models get whisper-base.en` | Download the dictation model |
-| `sxn-models status` / `stop` | See or stop the running model |
-| `Super + Ctrl + Alt + A` | Ask the local model; selected text goes along with the question |
-| `Alt + Space` | Dictate: press to start, again to type what you said |
-| `Super + Shift + Ctrl + A` | Open your coding agent, in its sandbox (`sxn-agent pick` chooses it) |
-| ``Super + ` `` | Drop the agent console down, and put it away |
-| `Super + Ctrl + Print` | Copy the text in a screen region (OCR) |
-
-The text model serves an OpenAI-compatible API on `http://127.0.0.1:11435/v1`, listening on this machine only. The model is the name from `sxn-models list` and the key is in `~/.config/scionux/models/key`, so any agent that takes a custom OpenAI provider can use it.
-
-## Making things with an agent
-
-The coding agents know how this desktop is made. `agents/skills/` holds Scionux's agent skills, which the session links at login into the folders Claude Code, Codex, Pi, Gemini and Hermes read skills from (`sxn-agent skills`; a skill of your own by the same name wins): `scionux` for changing the session (keys, the bar, themes, apps), `scionux-make-theme`, `scionux-make-bar-plugin`, `scionux-make-app`, `scionux-make-game` and `scionux-diagnose-crash`. The agents panel's Make Something Cool tiles start your default agent on one (`sxn-agent make theme|bar|app|game`).
-
-| What | Where it goes | How it shows |
-| --- | --- | --- |
-| a theme | `~/.config/scionux/themes/<name>/` | the theme picker, `sxn-theme set <name>` |
-| a bar plugin | `~/.config/scionux/bar/plugins/<name>/` | on the bar, left of its own icons, after `sxn-dwm-bar reload` |
-| an app | `~/Work/<name>`, a C program on `lib/` from a scaffold | the app grid, after `make install` |
-| a game | `~/Games/<name>/index.html`, three.js | the app grid and `sxn-game`, in a window of its own |
-| a program to run all session | an executable (or a link to one) in `~/.config/scionux/autostart/` | started at login, stopped at logout |
-
-A bar plugin is a folder with an executable `status`, which runs all session and prints `glyph<TAB>label[<TAB>urgent]` each time what it shows changes, and an optional `click`, run with the button. Games open in Chromium's app mode with a profile of their own, so best scores stay, in the current theme; Q or Escape closes them.
-
-Agents started from the desktop (the hotkey, the console, the agents panel's terminal buttons) run in a sandbox, `sxn-agent sandbox` (bubblewrap): the folder they start in is writable, the rest of your home is out of sight, `~/.ssh` included, and their home is one of their own, `~/.local/share/scionux/agent-home`, so they sign in there once. They have no display, session bus or ssh agent. An agent you type in a terminal runs outside, and so do the Make Something Cool starters, whose work is changing your desktop. `sxn-agent run --host` starts one outside; a line `off` in `~/.config/scionux/agent-sandbox` turns the sandbox off, and `ro <path>` or `rw <path>` lines there let more in.
-
-Agents look at what they make before saying it's done, without changing your desktop: `sxn-agent look theme|bar|app|page` draws a theme as a desktop, runs a bar plugin and draws it on a strip of bar, has an app from the scaffold draw itself offscreen, or renders a page or game in headless Chromium, and each lists what's wrong. `sxn-agent instructions` links one `~/.agents/AGENTS.md` into every agent's global instructions (it moves files you wrote there, so it only runs when you ask).
-
-## Credits
-
-Some palettes, data and code here come from other MIT-licensed projects; `LICENSE` and `themes/NOTICE` say which and carry their notices.
+Scionux is free software under the MIT licence. Some palettes, data and code come from other MIT-licensed projects; [`LICENSE`](LICENSE) and [`themes/NOTICE`](themes/NOTICE) say which and carry their notices. dwm, dwl, dwlb, Folio, llama.cpp and whisper.cpp are cloned, not copied here, and keep their own licences.

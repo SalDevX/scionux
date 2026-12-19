@@ -26,15 +26,16 @@ first on `PATH`, so:
 
 ```bash
 scionux=$(dirname "$(dirname "$(realpath "$(command -v sxn-theme)")")")
-cat "$scionux/README.md"     # the map: every program, key and file, and how to build
+cat "$scionux/README.md"     # the map: every program and folder, and how to build
+cat "$scionux/docs/guide.md"  # every part of the sessions: its keys, files and settings
 cat "$scionux/CLAUDE.md"     # the rules for changing it, and why things are as they are
 ```
 
-Read `README.md` before changing anything, and `CLAUDE.md` before changing code
-in the folder: it is a git repository with rules of its own (dwm's `dwm.c` stays
-upstream's, long-running code waits on events and never polls, scripts are bash
-with `[[ ]]`, nothing personal goes in the repository). Commit only when the user
-asks.
+Read `README.md` and `docs/guide.md` before changing anything, and `CLAUDE.md`
+before changing code in the folder: it is a git repository with rules of its own
+(dwm's `dwm.c` stays upstream's, long-running code waits on events and never
+polls, scripts are bash with `[[ ]]`, nothing personal goes in the repository).
+Commit only when the user asks.
 
 ## Topic guides
 
