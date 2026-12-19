@@ -7,7 +7,7 @@
 #                                 1280x800 desktop tools/shots' pictures show),
 #                                 with a home, a runtime folder and a bus of
 #                                 its own, filmed by wf-recorder: scrolling,
-#                                 mission, grid, themes, notify, panels; and
+#                                 mission, grid, dock, themes, notify, panels; and
 #                                 the editions' pictures, edition-dwl and
 #                                 edition-dwm (X in Xephyr there, unseen)
 #   tools/reels                   both
@@ -195,9 +195,20 @@ narrower() { wtype -M logo -M alt -k r -m alt -m logo; }   # the column's width 
 # The bar and the dock over the wallpaper, as at a login.
 desk() {
   "$root/bar/sxn-bar" >"$work/bar.log" 2>&1 &
-  sxn-dock >"$work/dock.log" 2>&1 &
+  # no system bus: Folio opened from it would list this machine's drives
+  DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent sxn-dock >"$work/dock.log" 2>&1 &
   sleep 3
 }
+# The pointer along a line in steps, n of them, each written straight to
+# wl-pointer (ptr waits a tenth of a second after each): x0 y0 x1 y1 n
+glide() {
+  local i
+  for (( i = 1; i <= $5; i++ )); do
+    printf 'move %d %d\n' $(( $1 + ($3 - $1) * i / $5 )) $(( ($2 + ($4 - $2) * i / $5) * 720 / 800 )) >&7
+    sleep 0.035
+  done
+}
+clickat() { ptr click "$1" "$(( $2 * 720 / 800 ))" ${3:-}; }   # x y [button: 3 is the right]
 notifyd() { "$root/notify/sxn-notify" daemon >"$work/notify.log" 2>&1 & sleep 0.8; }
 
 rec() { # name: films the output until cut
@@ -325,6 +336,38 @@ notify() {
   at 1100 70; sleep 0.2; at 1110 62; sleep 2.6     # over Calendar's deck: it opens
   at 1279 500; sleep 0.2; at 1279 520; sleep 1.6
   cut_ 30
+  down
+}
+
+# The dock: its icons growing under the pointer, Files opened from it,
+# sliding away for the window and back at the edge, then its settings from
+# a right click: colour icons, the right edge, larger.
+dock() {
+  up; desk
+  rec dock
+  sleep 0.8
+  glide 1279 400 820 772 16; sleep 0.2
+  glide 820 772 470 772 30; sleep 0.2          # along it, each icon growing in turn
+  glide 470 772 591 772 10; sleep 0.4
+  clickat 591 772; sleep 2.6                   # Files: the dock slides away for it
+  glide 591 772 80 182 16; sleep 0.3
+  clickat 80 182; sleep 1.6                    # its Pictures
+  glide 80 182 620 799 18; sleep 1.2           # the edge: the dock slides back out
+  glide 620 799 543 772 6; sleep 0.3
+  clickat 543 772 3; sleep 1.0                 # a right click: Dock Settings…
+  key -k Return; sleep 1.4
+  glide 543 772 717 567 14; sleep 0.3
+  clickat 717 567; sleep 1.2                   # colour icons
+  glide 717 567 744 256 14; sleep 0.3
+  clickat 744 256; sleep 1.4                   # the right edge
+  glide 744 256 581 325 10; sleep 0.3          # the size, from 36
+  ptr press 581 "$(( 325 * 720 / 800 ))"
+  glide 581 325 735 325 18
+  ptr release 735 "$(( 325 * 720 / 800 ))"; sleep 1.2
+  key -k Escape; sleep 1.0
+  glide 735 325 1279 420 18; sleep 1.6         # out again at its new edge
+  POSTER=20.5 cut_ 60                          # the poster: the settings, the dock at the right
+  rm -f "$HOME/.config/scionux/dock/"{position,size,style,icons,visibility}
   down
 }
 
@@ -530,10 +573,10 @@ if [[ ${1:-} == --inside ]]; then
   mkdir -p "$HOME/.local/state/omarchy/current"; ln -sfn "$root/themes/scionux" "$HOME/.local/state/omarchy/current/theme"
   pictures; agents
   printf '[Default Applications]\nimage/jpeg=mpv.desktop\nimage/png=mpv.desktop\n' >"$HOME/.config/mimeapps.list"
-  [[ $# -gt 0 ]] || set -- scrolling mission grid themes notify panels edition-dwl edition-dwm
+  [[ $# -gt 0 ]] || set -- scrolling mission grid dock themes notify panels edition-dwl edition-dwm
   for scene in "$@"; do
     case $scene in
-      scrolling | mission | grid | themes | notify | panels | edition-dwl | edition-dwm) "$scene" ;;
+      scrolling | mission | grid | dock | themes | notify | panels | edition-dwl | edition-dwm) "$scene" ;;
       *) echo "reels: no scene $scene" >&2 ;;
     esac
   done
