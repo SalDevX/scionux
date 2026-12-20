@@ -9,3 +9,4 @@ static const int tooltipms   = 400;  /* hover before a tooltip shows */
 
 /* the month grid */
 static const int cellw = 52, cellh = 34, cellgap = 2, rowgap = 3, weekw = 32, gutter = 14;
+static const double moonmark = 3.5; /* the radius of a phase's moon in a day's corner */

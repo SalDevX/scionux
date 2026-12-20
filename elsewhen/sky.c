@@ -1,6 +1,7 @@
 /* Elsewhen's sky: where
- * the sun is overhead, a place's sunrise and sunset on its own day, the
- * moon's phase, and an orthographic globe clipped to its disc. */
+ * the sun is overhead, a place's sunrise and sunset on its own day, and an
+ * orthographic globe clipped to its disc. The moon is the library's
+ * (lib/moon.c), which the calendar draws too. */
 #include <json-glib/json-glib.h>
 #include <math.h>
 #include <string.h>
@@ -121,30 +122,6 @@ litat(const SunTimes *s, double minutes)
 		if (minutes >= s->rise + shift && minutes < s->set + shift)
 			return 1;
 	return 0;
-}
-
-/* The mean synodic month against a known new moon: 0 new, 0.25 first quarter,
- * 0.5 full, 0.75 last quarter. */
-double
-moonphase(gint64 ms)
-{
-	double jd = ms / 86400000.0 + 2440587.5, p = fmod((jd - 2451550.1) / 29.530588853, 1);
-
-	return p < 0 ? p + 1 : p;
-}
-
-/* The lit part on a disc of radius r: the limb, then the terminator back. */
-int
-moonlit(double phase, double r, int steps, Pt *out)
-{
-	double squash = cos(2 * M_PI * phase), side = phase > 0.5 ? -1 : 1;
-	int i, n = 0;
-
-	for (i = 0; i <= steps; i++)
-		out[n++] = (Pt){ side * r * sin(M_PI * i / steps), -r * cos(M_PI * i / steps) };
-	for (i = steps; i >= 0; i--)
-		out[n++] = (Pt){ side * r * squash * sin(M_PI * i / steps), -r * cos(M_PI * i / steps) };
-	return n;
 }
 
 /* Orthographic projection onto a disc of radius r seen from over the equator

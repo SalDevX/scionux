@@ -83,7 +83,7 @@ void formattemp(double c, char units, char *out, size_t size);
 void greeting(const char *zone, int hour, const char **text, const char **roman);
 char *placequery(const char *text);
 
-/* sky.c: the sun, the moon and the globe */
+/* sky.c: the sun and the globe (the moon is lib/moon.c's) */
 typedef struct { double x, y; } Pt;
 typedef struct {
 	int kind;                /* SUN_NORMAL, SUN_MIDNIGHT (never sets), SUN_POLAR (never rises) */
@@ -95,8 +95,6 @@ gint64 localmidnight(gint64 ms, int offset);
 void suntimes(double lat, double lon, gint64 ms, int offset, SunTimes *s);
 int litspans(const SunTimes *s, double spans[][2]);
 int litat(const SunTimes *s, double minutes);
-double moonphase(gint64 ms);
-int moonlit(double phase, double r, int steps, Pt *out);
 int project(double lat, double lon, double spin, double r, Pt *p);
 int visiblesegment(const double (*pts)[2], int n, double spin, double r, Pt *out, int *runs, int maxruns);
 int clipring(const double *ring, int n, double spin, double r, Pt *out, int max);

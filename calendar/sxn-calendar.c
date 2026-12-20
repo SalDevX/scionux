@@ -8,8 +8,10 @@
  * Escape or a click outside closes it.
  *
  * Today written out large, the year's progress (and a life's, once a birth
- * year is set: double-click the year), and the month as a grid with ISO week
- * numbers, today ringed. h/l or [ ] step a month, j/k or { } a year, the
+ * year is set: double-click the year), the moon (its phase, how much of it
+ * is lit and the next of its four phases), and the month as a grid with ISO
+ * week numbers, today ringed and the days of the moon's phases marked with
+ * it (lib/moon.c: their true times, to a minute; a tooltip gives the time). h/l or [ ] step a month, j/k or { } a year, the
  * wheel a month; t, Enter or a click on the date come back to today; w or a
  * click on W starts weeks on the other day. Settings are kept in
  * ~/.config/scionux/calendar. */
@@ -69,15 +71,15 @@ static char born[8], liveto[8];
 static Time lastclick;
 
 /* what can be pointed at */
-enum { H_HERO, H_WEEKSTART, H_PREV, H_NEXT, H_YEAR, H_LIFE, H_GRID, H_BORN, H_LIVETO };
+enum { H_HERO, H_WEEKSTART, H_PREV, H_NEXT, H_YEAR, H_LIFE, H_MOON, H_GRID, H_MOONDAY, H_BORN, H_LIVETO };
 typedef struct {
 	DvRect r;
 	int kind;
 	const char *tip;
 } Hit;
-static Hit hits[16];
+static Hit hits[24];
 static int nhits;
-static char weektip[64];
+static char weektip[64], moontip[96], daytips[8][48];
 static int tiphit = -1;
 static guint tipid;
 
@@ -190,6 +192,44 @@ upper(char *s)
 
 	strcpy(s, u);
 	g_free(u);
+}
+
+/* ------------------------------------------------------------------- moon */
+
+static const char *quarternames[] = { "New moon", "First quarter", "Full moon", "Last quarter" };
+static const char *nextnames[] = { "new moon", "first quarter", "full moon", "last quarter" };
+static const char *between[] = { "Waxing crescent", "Waxing gibbous", "Waning gibbous", "Waning crescent" };
+
+/* The moment the moon is shown for: now, or noon of --today's day. */
+static long long
+momentms(void)
+{
+	struct tm tm = { .tm_year = tyear - 1900, .tm_mon = tmonth, .tm_mday = tday, .tm_hour = 12, .tm_isdst = -1 };
+
+	if (!fixedtoday)
+		return g_get_real_time() / 1000;
+	return (long long)mktime(&tm) * 1000;
+}
+
+/* The day an instant falls on here, as daynum counts. */
+static long
+localday(long long ms)
+{
+	time_t t = ms / 1000;
+	struct tm tm;
+
+	localtime_r(&t, &tm);
+	return daynum(tm.tm_year + 1900, tm.tm_mon, tm.tm_mday);
+}
+
+static void
+clockstr(char *out, size_t size, long long ms)
+{
+	time_t t = ms / 1000;
+	struct tm tm;
+
+	localtime_r(&t, &tm);
+	strftime(out, size, "%H:%M", &tm);
 }
 
 /* -------------------------------------------------------------- settings */
@@ -405,13 +445,95 @@ lifeblock(cairo_t *cr, double y, int draw)
 	return h;
 }
 
+/* The moon now: its picture, the phase it's in (or the one it reaches
+ * today) and the next, and how much of it is lit, where the years' rows
+ * have their percentages. The phase is the true quarters' (dv_moonquarter),
+ * between them as time goes, so that it agrees with the grid's marks. */
+static double
+moonblock(cairo_t *cr, double y, int draw)
+{
+	double gw = gridwidth(), x = ox + (cw - gw) / 2, lh = dv_textheight(cr, font, DV_BODYSMALL), h = fmax(lh, 10);
+	double r = 6, lw, pw, tx, phase, lit;
+	long long now, t0, t1, te = 0;
+	long today;
+	int q0, q1, qe = -1;
+	char name[48], next[64], pct[16], when[16], day[48];
+
+	if (!draw)
+		return h;
+	now = momentms();
+	today = daynum(tyear, tmonth, tday);
+	/* the phases either side of now: one is never more than nine days off */
+	t1 = dv_moonquarter(now - 9 * 86400000LL, &q1);
+	do {
+		t0 = t1, q0 = q1;
+		t1 = dv_moonquarter(t0 + 1, &q1);
+	} while (t1 <= now);
+	phase = (q0 + (double)(now - t0) / (t1 - t0)) / 4;
+	lit = (1 - cos(2 * M_PI * phase)) / 2;
+	if (localday(t0) == today)
+		qe = q0, te = t0;
+	else if (localday(t1) == today)
+		qe = q1, te = t1;
+	if (qe >= 0) {
+		clockstr(when, sizeof when, te);
+		snprintf(name, sizeof name, "%s today, %s", quarternames[qe], when);
+		*next = '\0';
+	} else {
+		time_t s1 = t1 / 1000;
+		struct tm tm;
+
+		localtime_r(&s1, &tm);
+		snprintf(name, sizeof name, "%s", between[q0]);
+		datestr(day, sizeof day, "%a %-d", tm.tm_year + 1900, tm.tm_mon, tm.tm_mday);
+		snprintf(next, sizeof next, " · %s %s", nextnames[q1], day);
+	}
+	{
+		time_t s1 = (qe >= 0 && te > now ? te : t1) / 1000;
+		struct tm tm;
+		int nq = qe >= 0 && te > now ? qe : q1;
+
+		localtime_r(&s1, &tm);
+		datestr(day, sizeof day, "%A, %B %-d", tm.tm_year + 1900, tm.tm_mon, tm.tm_mday);
+		clockstr(when, sizeof when, s1 * 1000LL);
+		snprintf(moontip, sizeof moontip, "%s on %s, at %s", quarternames[nq], day, when);
+	}
+	snprintf(pct, sizeof pct, "%d%%", (int)round(lit * 100));
+
+	dv_darker(cr, theme.fg, 1.5, 1);
+	lw = spaced(cr, "MOON", DV_BODYSMALL, PANGO_WEIGHT_NORMAL, x, y + (h - lh) / 2, DV_LEFT, 1);
+	dv_moon(cr, x + lw + 12 + r, y + h / 2, r, phase, theme.fg);
+	tx = x + lw + 12 + 2 * r + 10;
+	pw = dv_textwidth(cr, font, pct, DV_BODYSMALL, PANGO_WEIGHT_NORMAL);
+	dv_rgba(cr, theme.fg, 1);
+	dv_label(cr, font, pct, DV_BODYSMALL, PANGO_WEIGHT_NORMAL, x + gw, y + (h - lh) / 2, 0, DV_RIGHT);
+	dv_label(cr, font, name, DV_BODYSMALL, PANGO_WEIGHT_NORMAL, tx, y + (h - lh) / 2, x + gw - pw - 12 - tx, DV_LEFT);
+	if (*next) {
+		double nw = dv_textwidth(cr, font, name, DV_BODYSMALL, PANGO_WEIGHT_NORMAL);
+
+		dv_darker(cr, theme.fg, 1.5, 1);
+		dv_label(cr, font, next, DV_BODYSMALL, PANGO_WEIGHT_NORMAL, tx + nw, y + (h - lh) / 2,
+		         x + gw - pw - 12 - tx - nw, DV_LEFT);
+	}
+	addhit((DvRect){ x, y, gw, h }, H_MOON, moontip);
+	return h;
+}
+
+typedef struct {
+	long day;          /* daynum's */
+	int quarter;       /* 0 new to 3 last quarter */
+	long long ms;
+} Phase;
+
 static double
 grid(cairo_t *cr, double y, int draw)
 {
 	double gw = gridwidth(), x0 = ox + (cw - gw) / 2, top = y + 18, hh = 16, ry, cx;
-	int lead, w, d, i, n;
+	int lead, w, d, i, n, nphases = 0, nmarks = 0;
 	long first;
 	char label[32];
+	Phase phases[8];
+	DvRect marks[8];
 
 	if (!draw)
 		return 18 + hh + 6 * (rowgap + cellh);
@@ -452,6 +574,22 @@ grid(cairo_t *cr, double y, int draw)
 
 	lead = (weekday(vyear, vmonth, 1) - weekstart + 7) % 7;
 	first = daynum(vyear, vmonth, 1) - lead;
+	/* the moon's phases on the six weeks in view, from the day before the
+	 * first in universal time, since a day here can start before it */
+	{
+		long long t = (long long)(first - 1) * 86400000LL;
+		long d;
+		int q;
+
+		for (nphases = 0; nphases < (int)LENGTH(phases);) {
+			t = dv_moonquarter(t, &q);
+			if ((d = localday(t)) > first + 41)
+				break;
+			if (d >= first)
+				phases[nphases++] = (Phase){ d, q, t };
+			t += 1000;
+		}
+	}
 	for (w = 0; w < 6; w++, ry += cellh + rowgap) {
 		int thy, thm, thd, found = 0;
 
@@ -488,9 +626,27 @@ grid(cairo_t *cr, double y, int draw)
 			n = today ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL;
 			dv_label(cr, font, label, DV_BODY, n, cxx + cellw / 2.0, ry + (cellh - dv_textheight(cr, font, DV_BODY)) / 2,
 			         0, DV_CENTER);
+			/* a phase of the moon that day, raised beside the number */
+			for (i = 0; i < nphases; i++) {
+				double nw = dv_textwidth(cr, font, label, DV_BODY, n), th = dv_textheight(cr, font, DV_BODY);
+				char when[16];
+
+				if (phases[i].day != first + w * 7 + d || nmarks >= (int)LENGTH(marks))
+					continue;
+				cairo_push_group(cr);
+				dv_moon(cr, cxx + cellw / 2.0 + nw / 2 + 3 + moonmark, ry + (cellh - th) / 2 + 3 + moonmark, moonmark,
+				        phases[i].quarter / 4.0, theme.fg);
+				cairo_pop_group_to_source(cr);
+				cairo_paint_with_alpha(cr, inmonth ? 1 : 0.4);
+				clockstr(when, sizeof when, phases[i].ms);
+				snprintf(daytips[nmarks], sizeof daytips[nmarks], "%s, %s", quarternames[phases[i].quarter], when);
+				marks[nmarks++] = (DvRect){ cxx, ry, cellw, cellh };
+			}
 		}
 	}
 	addhit((DvRect){ x0, top, gw, hh + 6 * (rowgap + cellh) }, H_GRID, NULL);
+	for (i = 0; i < nmarks; i++) /* after the grid's, so they're found first */
+		addhit(marks[i], H_MOONDAY, daytips[i]);
 	return 18 + hh + 6 * (rowgap + cellh);
 }
 
@@ -533,6 +689,7 @@ layout(cairo_t *cr, int draw)
 	NEXT(yearblock(cr, y, draw));
 	if (birthyear > 0 && !editing)
 		NEXT(lifeblock(cr, y, draw));
+	NEXT(moonblock(cr, y, draw));
 	NEXT(grid(cr, y, draw));
 	NEXT(monthnav(cr, y, draw));
 #undef NEXT
@@ -797,7 +954,7 @@ press(int x, int y, unsigned int button, unsigned long time)
 	}
 	i = hitat(x, y);
 	if (button == Button4 || button == Button5) {
-		if (i >= 0 && hits[i].kind == H_GRID)
+		if (i >= 0 && (hits[i].kind == H_GRID || hits[i].kind == H_MOONDAY))
 			stepmonth(button == Button4 ? -1 : 1);
 		redraw();
 		return;

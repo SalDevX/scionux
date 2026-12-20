@@ -964,18 +964,7 @@ strip(cairo_t *cr, int i, const Row *r, double x, double cy, double w, int hover
 		dv_rgba(cr, daylightmarker, 1);
 		cairo_fill(cr);
 	} else {
-		Pt pts[64];
-		int np = moonlit(moonphase(effective()), MARKER / 2.0, 28, pts), j;
-
-		cairo_arc(cr, mx, cy, MARKER / 2.0, 0, 2 * M_PI);
-		dv_rgba(cr, theme.fg, 0.22);
-		cairo_fill(cr);
-		cairo_move_to(cr, mx + pts[0].x, cy + pts[0].y);
-		for (j = 1; j < np; j++)
-			cairo_line_to(cr, mx + pts[j].x, cy + pts[j].y);
-		cairo_close_path(cr);
-		dv_rgba(cr, theme.fg, 1);
-		cairo_fill(cr);
+		dv_moon(cr, mx, cy, MARKER / 2.0, dv_moonphase(effective()), theme.fg);
 	}
 	addhit((DvRect){ x, cy - STRIPH / 2.0, w, STRIPH }, H_STRIP, i, 0, NULL);
 	stripx[i] = x, stripw[i] = w;

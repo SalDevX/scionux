@@ -269,6 +269,18 @@ typedef struct {
 int dv_catalog(const char *path, DvModelEntry *out, int max);
 void dv_modeltitle(const char *name, char *out, size_t size);
 
+/* ------------------------------------------------------------------ moon.c */
+
+/* The moon. dv_moonphase: its phase at ms (Unix milliseconds) from the mean
+ * month, within about half a day: 0 new, 0.25 first quarter, 0.5 full, 0.75
+ * last quarter. dv_moonquarter: the true time of the first of those four at
+ * or after ms (Meeus' algorithm, to a minute), and which it is in *quarter
+ * (0 to 3). dv_moon: the moon at a phase on a disc of radius r centred on
+ * x, y, the dark part faint. */
+double dv_moonphase(long long ms);
+long long dv_moonquarter(long long ms, int *quarter);
+void dv_moon(cairo_t *cr, double x, double y, double r, double phase, const double rgb[3]);
+
 /* ----------------------------------------------------------------- media.c */
 
 /* What's playing: the root's _SXN_MEDIA, or under Wayland the runtime
