@@ -1,0 +1,96 @@
+#!/bin/bash
+# Runs on the Colab machine, as root, sent by `sxn-models remote start`: it
+# fetches llama.cpp's CUDA build and the models, and starts the text and
+# speech servers on the machine's loopback, where the tunnel reaches them.
+# Run again on the same machine, it keeps what it fetched and starts the
+# servers anew.
+#   setup <llama.cpp release> <text name> <text file> <text url> <speech model>
+
+tag=$1 name=$2 file=$3 url=$4 speech=$5
+home=/content/sxn
+textport=18080   # Colab's own server holds 8080
+speechport=18081
+
+mkdir -p "$home/models" "$home/logs"
+cd "$home" || exit 1
+
+# An ssh shell lacks what the notebook's kernel has: the driver's libraries
+# on the loader's path, and Colab's Python packages for the speech server.
+for dir in /usr/lib64-nvidia /usr/local/nvidia/lib64; do
+  [[ -e $dir/libcuda.so.1 ]] && export LD_LIBRARY_PATH="$dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+done
+
+if ! gpu="$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null)"; then
+  echo "This machine has no GPU" >&2
+  exit 1
+fi
+echo "GPU: $gpu"
+
+# The release of the llama.cpp commit this folder pins, and CUDA's runtime
+# for it: nothing to build.
+llama="$home/llama-$tag"
+if [[ ! -x $llama/llama-server ]]; then
+  echo "Fetching llama.cpp $tag for CUDA"
+  base="https://github.com/ggml-org/llama.cpp/releases/download/$tag"
+  mkdir -p "$llama.part"
+  for archive in "llama-$tag-bin-ubuntu-cuda-12.8-x64.tar.gz" "cudart-llama-$tag-bin-ubuntu-cuda-12.8-x64.tar.gz"; do
+    if ! curl -L --fail -sS "$base/$archive" | tar -xz -C "$llama.part" --strip-components=1; then
+      echo "Could not fetch $archive" >&2
+      exit 1
+    fi
+  done
+  rm -rf "$llama" && mv "$llama.part" "$llama"
+fi
+export LD_LIBRARY_PATH="$llama:$LD_LIBRARY_PATH"
+
+if [[ ! -f models/$file ]]; then
+  echo "Fetching $name"
+  # A partial download resumes from where it stopped.
+  curl -L --fail -sS -C - -o "models/$file.part" "$url" && mv "models/$file.part" "models/$file" || exit 1
+fi
+
+# Starts a server in a session of its own, so it outlives this ssh session,
+# replacing the one a pid file names.
+launch() {
+  local what=$1
+  shift
+  [[ -f $what.pid ]] && kill "$(<"$what.pid")" 2>/dev/null && sleep 1
+  setsid "$@" </dev/null >"logs/$what.log" 2>&1 &
+  echo $! >"$what.pid"
+}
+
+launch text "$llama/llama-server" -m "models/$file" --alias "$name" \
+  --host 127.0.0.1 --port "$textport" -ngl 999 --ctx-size 32768 --parallel 1 --jinja
+launch speech env HF_HUB_DISABLE_PROGRESS_BARS=1 TRANSFORMERS_VERBOSITY=error \
+  python3 "$home/speech.py" "$speech" "$speechport"
+
+# Waits until each answers, or tells why it ended.
+ready() {
+  local what=$1 health=$2 expect=$3 i
+  for ((i = 0; i < 600; i++)); do
+    curl -s --max-time 2 "$health" | grep -q "$expect" && return 0
+    if ! kill -0 "$(<"$what.pid")" 2>/dev/null; then
+      echo "The $what server stopped:" >&2
+      tail -n 15 "logs/$what.log" >&2
+      return 1
+    fi
+    sleep 1
+  done
+  echo "The $what server did not start in 10 minutes" >&2
+  return 1
+}
+
+echo "Loading $name and $speech"
+ready text "http://127.0.0.1:$textport/health" '"ok"' || exit 1
+# The first prompt makes CUDA compile llama.cpp's kernels for this GPU, a
+# minute on a T4: here rather than on the first question. A long prompt and
+# a few tokens, since a prompt's batches and a reply's tokens use different
+# kernels.
+echo "Warming up the GPU"
+words="$(printf 'the quick brown fox jumps over the lazy dog %.0s' {1..12})"
+curl -s --max-time 600 -H 'Content-Type: application/json' \
+  -d "{\"prompt\":\"$words\",\"n_predict\":8,\"cache_prompt\":false}" \
+  "http://127.0.0.1:$textport/completion" >/dev/null
+echo "$name is ready"
+ready speech "http://127.0.0.1:$speechport/health" '^ok$' || exit 1
+echo "${speech#*/} is ready"

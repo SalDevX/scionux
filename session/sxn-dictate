@@ -1,28 +1,35 @@
 #!/bin/bash
-# Dictation on Alt + Space: the first press starts recording, the
-# second transcribes on this machine with whisper.cpp and types the text into
-# the focused window.
+# Dictation on Alt + Space: the first press starts recording, the second
+# transcribes and types the text into the focused window. Whisper on a Colab
+# GPU does it while `sxn-models remote` runs there, else whisper.cpp here.
 #   sxn-dictate [toggle|start|stop]
 
 root="$(dirname "$(readlink -f "$0")")/.."
 whisper="$root/whisper.cpp/build/bin/whisper-cli"
 audio="$XDG_RUNTIME_DIR/sxn-dictate.wav"
 pidfile="$XDG_RUNTIME_DIR/sxn-dictate.pid"
+remote=http://127.0.0.1:11436   # sxn-models' tunnel
 
 recording() {
   [[ -f $pidfile ]] && kill -0 "$(<"$pidfile")" 2>/dev/null
 }
 
+onremote() {
+  [[ $(curl -s --max-time 1 "$remote/health") == ok ]]
+}
+
 start() {
   local model
-  model="$(sxn-models path "$(sxn-models default speech)")"
-  if [[ ! -x $whisper ]]; then
-    notify-send -u critical "Dictation" "whisper.cpp is not built yet"
-    return 1
-  fi
-  if [[ ! -f $model ]]; then
-    notify-send -u critical "Dictation" "No speech model yet: sxn-models get $(sxn-models default speech)"
-    return 1
+  if ! onremote; then
+    model="$(sxn-models path "$(sxn-models default speech)")"
+    if [[ ! -x $whisper ]]; then
+      notify-send -u critical "Dictation" "whisper.cpp is not built yet"
+      return 1
+    fi
+    if [[ ! -f $model ]]; then
+      notify-send -u critical "Dictation" "No speech model yet: sxn-models get $(sxn-models default speech)"
+      return 1
+    fi
   fi
   recording && return
   pw-record --rate 16000 --channels 1 --format s16 "$audio" &
@@ -30,15 +37,26 @@ start() {
   notify-send -t 0 -h string:x-canonical-private-synchronous:sxn-dictate "Listening…" "Alt + Space to finish"
 }
 
+# The text of a recording: from the GPU when it answers, else from here.
+transcribe() {
+  local model
+  if onremote && curl -s --fail --max-time 60 -H 'Content-Type: audio/wav' \
+    --data-binary @"$1" "$remote/transcribe"; then
+    return
+  fi
+  model="$(sxn-models path "$(sxn-models default speech)")"
+  [[ -x $whisper && -f $model ]] || return 1
+  "$whisper" -m "$model" -f "$1" -t 4 -nt -np -l en 2>/dev/null
+}
+
 stop() {
-  local model text
+  local text
   recording || return 0
   kill -INT "$(<"$pidfile")"
   rm -f "$pidfile"
   sleep 0.2
   notify-send -t 2000 -h string:x-canonical-private-synchronous:sxn-dictate "Transcribing…"
-  model="$(sxn-models path "$(sxn-models default speech)")"
-  text="$("$whisper" -m "$model" -f "$audio" -t 4 -nt -np -l en 2>/dev/null | tr '\n' ' ' | sed 's/^ *//; s/ *$//; s/  */ /g')"
+  text="$(transcribe "$audio" | tr '\n' ' ' | sed 's/^ *//; s/ *$//; s/  */ /g')"
   rm -f "$audio"
   # Whisper marks silence and noise in brackets rather than leaving it empty.
   text="$(sed 's/\[[A-Z_ ]*\]//g; s/^ *//; s/ *$//' <<<"$text")"

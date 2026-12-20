@@ -92,4 +92,6 @@ script. Flatpak is there too, for apps that are only there.
   instructions` links one `~/.agents/AGENTS.md` into every agent's global
   instructions, moving files the user wrote: only when they ask.
 - `sxn-models` serves local models (llama.cpp and whisper.cpp) for the dwl
-  session and dictation.
+  session and dictation. `sxn-models remote start` runs them on a Google
+  Colab GPU instead, behind the same ports; it spends the user's Colab
+  compute units until `sxn-models remote stop`, so start it only when asked.

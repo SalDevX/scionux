@@ -1,0 +1,15 @@
+# The tunnel to the models on a Colab GPU: ssh, through the Colab CLI, from
+# 127.0.0.1:11435 (text) and 11436 (speech) here to their servers there.
+# `sxn-models remote start` writes it as `start` writes sxn-model.service.
+# A dropped connection is made again; stopping it, or the user's last
+# logout, releases the machine, which costs compute units while it runs.
+[Unit]
+Description=scionux models on a Colab GPU (tunnel)
+
+[Service]
+ExecStart="@ROOT@/session/sxn-models" remote tunnel
+ExecStopPost="@ROOT@/session/sxn-models" remote release
+Restart=on-failure
+RestartSec=5
+# The machine is gone: making the tunnel again would make a new one.
+RestartPreventExitStatus=3

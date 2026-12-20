@@ -1,0 +1,9 @@
+# name	kind	file	url	size	about
+# What `sxn-models remote` serves on a Colab GPU. The first text and first
+# speech entry are the defaults. A text entry is a GGUF for llama.cpp; the
+# speech entry's url is a Whisper model for transformers, which Colab's
+# machines come with. Sizes leave room on the GPU named for Whisper as well.
+qwen3.5-9b	text	Qwen3.5-9B-Q8_0.gguf	https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q8_0.gguf	8.87 GiB	T4 and up: better than any local one
+qwen3.5-27b	text	Qwen3.5-27B-Q4_K_M.gguf	https://huggingface.co/unsloth/Qwen3.5-27B-GGUF/resolve/main/Qwen3.5-27B-Q4_K_M.gguf	15.59 GiB	L4 and up: the best answers
+qwen3.5-35b-a3b	text	Qwen3.5-35B-A3B-Q4_K_M.gguf	https://huggingface.co/unsloth/Qwen3.5-35B-A3B-GGUF/resolve/main/Qwen3.5-35B-A3B-Q4_K_M.gguf	20.50 GiB	A100 and up: large and fast
+whisper-large-v3-turbo	speech	-	openai/whisper-large-v3-turbo	1.62 GiB	Dictation, accurate and quick

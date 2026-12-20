@@ -16,6 +16,16 @@
 #
 # The endpoint is http://127.0.0.1:11435/v1, with the API key in
 # ~/.config/scionux/models/key and the model's name as the model.
+#
+# The same, on a Colab GPU (the Colab CLI, signed in once with `colab usage`):
+#   sxn-models remote start [gpu] [name]  a machine (T4 unless named: L4, A100,
+#                                   H100), the text model and Whisper on it, and
+#                                   the tunnel; the endpoint stays the same and
+#                                   dictation uses it
+#   sxn-models remote stop          release the machine
+#   sxn-models remote status        the machine, its cost and what it serves
+#   sxn-models remote logs [lines]  the servers' logs there
+#   sxn-models remote list          what it can serve
 
 root="$(dirname "$(readlink -f "$0")")/.."
 catalog="$root/models/catalog"
@@ -23,6 +33,18 @@ store="$HOME/.local/share/scionux/models"
 config="$HOME/.config/scionux/models"
 unit=sxn-model.service
 port=11435
+
+# On Colab: the machine's session name, the tunnel's unit and its ssh control
+# socket, a key of its own (so no passphrase or agent is needed), and the
+# release of the llama.cpp commit `upstream` pins (change them together).
+colab="$(command -v colab || echo "$HOME/.local/bin/colab")"
+session=sxn-models
+remoteunit=sxn-model-remote.service
+remotecatalog="$root/models/colab/catalog"
+sock="${XDG_RUNTIME_DIR:-/tmp}/sxn-model-remote.ssh"
+sshkey="$config/colab_ed25519"
+llamatag=b13042
+speechport=11436
 
 entry() {
   awk -F'\t' -v name="$1" '!/^#/ && $1 == name' "$catalog"
@@ -32,9 +54,11 @@ field() {
   entry "$1" | cut -f"$2"
 }
 
+# The default of a kind, from the catalog in use; the remote ones are saved
+# as remote-<kind> (the remote functions set $prefix).
 default() {
   local saved
-  saved="$(cat "$config/$1" 2>/dev/null)"
+  saved="$(cat "$config/$prefix$1" 2>/dev/null)"
   if [[ -n $saved && -n $(entry "$saved") ]]; then
     echo "$saved"
   else
@@ -63,7 +87,11 @@ list() {
     printf '%-18s %-7s %-9s %s\n' "$name$mark" "$kind" "$size" "$about"
   done <"$catalog"
   echo
-  echo "* downloaded. Defaults: text $(default text), speech $(default speech)"
+  if [[ -n $prefix ]]; then
+    echo "Defaults: text $(default text), speech $(default speech)"
+  else
+    echo "* downloaded. Defaults: text $(default text), speech $(default speech)"
+  fi
 }
 
 get() {
@@ -89,17 +117,18 @@ key() {
   cat "$config/key"
 }
 
-# The unit, with this folder in it, wherever the folder is: written again at
-# each start, so a folder moved since is followed. An older version linked the
-# unit instead; the link goes first, or this would write through it.
+# A unit (this one's, or $1), with this folder in it, wherever the folder is:
+# written again at each start, so a folder moved since is followed. An older
+# version linked the unit instead; the link goes first, or this would write
+# through it.
 writeunit() {
-  local dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user" text here
+  local dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user" name=${1:-$unit} text here
   here=${root%/session/..}
   here=${here//%/%%}         # systemd's specifiers start with %
-  text="$(<"$root/session/$unit")"
+  text="$(<"$root/session/$name")"
   mkdir -p "$dir"
-  rm -f "$dir/$unit"
-  printf '%s\n' "${text//@ROOT@/"$here"}" >"$dir/$unit.new" && mv "$dir/$unit.new" "$dir/$unit"
+  rm -f "$dir/$name"
+  printf '%s\n' "${text//@ROOT@/"$here"}" >"$dir/$name.new" && mv "$dir/$name.new" "$dir/$name"
 }
 
 # The unit runs whatever text model is the default, so starting another one
@@ -109,6 +138,11 @@ start() {
   require "$name"
   if [[ $(field "$name" 2) != "text" ]]; then
     echo "$name is a speech model; dictation loads it by itself." >&2
+    exit 1
+  fi
+  # The tunnel holds the same port.
+  if systemctl --user is-active -q "$remoteunit"; then
+    echo "The models run on Colab now: sxn-models remote stop first." >&2
     exit 1
   fi
   [[ -f $(path "$name") ]] || get "$name" || exit 1
@@ -137,6 +171,10 @@ serve() {
 
 status() {
   local state name
+  if systemctl --user is-active -q "$remoteunit"; then
+    remotestatus
+    return
+  fi
   state="$(systemctl --user is-active "$unit" 2>/dev/null)"
   name="$(default text)"
   case $state in
@@ -153,6 +191,187 @@ status() {
   esac
 }
 
+# On a Colab GPU. The Colab CLI makes and releases the machine; ssh, through
+# the CLI's bridge, carries the tunnel and every command sent there. Colab
+# allows one ssh connection a machine, so the tunnel is a control master and
+# the rest go through its socket.
+
+sshopts=()
+setsshopts() {
+  local proxy
+  proxy="$(printf '%q ' "$colab" ssh --proxy-mode -s "$session" -i "$sshkey.pub")"
+  # A machine's host key is new each time; the bridge is what's trusted.
+  sshopts=(-o "ProxyCommand=$proxy" -o StrictHostKeyChecking=no
+    -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o IdentitiesOnly=yes
+    -i "$sshkey" -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -S "$sock")
+}
+
+colabkey() {
+  [[ -f $sshkey ]] && return
+  mkdir -p "$config"
+  ssh-keygen -q -t ed25519 -N '' -C sxn-models-colab -f "$sshkey"
+}
+
+# Whether Colab has the machine: 0 it has, 1 it's gone, 2 no answer. The
+# answer matters: the CLI's bridge makes a machine (without a GPU) when
+# asked for one it doesn't know, so nothing connects to a machine that's gone.
+machine() {
+  local out
+  out="$("$colab" status -s "$session" 2>&1)" && return 0
+  [[ $out == *"Session '$session' not found"* ]] && return 1
+  return 2
+}
+
+onmachine() {
+  setsshopts
+  # Neither check may read the input meant for the command.
+  if ! ssh "${sshopts[@]}" -O check root@colab-runtime </dev/null 2>/dev/null; then
+    machine </dev/null || { echo "No Colab machine: sxn-models remote start" >&2; return 1; }
+  fi
+  ssh "${sshopts[@]}" root@colab-runtime "$@"
+}
+
+# The unit's command: the text and speech ports here to the servers there.
+tunnel() {
+  machine
+  if (( $? == 1 )); then
+    echo "The Colab machine is gone." >&2
+    exit 3
+  fi
+  setsshopts
+  rm -f "$sock"
+  exec ssh "${sshopts[@]}" -M -N -o ExitOnForwardFailure=yes \
+    -L "127.0.0.1:$port:127.0.0.1:18080" -L "127.0.0.1:$speechport:127.0.0.1:18081" \
+    root@colab-runtime
+}
+
+# The unit's ExecStopPost, and `remote stop`'s: the machine goes back to
+# Colab. Not when the connection dropped and the unit will make it again.
+release() {
+  [[ ${SERVICE_RESULT:-success} == success ]] || return 0
+  rm -f "$sock"
+  machine
+  (( $? == 1 )) && return 0
+  echo "Releasing the Colab machine"
+  "$colab" stop -s "$session"
+}
+
+remotestart() {
+  local catalog=$remotecatalog prefix=remote- gpu=T4 name arg speech i
+  for arg; do
+    case ${arg^^} in
+      T4 | L4 | G4 | A100 | H100) gpu=${arg^^} ;;
+      *) name=$arg ;;
+    esac
+  done
+  name=${name:-$(default text)}
+  require "$name"
+  if [[ $(field "$name" 2) != "text" ]]; then
+    echo "$name is a speech model; name a text one (sxn-models remote list)." >&2
+    exit 1
+  fi
+  speech="$(default speech)"
+  if [[ ! -x $colab ]]; then
+    echo "The Colab CLI isn't installed: uv tool install google-colab-cli, then colab usage to sign in." >&2
+    exit 1
+  fi
+  if systemctl --user is-active -q "$unit"; then
+    echo "Stopping the local model"
+    systemctl --user stop "$unit"
+  fi
+  if ! systemctl --user is-active -q "$remoteunit" &&
+    ss -Hltn "( sport = :$port or sport = :$speechport )" | grep -q .; then
+    echo "Something here already listens on port $port or $speechport." >&2
+    exit 1
+  fi
+  mkdir -p "$config"
+  echo "$name" >"$config/remote-text"
+  colabkey || exit 1
+  machine
+  case $? in
+    0) echo "Using the Colab machine already running" ;;
+    1)
+      echo "Asking Colab for a $gpu machine"
+      "$colab" new -s "$session" --gpu "$gpu" || exit 1
+      ;;
+    *)
+      echo "Colab doesn't answer: colab status -s $session" >&2
+      exit 1
+      ;;
+  esac
+  writeunit "$remoteunit" || exit 1
+  systemctl --user daemon-reload
+  systemctl --user restart "$remoteunit"
+  setsshopts
+  for ((i = 0; i < 60; i++)); do
+    ssh "${sshopts[@]}" -O check root@colab-runtime 2>/dev/null && break
+    sleep 1
+  done
+  if ((i == 60)); then
+    echo "The tunnel didn't come up: journalctl --user -u $remoteunit" >&2
+    exit 1
+  fi
+  # The setup and the speech server go over as one archive.
+  if ! tar -C "$root/models/colab" -c setup speech.py |
+    onmachine "mkdir -p /content/sxn && tar -x -C /content/sxn && bash /content/sxn/setup $(printf '%q ' \
+      "$llamatag" "$name" "$(field "$name" 3)" "$(field "$name" 4)" "$(field "$speech" 4)")"; then
+    echo "The machine still runs: sxn-models remote logs, and sxn-models remote stop to release it." >&2
+    exit 1
+  fi
+  echo "On Colab: $name at http://127.0.0.1:$port/v1, and $speech for dictation."
+  echo "It costs compute units until sxn-models remote stop."
+}
+
+remotestop() {
+  # The unit's ExecStopPost releases the machine; this, if the tunnel had
+  # already ended.
+  systemctl --user stop "$remoteunit" 2>/dev/null
+  release
+  machine
+  case $? in
+    1) echo "The Colab machine is released." ;;
+    0) echo "The Colab machine still runs: colab stop -s $session" >&2; return 1 ;;
+    *) echo "Colab doesn't answer: check colab sessions" >&2; return 1 ;;
+  esac
+}
+
+remotestatus() {
+  local catalog=$remotecatalog prefix=remote- tunnel hardware text
+  tunnel="$(systemctl --user is-active "$remoteunit" 2>/dev/null)"
+  hardware="$("$colab" status -s "$session" 2>/dev/null | grep -o 'Hardware: [^|]*' | sed 's/^Hardware: //; s/ *$//')"
+  if [[ -z $hardware ]]; then
+    echo "No Colab machine."
+    [[ $tunnel == active ]] && echo "The tunnel waits for one: sxn-models remote stop"
+    return
+  fi
+  echo "A Colab $hardware machine; the tunnel is $tunnel."
+  text="$(curl -s --max-time 3 "http://127.0.0.1:$port/v1/models" | grep -o '"id":"[^"]*"' | head -1 | cut -d'"' -f4)"
+  if [[ -n $text ]]; then
+    echo "$text is running on http://127.0.0.1:$port/v1"
+  else
+    echo "The text model doesn't answer: sxn-models remote logs"
+  fi
+  if [[ $(curl -s --max-time 3 "http://127.0.0.1:$speechport/health") == ok ]]; then
+    echo "Dictation uses $(default speech)"
+  else
+    echo "The speech model doesn't answer: sxn-models remote logs"
+  fi
+  "$colab" usage 2>/dev/null | grep -E 'balance|rate'
+}
+
+remote() {
+  case $1 in
+    start) shift; remotestart "$@" ;;
+    stop) remotestop ;;
+    status) remotestatus ;;
+    logs) onmachine "tail -n ${2:-30} /content/sxn/logs/text.log /content/sxn/logs/speech.log" ;;
+    list) local catalog=$remotecatalog prefix=remote-; list ;;
+    tunnel) tunnel ;;
+    release) release ;;
+    *) sed -n '/^# The same, on a Colab GPU/,/^$/s/^# \{0,1\}//p' "$0" ;;
+  esac
+}
+
 case $1 in
   list) list ;;
   get) get "$2" ;;
@@ -164,8 +383,15 @@ case $1 in
     [[ $(field "$2" 2) == "text" ]] && start "$2"
     ;;
   start) start "$2" ;;
-  stop) systemctl --user stop "$unit" ;;
+  stop)
+    if systemctl --user is-active -q "$remoteunit"; then
+      remotestop
+    else
+      systemctl --user stop "$unit"
+    fi
+    ;;
   status) status ;;
+  remote) shift; remote "$@" ;;
   logs) journalctl --user -u "$unit" -n "${2:-50}" --no-pager ;;
   path) require "$2"; path "$2" ;;
   default) default "${2:-text}" ;;
