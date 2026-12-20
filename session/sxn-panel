@@ -1,7 +1,7 @@
 #!/bin/bash
 # sxn-panel: the top bar's panels, dropping under the button that
 # opened them.
-#   sxn-panel audio|network|bluetooth|power|calendar|display|agents|media|elsewhen|bar [x]
+#   sxn-panel audio|network|bluetooth|power|calendar|display|agents|colab|media|elsewhen|bar [x]
 #
 # x is where along the bar to open, which sxn-bar passes in SXN_BAR_X;
 # without either, the panel opens under the pointer. One panel is open at a
@@ -17,13 +17,14 @@ declare -A panels=(
   [calendar]=calendar/sxn-calendar
   [display]=display/sxn-display
   [agents]=agents/sxn-agents
+  [colab]=colab/sxn-colab
   [media]=media/sxn-media
   [elsewhen]=elsewhen/sxn-elsewhen
   [bar]=bar/sxn-bar-settings
 )
 kind=${1:-}
 if [[ -z $kind || -z ${panels[$kind]:-} ]]; then
-  echo "usage: sxn-panel audio|network|bluetooth|power|calendar|display|agents|media|elsewhen|bar [x]" >&2
+  echo "usage: sxn-panel audio|network|bluetooth|power|calendar|display|agents|colab|media|elsewhen|bar [x]" >&2
   exit 1
 fi
 # one a display under Wayland, so a nested or test compositor's panel never

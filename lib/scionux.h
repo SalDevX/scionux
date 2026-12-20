@@ -254,6 +254,21 @@ int dv_iconmono(cairo_surface_t *s);
  * Needs libjpeg and libwebp. */
 cairo_surface_t *dv_image(const char *path, int minw, int minh);
 
+/* ---------------------------------------------------------------- models.c */
+
+/* sxn-models' catalogs (models/catalog, models/colab/catalog): a line a
+ * model, tab-separated: its name, kind (text or speech), file, url, size in
+ * GiB, what it's for and a last column, the memory it takes here or the GPU
+ * it needs on Colab; # starts a comment. dv_catalog reads up to max entries
+ * and returns how many; dv_modeltitle makes a name a title, qwen3.5-35b-a3b
+ * "Qwen3.5 35B A3B". */
+typedef struct {
+	char name[48], kind[8], file[128], about[96], last[16];
+	double gib;
+} DvModelEntry;
+int dv_catalog(const char *path, DvModelEntry *out, int max);
+void dv_modeltitle(const char *name, char *out, size_t size);
+
 /* ----------------------------------------------------------------- media.c */
 
 /* What's playing: the root's _SXN_MEDIA, or under Wayland the runtime

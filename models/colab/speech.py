@@ -4,8 +4,9 @@
 # fetch, and building one there takes longer than the session lasts).
 #   speech.py <model> <port>
 # POST a WAV (16-bit PCM, any rate, mono or not) to /transcribe and the text
-# comes back; GET /health says "ok" once the model is loaded. It listens on
-# the loopback only, reached through sxn-models' tunnel.
+# comes back; GET /health says "ok" once the model is loaded, and /uses how
+# many it has transcribed. It listens on the loopback only, reached through
+# sxn-models' tunnel.
 
 import io
 import os
@@ -22,6 +23,7 @@ from transformers import pipeline
 model, port = sys.argv[1], int(sys.argv[2])
 asr = None
 busy = threading.Lock()
+uses = 0
 
 
 def load():
@@ -58,6 +60,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        # /uses: how many it has transcribed, which sxn-models' idle watcher
+        # compares from one minute to the next
+        if self.path == "/uses":
+            return self.reply(200, str(uses))
         if self.path != "/health":
             return self.reply(404, "")
         self.reply(200 if asr else 503, "ok" if asr else "loading")
@@ -72,7 +78,9 @@ class Handler(BaseHTTPRequestHandler):
             audio = samples(data)
         except (wave.Error, EOFError, ValueError) as e:
             return self.reply(400, str(e))
+        global uses
         with busy:
+            uses += 1
             out = asr(audio, generate_kwargs={"language": "en", "task": "transcribe"})
         self.reply(200, out["text"].strip())
 

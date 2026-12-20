@@ -3,7 +3,8 @@
 # fetches llama.cpp's CUDA build and the models, and starts the text and
 # speech servers on the machine's loopback, where the tunnel reaches them.
 # Run again on the same machine, it keeps what it fetched and starts the
-# servers anew.
+# servers anew. A part given as - (Whisper alone, or no Whisper) is left
+# out, and one running from before is stopped.
 #   setup <llama.cpp release> <text name> <text file> <text url> <speech model> [context]
 
 tag=$1 name=$2 file=$3 url=$4 speech=$5 context=${6:-32768}
@@ -13,6 +14,9 @@ speechport=18081
 
 mkdir -p "$home/models" "$home/logs"
 cd "$home" || exit 1
+# One setup at a time: two at once took each other's downloads away.
+exec 9>"$home/.lock"
+flock 9
 
 # An ssh shell lacks what the notebook's kernel has: the driver's libraries
 # on the loader's path, and Colab's Python packages for the speech server.
@@ -29,7 +33,7 @@ echo "GPU: $gpu"
 # The release of the llama.cpp commit this folder pins, and CUDA's runtime
 # for it: nothing to build.
 llama="$home/llama-$tag"
-if [[ ! -x $llama/llama-server ]]; then
+if [[ $name != - && ! -x $llama/llama-server ]]; then
   echo "Fetching llama.cpp $tag for CUDA"
   base="https://github.com/ggml-org/llama.cpp/releases/download/$tag"
   mkdir -p "$llama.part"
@@ -43,7 +47,7 @@ if [[ ! -x $llama/llama-server ]]; then
 fi
 export LD_LIBRARY_PATH="$llama:$LD_LIBRARY_PATH"
 
-if [[ ! -f models/$file ]]; then
+if [[ $name != - && ! -f models/$file ]]; then
   echo "Fetching $name"
   # A partial download resumes from where it stopped.
   curl -L --fail -sS -C - -o "models/$file.part" "$url" && mv "models/$file.part" "models/$file" || exit 1
@@ -59,10 +63,25 @@ launch() {
   echo $! >"$what.pid"
 }
 
-launch text "$llama/llama-server" -m "models/$file" --alias "$name" \
-  --host 127.0.0.1 --port "$textport" -ngl 999 --ctx-size "$context" --parallel 1 --jinja
-launch speech env HF_HUB_DISABLE_PROGRESS_BARS=1 TRANSFORMERS_VERBOSITY=error \
-  python3 "$home/speech.py" "$speech" "$speechport"
+# What a part left out had running goes.
+leave() {
+  [[ -f $1.pid ]] && kill "$(<"$1.pid")" 2>/dev/null
+  rm -f "$1.pid"
+}
+
+# --metrics: the counters sxn-models' idle watcher reads.
+if [[ $name != - ]]; then
+  launch text "$llama/llama-server" -m "models/$file" --alias "$name" \
+    --host 127.0.0.1 --port "$textport" -ngl 999 --ctx-size "$context" --parallel 1 --jinja --metrics
+else
+  leave text
+fi
+if [[ $speech != - ]]; then
+  launch speech env HF_HUB_DISABLE_PROGRESS_BARS=1 TRANSFORMERS_VERBOSITY=error \
+    python3 "$home/speech.py" "$speech" "$speechport"
+else
+  leave speech
+fi
 
 # Waits until each answers, or tells why it ended.
 ready() {
@@ -80,17 +99,27 @@ ready() {
   return 1
 }
 
-echo "Loading $name and $speech"
-ready text "http://127.0.0.1:$textport/health" '"ok"' || exit 1
-# The first prompt makes CUDA compile llama.cpp's kernels for this GPU, a
-# minute on a T4: here rather than on the first question. A long prompt and
-# a few tokens, since a prompt's batches and a reply's tokens use different
-# kernels.
-echo "Warming up the GPU"
-words="$(printf 'the quick brown fox jumps over the lazy dog %.0s' {1..12})"
-curl -s --max-time 600 -H 'Content-Type: application/json' \
-  -d "{\"prompt\":\"$words\",\"n_predict\":8,\"cache_prompt\":false}" \
-  "http://127.0.0.1:$textport/completion" >/dev/null
-echo "$name is ready"
-ready speech "http://127.0.0.1:$speechport/health" '^ok$' || exit 1
-echo "${speech#*/} is ready"
+if [[ $name != - && $speech != - ]]; then
+  echo "Loading $name and ${speech#*/}"
+elif [[ $name != - ]]; then
+  echo "Loading $name"
+else
+  echo "Loading ${speech#*/}"
+fi
+if [[ $name != - ]]; then
+  ready text "http://127.0.0.1:$textport/health" '"ok"' || exit 1
+  # The first prompt makes CUDA compile llama.cpp's kernels for this GPU, a
+  # minute on a T4: here rather than on the first question. A long prompt and
+  # a few tokens, since a prompt's batches and a reply's tokens use different
+  # kernels.
+  echo "Warming up the GPU"
+  words="$(printf 'the quick brown fox jumps over the lazy dog %.0s' {1..12})"
+  curl -s --max-time 600 -H 'Content-Type: application/json' \
+    -d "{\"prompt\":\"$words\",\"n_predict\":8,\"cache_prompt\":false}" \
+    "http://127.0.0.1:$textport/completion" >/dev/null
+  echo "$name is ready"
+fi
+if [[ $speech != - ]]; then
+  ready speech "http://127.0.0.1:$speechport/health" '^ok$' || exit 1
+  echo "${speech#*/} is ready"
+fi

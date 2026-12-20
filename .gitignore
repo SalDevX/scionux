@@ -24,6 +24,7 @@
 /mission/sxn-mission
 /network/sxn-network
 /agents/sxn-agents
+/colab/sxn-colab
 /power/sxn-power
 /audio/sxn-audio
 /bluetooth/sxn-bluetooth

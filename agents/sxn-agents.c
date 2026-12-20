@@ -31,12 +31,15 @@
  * renames, Escape or a click elsewhere leaves it as it was.
  *
  * The models you run yourself (sxn-models) have lines too: one for each
- * downloaded here and one for the model chosen for Colab, each with what
- * it's doing (from the runtime folder sxn-models writes, followed as it
- * changes), a button that starts or stops it, a star that makes it the
- * default agent (model:<name>, OpenCode on it) and a terminal button that
- * opens OpenCode on it, starting it first. The add screen's RUN YOUR OWN
- * MODEL lists the catalogs, the ones too large for this Mac's memory dimmed.
+ * downloaded here and one for what's chosen for Colab (any model of either
+ * catalog, or Whisper alone), each with what it's doing (from the runtime
+ * folder sxn-models writes, followed as it changes), a button that starts
+ * or stops it, a star that makes it the default agent (model:<name>, or
+ * model:colab:<name> on Colab: OpenCode on it) and a terminal button that
+ * opens OpenCode on it, starting it first; the Colab line's gear opens the
+ * Colab panel (sxn-colab), where its GPU and models are chosen. The add
+ * screen's RUN YOUR OWN MODEL lists this Mac's catalog, the ones too large
+ * for its memory dimmed, and its Colab tile opens the Colab panel.
  *
  * Left out for now: dragging lines into order, and syncing between
  * machines. */
@@ -74,6 +77,7 @@
 #define GL_MORE    "\U000f01d8"
 #define GL_PLAY    "\U000f040a"
 #define GL_STOP    "\U000f04db"
+#define GL_COLAB   "\U000f0493"   /* a cog: the Colab panel */
 
 #define MAXLINES   16
 #define MAXWINDOWS 8
@@ -157,6 +161,7 @@ typedef struct {
 	char name[48], title[64], about[96], file[128], gpu[8];
 	double gib, memory;        /* its download; what it takes running here */
 	int remote, here;          /* on Colab; downloaded */
+	int speech;                /* Whisper alone on Colab: no agent opens on it */
 	char phase[16], detail[256];
 	double progress;           /* a download's share */
 	char pend[16], pendfrom[16];
@@ -167,9 +172,10 @@ static Model models[MAXMODELS];
 static int nmodels;
 static int mlines[MAXMODELS], nmlines; /* the models with a line */
 static char remotechosen[48];          /* the model chosen for Colab */
+static char remotegpu[8], machinegpu[8]; /* the GPU chosen for Colab; the machine's */
 static double memtotal;                /* this machine's memory, GiB */
 static char rootdir[1024], modeldir[1024], modelstore[1024], modelconfig[1024];
-static cairo_surface_t *modelmark[2], *modelsmall[2]; /* here and on Colab: a line's, a list's */
+static cairo_surface_t *modelmark[2], *modelsmall; /* a line's here and on Colab; the list's */
 static int armed = -1;                 /* the model whose Remove asks again */
 static guint armid;
 
@@ -177,14 +183,15 @@ static guint armid;
 
 enum { H_MARK, H_STAR, H_LAUNCH, H_STARTER, H_LIMIT, H_NOTE, H_PLAN, H_ACCOUNT, H_USE, H_AUTO,
        H_ADD, H_HEROLAUNCH, H_CHOICE, H_PASTELINK, H_REOPEN, H_FIELDOK, H_RENAME, H_SPEND,
-       H_MMARK, H_MPLAY, H_MSTAR, H_MLAUNCH, H_MREMOVE, H_MPICK, H_MSTATE };
+       H_MMARK, H_MPLAY, H_MSTAR, H_MLAUNCH, H_MREMOVE, H_MPICK, H_MSTATE, H_MCOLAB };
 
 /* the add screen's subscriptions, the ones sxn-agent-account signs in to */
 /* The add screen's tiles in three groups:
  * subscriptions and pay as you go, each ending in More, which lists the
  * ones that sign in with a key, and for pay as you go any other provider
  * OpenCode signs in to (in a terminal, OpenCode's own picker); then the
- * models of your own, here or on Colab, each tile listing its catalog. */
+ * models of your own: This Mac lists its catalog, Colab GPU opens the
+ * Colab panel. */
 enum { G_SUB, G_PAYG, G_RUN, G_MORESUB, G_MOREPAYG, G_MORELOCAL, G_MORECOLAB };
 typedef struct {
 	const char *id, *name;
@@ -751,76 +758,36 @@ static int hasopencode;
 
 /* Qwen3.5 4B from qwen3.5-4b, as sxn-agent names it for OpenCode: the
  * words that are sizes (4b, a3b) in capitals, the first letter too. */
-static void
-modeltitle(const char *name, char *out, size_t size)
-{
-	char **w = g_strsplit(name, "-", -1);
-	GString *g = g_string_new("");
-	int i;
-
-	for (i = 0; w[i]; i++) {
-		const char *p = w[i] + (w[i][0] == 'a' && g_ascii_isdigit(w[i][1]));
-		size_t n = strlen(p);
-		int sized = n >= 2 && p[n - 1] == 'b' && g_ascii_isdigit(*p) && strspn(p, "0123456789.") == n - 1;
-
-		if (i)
-			g_string_append_c(g, ' ');
-		if (sized) {
-			char *up = g_ascii_strup(w[i], -1);
-
-			g_string_append(g, up);
-			g_free(up);
-		} else {
-			g_string_append(g, w[i]);
-		}
-	}
-	if (g->len)
-		g->str[0] = g_ascii_toupper(g->str[0]);
-	snprintf(out, size, "%s", g->str);
-	g_string_free(g, TRUE);
-	g_strfreev(w);
-}
 
 /* A catalog's text models: name, kind, file, url, size, about, and the
- * memory one takes here or the GPU it takes on Colab. */
+ * memory one takes here or the GPU it takes on Colab. twin: this machine's
+ * catalog read as Colab's, whose GPUs run its models too (on a T4). */
 static void
-readcatalog(const char *path, int remote)
+readcatalog(const char *path, int remote, int twin)
 {
-	char *text = NULL, **ls;
-	int i;
+	DvModelEntry e[MAXMODELS];
+	int i, n = dv_catalog(path, e, MAXMODELS);
 
-	if (!g_file_get_contents(path, &text, NULL, NULL))
-		return;
-	ls = g_strsplit(text, "\n", -1);
-	for (i = 0; ls[i] && nmodels < MAXMODELS; i++) {
-		char **f;
+	for (i = 0; i < n && nmodels < MAXMODELS; i++) {
 		Model *m;
 
-		if (!*ls[i] || *ls[i] == '#')
+		if (strcmp(e[i].kind, "text"))
 			continue;
-		f = g_strsplit(ls[i], "\t", -1);
-		if (g_strv_length(f) >= 6 && !strcmp(f[1], "text")) {
-			m = &models[nmodels++];
-			memset(m, 0, sizeof *m);
-			snprintf(m->name, sizeof m->name, "%s", f[0]);
-			snprintf(m->file, sizeof m->file, "%s", f[2]);
-			m->gib = g_ascii_strtod(f[4], NULL);
-			snprintf(m->about, sizeof m->about, "%s", f[5]);
-			m->remote = remote;
-			if (g_strv_length(f) >= 7) {
-				if (remote)
-					snprintf(m->gpu, sizeof m->gpu, "%s", f[6]);
-				else
-					m->memory = g_ascii_strtod(f[6], NULL);
-			}
-			if (remote && !*m->gpu)
-				snprintf(m->gpu, sizeof m->gpu, "T4");
-			modeltitle(m->name, m->title, sizeof m->title);
-		}
-		g_strfreev(f);
+		m = &models[nmodels++];
+		memset(m, 0, sizeof *m);
+		g_strlcpy(m->name, e[i].name, sizeof m->name);
+		g_strlcpy(m->file, e[i].file, sizeof m->file);
+		m->gib = e[i].gib;
+		g_strlcpy(m->about, e[i].about, sizeof m->about);
+		m->remote = remote;
+		if (remote && !twin)
+			g_strlcpy(m->gpu, e[i].last, sizeof m->gpu);
+		else if (!remote)
+			m->memory = g_ascii_strtod(e[i].last, NULL);
+		if (remote && !*m->gpu)
+			snprintf(m->gpu, sizeof m->gpu, "T4");
+		dv_modeltitle(m->name, m->title, sizeof m->title);
 	}
-	g_strfreev(ls);
-	g_free(text);
 }
 
 /* The catalogs beside this folder, where sxn-models keeps its state, and
@@ -838,11 +805,24 @@ readcatalogs(void)
 	snprintf(modelstore, sizeof modelstore, "%s/.local/share/scionux/models", g_get_home_dir());
 	snprintf(modelconfig, sizeof modelconfig, "%s/.config/scionux/models", g_get_home_dir());
 	path = g_build_filename(rootdir, "models", "catalog", NULL);
-	readcatalog(path, 0);
+	readcatalog(path, 0, 0);
 	g_free(path);
 	path = g_build_filename(rootdir, "models", "colab", "catalog", NULL);
-	readcatalog(path, 1);
+	readcatalog(path, 1, 0);
 	g_free(path);
+	path = g_build_filename(rootdir, "models", "catalog", NULL);
+	readcatalog(path, 1, 1);
+	g_free(path);
+	/* Whisper alone on Colab, sxn-models' none */
+	if (nmodels < MAXMODELS) {
+		Model *m = &models[nmodels++];
+
+		memset(m, 0, sizeof *m);
+		snprintf(m->name, sizeof m->name, "none");
+		snprintf(m->title, sizeof m->title, "Whisper alone");
+		snprintf(m->gpu, sizeof m->gpu, "T4");
+		m->remote = m->speech = 1;
+	}
 	if (g_file_get_contents("/proc/meminfo", &text, NULL, NULL)) {
 		char *line = strstr(text, "MemTotal:");
 
@@ -855,13 +835,15 @@ readcatalogs(void)
 	g_free(prog);
 }
 
+/* A model by sxn-agent's id: <name> (here first), or colab:<name>. */
 static int
-findmodel(const char *name)
+findmodel(const char *id)
 {
-	int i;
+	int i, remote = g_str_has_prefix(id, "colab:");
+	const char *name = remote ? id + 6 : id;
 
 	for (i = 0; i < nmodels; i++)
-		if (!strcmp(models[i].name, name))
+		if (!strcmp(models[i].name, name) && (!remote || models[i].remote) && !models[i].speech)
 			return i;
 	return -1;
 }
@@ -940,10 +922,49 @@ modelfits(const Model *m)
 	return m->remote || m->memory <= 0 || memtotal <= 0 || m->memory + 4 <= memtotal;
 }
 
+/* The id sxn-agent knows a model by: model:<name>, model:colab:<name> on
+ * Colab (model:<name> too there, from before, for one only Colab has). */
 static int
 modeldefault(const Model *m)
 {
-	return g_str_has_prefix(defaultagent, "model:") && !strcmp(defaultagent + 6, m->name);
+	const char *id = defaultagent + 6;
+	int i;
+
+	if (!g_str_has_prefix(defaultagent, "model:") || m->speech)
+		return 0;
+	if (!m->remote)
+		return !strcmp(id, m->name);
+	if (g_str_has_prefix(id, "colab:"))
+		return !strcmp(id + 6, m->name);
+	for (i = 0; i < nmodels; i++)
+		if (!models[i].remote && !strcmp(models[i].name, m->name))
+			return 0;
+	return !strcmp(id, m->name);
+}
+
+static void
+modelid(const Model *m, char *out, size_t size)
+{
+	snprintf(out, size, "%s%s", m->remote ? "colab:" : "", m->name);
+}
+
+/* The GPU a Colab line runs on: the machine's while it's up, else the one
+ * chosen unless the model needs a larger one. */
+static const char *
+colabgpu(const Model *m)
+{
+	static const char *order[] = { "T4", "L4", "A100", "H100" };
+	int i, chosen = -1, need = -1;
+
+	if (modelup(m) && *machinegpu)
+		return machinegpu;
+	for (i = 0; i < (int)LENGTH(order); i++) {
+		if (!strcmp(remotegpu, order[i]))
+			chosen = i;
+		if (!strcmp(m->gpu, order[i]))
+			need = i;
+	}
+	return chosen > need ? remotegpu : m->gpu;
 }
 
 /* What each model is doing, and which have lines: here, those downloaded
@@ -962,6 +983,20 @@ readmodels(void)
 	path = g_build_filename(modelconfig, "remote-text", NULL);
 	if (g_file_get_contents(path, &text, NULL, NULL))
 		snprintf(remotechosen, sizeof remotechosen, "%s", g_strstrip(text));
+	g_free(text);
+	g_free(path);
+	*remotegpu = *machinegpu = '\0';
+	path = g_build_filename(modelconfig, "remote-gpu", NULL);
+	text = NULL;
+	if (g_file_get_contents(path, &text, NULL, NULL))
+		snprintf(remotegpu, sizeof remotegpu, "%s", g_strstrip(text));
+	g_free(text);
+	g_free(path);
+	/* the runtime folder's colab-machine: its GPU first */
+	path = g_build_filename(modeldir, "colab-machine", NULL);
+	text = NULL;
+	if (g_file_get_contents(path, &text, NULL, NULL))
+		snprintf(machinegpu, sizeof machinegpu, "%.*s", (int)strcspn(text, "\t\n"), text);
 	g_free(text);
 	g_free(path);
 
@@ -1726,7 +1761,7 @@ modelsection(cairo_t *cr, int k, double y0, int draw)
 	double capth = dv_textheight(cr, font, DV_CAPTION), by, right;
 	int engaged = engagedline == MAXLINES + k ||
 	              (cursoron && curindex == mi && (curkind == H_MPLAY || curkind == H_MSTAR || curkind == H_MLAUNCH ||
-	                                              curkind == H_MREMOVE || curkind == H_MMARK));
+	                                              curkind == H_MREMOVE || curkind == H_MMARK || curkind == H_MCOLAB));
 	int def = modeldefault(m), up = modelup(m), down = !strcmp(shown(m), "downloading");
 	char tip[192], where[32], word[64], rest[300], full[400];
 	const double *colour;
@@ -1738,7 +1773,7 @@ modelsection(cairo_t *cr, int k, double y0, int draw)
 	if (draw) {
 		/* from the right: the terminal and the star, as a subscription's,
 		 * then start or stop, each keeping its place while hidden */
-		if (hasopencode) {
+		if (hasopencode && !m->speech) {
 			bx -= ab;
 			r = (DvRect){ bx, round(y + (headh - ab) / 2), ab, ab };
 			dv_iconbutton(cr, &theme, font, r, GL_LAUNCH, DV_TITLE,
@@ -1772,11 +1807,19 @@ modelsection(cairo_t *cr, int k, double y0, int draw)
 			              DV_OUTLINED | (lit(H_MPLAY, mi) || (engaged && dv_in(r, px, py)) ? DV_HOT : 0));
 			if (m->remote)
 				snprintf(tip, sizeof tip, up ? "Stop it and release the Colab machine"
-				                             : "Start it on a Colab %s, which costs compute units while it runs", m->gpu);
+				                             : "Start it on a Colab %s, which costs compute units while it runs",
+				         colabgpu(m));
 			else
 				snprintf(tip, sizeof tip, up ? "Stop it, freeing its memory" : m->here ? "Start it"
 				                                                                    : "Download it again, then start it");
 			addhit(r, H_MPLAY, mi, tip);
+		}
+		if (m->remote) {
+			bx -= 6 + ab;
+			r = (DvRect){ bx, round(y + (headh - ab) / 2), ab, ab };
+			dv_iconbutton(cr, &theme, font, r, GL_COLAB, DV_TITLE,
+			              DV_OUTLINED | (lit(H_MCOLAB, mi) || (engaged && dv_in(r, px, py)) ? DV_HOT : 0));
+			addhit(r, H_MCOLAB, mi, "Choose its GPU and models in the Colab panel");
 		}
 		textend = bx - 8;
 
@@ -1795,7 +1838,7 @@ modelsection(cairo_t *cr, int k, double y0, int draw)
 		x = namex + dv_label(cr, font, m->title, DV_BODY, PANGO_WEIGHT_BOLD, namex, y + (headh - nameh) / 2,
 		                     fmax(0, textend - namex), DV_LEFT);
 		if (m->remote)
-			snprintf(where, sizeof where, "Colab %s", m->gpu);
+			snprintf(where, sizeof where, "Colab %s", colabgpu(m));
 		else
 			snprintf(where, sizeof where, "This Mac");
 		if (x + 8 < textend) {
@@ -1950,19 +1993,17 @@ installed(const char *program)
 	return path != NULL;
 }
 
-/* The models' tiles: llama.cpp built here; the Colab CLI installed. */
+/* The models' tiles: llama.cpp built here; Colab's is its panel, which
+ * says what's missing. */
 static int
 runok(int i)
 {
 	char *path;
 	int ok;
 
-	if (!strcmp(choices[i].id, "local"))
-		path = g_build_filename(rootdir, "llama.cpp", "build", "bin", "llama-server", NULL);
-	else if ((path = g_find_program_in_path("colab")))
-		return g_free(path), 1;
-	else
-		path = g_build_filename(g_get_home_dir(), ".local", "bin", "colab", NULL);
+	if (strcmp(choices[i].id, "local"))
+		return 1;
+	path = g_build_filename(rootdir, "llama.cpp", "build", "bin", "llama-server", NULL);
 	ok = nmodels > 0 && g_file_test(path, G_FILE_TEST_IS_EXECUTABLE);
 	g_free(path);
 	return ok;
@@ -1984,8 +2025,7 @@ choicetip(int i, char *tip, size_t size)
 	if (choices[i].group == G_RUN)
 		snprintf(tip, size, "%s", !strcmp(choices[i].id, "local")
 		                              ? (choiceok(i) ? "Run a model on this Mac" : "llama.cpp isn't built here")
-		                              : (choiceok(i) ? "Run a model on a Colab GPU"
-		                                             : "The Colab CLI isn't installed: uv tool install google-colab-cli"));
+		                              : "Choose a GPU and a model on Colab");
 	else if (choices[i].more >= 0 || !strcmp(choices[i].id, "opencode-other"))
 		*tip = '\0';
 	else if (!choiceok(i))
@@ -2067,59 +2107,49 @@ picksection(cairo_t *cr, double y0, int draw)
 	return y - y0;
 }
 
-/* A catalog, a row each: the model's name and what it's for, and on the
- * right what it is here (running, downloaded, its size) over the memory it
- * takes, or the GPU it takes on Colab. One too large for this machine's
- * memory is dimmed. */
+/* This Mac's catalog, a row each: the model's name and what it's for, and
+ * on the right what it is here (running, downloaded, its size) over the
+ * memory it takes. One too large for this machine's memory is dimmed. */
 static double
 modellist(cairo_t *cr, double y0, int draw)
 {
-	int remote = addmore == G_MORECOLAB, i, ok, hot, chosen;
+	int i, ok, hot;
 	double y = y0, nameh = dv_textheight(cr, font, DV_BODY), capth = dv_textheight(cr, font, DV_CAPTION);
 	double rowh = 8 + nameh + 2 + capth + 8, markw = 20, rw, mh;
 	char top[64], under[64], tip[192];
 
-	y += dv_header(cr, &theme, font, draw ? (remote ? "ON A COLAB GPU" : "ON THIS MAC") : NULL, ox, y);
-	if (!modelsmall[remote])
-		modelsmall[remote] = loadmarksize(remote ? "colab" : "local", (int)markw);
+	y += dv_header(cr, &theme, font, draw ? "ON THIS MAC" : NULL, ox, y);
+	if (!modelsmall)
+		modelsmall = loadmarksize("local", (int)markw);
 	for (i = 0; i < nmodels; i++) {
 		Model *m = &models[i];
 		DvRect r = { ox, y + 4, cw, rowh };
 
-		if (m->remote != remote)
+		if (m->remote)
 			continue;
 		y += 4 + rowh;
 		if (!draw)
 			continue;
 		ok = modelfits(m);
 		hot = ok && (lit(H_MPICK, i) || dv_in(r, px, py));
-		chosen = remote && !strcmp(m->name, remotechosen);
 		if (modelup(m))
 			snprintf(top, sizeof top, "Running");
 		else if (!strcmp(shown(m), "downloading"))
 			snprintf(top, sizeof top, "Downloading");
-		else if (!remote && m->here)
+		else if (m->here)
 			snprintf(top, sizeof top, "Downloaded");
-		else if (chosen)
-			snprintf(top, sizeof top, "Chosen");
-		else if (remote)
-			snprintf(top, sizeof top, "%s", m->gpu);
 		else
 			snprintf(top, sizeof top, "%.1f GB", gb(m->gib));
-		if (remote)
-			snprintf(under, sizeof under, "%s and up", m->gpu);
-		else if (m->memory > 0)
+		if (m->memory > 0)
 			snprintf(under, sizeof under, "needs %.0f GB", m->memory);
 		else
 			*under = '\0';
-		if (remote && !strcmp(top, m->gpu))
-			*under = '\0', snprintf(top, sizeof top, "%s and up", m->gpu);
 
 		cairo_push_group(cr);
 		dv_surface(cr, r, theme.fg, hot ? DV_HOT : 0);
-		if (modelsmall[remote]) {
-			mh = markheight(modelsmall[remote]);
-			cairo_set_source_surface(cr, modelsmall[remote], r.x + 8, round(r.y + (rowh - mh) / 2));
+		if (modelsmall) {
+			mh = markheight(modelsmall);
+			cairo_set_source_surface(cr, modelsmall, r.x + 8, round(r.y + (rowh - mh) / 2));
 			cairo_paint(cr);
 		}
 		rw = fmax(dv_textwidth(cr, font, top, DV_CAPTION, PANGO_WEIGHT_NORMAL),
@@ -2130,7 +2160,7 @@ modellist(cairo_t *cr, double y0, int draw)
 		dv_darker(cr, theme.fg, 1.55, 1);
 		dv_label(cr, font, m->about, DV_CAPTION, PANGO_WEIGHT_NORMAL, r.x + 8 + markw + 10, r.y + 8 + nameh + 2,
 		         r.w - (8 + markw + 10) - rw - 16, DV_LEFT);
-		if (modelup(m) || chosen || (!remote && m->here))
+		if (modelup(m) || m->here)
 			dv_rgba(cr, theme.accent, 1);
 		dv_label(cr, font, top, DV_CAPTION, PANGO_WEIGHT_NORMAL, r.x + r.w - 8, r.y + 8 + (nameh - capth) / 2, 0,
 		         DV_RIGHT);
@@ -2144,9 +2174,7 @@ modellist(cairo_t *cr, double y0, int draw)
 		if (!ok)
 			snprintf(tip, sizeof tip, "It needs about %.0f GB of memory; this Mac has %.0f GB", m->memory, memtotal);
 		else if (modelup(m))
-			snprintf(tip, sizeof tip, remote ? "It runs on Colab now" : "It runs here now");
-		else if (remote)
-			snprintf(tip, sizeof tip, "Start it on a Colab %s, which costs compute units while it runs", m->gpu);
+			snprintf(tip, sizeof tip, "It runs here now");
 		else if (m->here)
 			snprintf(tip, sizeof tip, "Make it the default and start it");
 		else
@@ -2155,10 +2183,7 @@ modellist(cairo_t *cr, double y0, int draw)
 	}
 	y += 12;
 	dv_darker(cr, theme.fg, 1.55, 1);
-	y += wrapped(cr, remote ? "A Colab machine costs compute units while it runs. Stop it from its line; logging "
-	                          "out releases it too."
-	                        : "Models here run on the processor. Starting one stops the one running, here or "
-	                          "on Colab.",
+	y += wrapped(cr, "Models here run on the processor. Starting one stops the one running, here or on Colab.",
 	             DV_CAPTION, PANGO_WEIGHT_NORMAL, ox, y, cw, draw);
 	return y - y0;
 }
@@ -2171,7 +2196,7 @@ moresection(cairo_t *cr, double y0, int draw)
 	double y = y0, rowh = 36, markw = 20, nameh = dv_textheight(cr, font, DV_BODY);
 	int i;
 
-	if (addmore == G_MORELOCAL || addmore == G_MORECOLAB)
+	if (addmore == G_MORELOCAL)
 		return modellist(cr, y0, draw);
 
 	y += dv_header(cr, &theme, font, draw ? (addmore == G_MORESUB ? "USE A SUBSCRIPTION" : "USE PAY AS YOU GO") : NULL,
@@ -2688,8 +2713,8 @@ modelplay(int mi)
 	}
 }
 
-/* A row of a catalog: the model starts (downloading first, if it must),
- * and the panel goes back to the lines to show it. */
+/* A row of this Mac's catalog: the model starts (downloading first, if it
+ * must), and the panel goes back to the lines to show it. */
 static void
 pickmodel(int mi)
 {
@@ -2699,23 +2724,31 @@ pickmodel(int mi)
 		return;
 	setadding(0);
 	if (!modelup(m) && !modelpassing(m)) {
-		if (m->remote) {
-			models_do("remote", "start", m->name);
-			setpend(m, "starting");
-		} else {
-			models_do("use", m->name, NULL);
-			setpend(m, m->here ? "starting" : "downloading");
-		}
+		models_do("use", m->name, NULL);
+		setpend(m, m->here ? "starting" : "downloading");
 	}
 }
 
 static void
 modellaunch(int mi)
 {
-	char *argv[] = { "sxn-agent", "model", models[mi].name, NULL };
+	char id[64], *argv[] = { "sxn-agent", "model", id, NULL };
 
-	if (!hasopencode)
+	if (!hasopencode || models[mi].speech)
 		return;
+	modelid(&models[mi], id, sizeof id);
+	spawn(argv);
+	quit();
+}
+
+/* The Colab panel, from the same place on the bar (sxn-panel closes this
+ * one as it opens it; this one goes first, letting go of the keyboard). */
+static void
+opencolab(void)
+{
+	char x[16], *argv[] = { "sxn-panel", "colab", x, NULL };
+
+	snprintf(x, sizeof x, "%d", wl ? anchor : (int)lround(anchor * xk));
 	spawn(argv);
 	quit();
 }
@@ -2723,11 +2756,12 @@ modellaunch(int mi)
 static void
 modelstar(int mi)
 {
-	char agent[64], *argv[] = { "sxn-agent", "default", agent, NULL };
+	char agent[64], id[56], *argv[] = { "sxn-agent", "default", agent, NULL };
 
-	if (!hasopencode || modeldefault(&models[mi]))
+	if (!hasopencode || models[mi].speech || modeldefault(&models[mi]))
 		return;
-	snprintf(agent, sizeof agent, "model:%s", models[mi].name);
+	modelid(&models[mi], id, sizeof id);
+	snprintf(agent, sizeof agent, "model:%s", id);
 	spawn(argv);
 	snprintf(defaultagent, sizeof defaultagent, "%s", agent);
 	redraw();
@@ -3053,6 +3087,10 @@ chooseadd(int i)
 
 	if (choices[i].group == G_RUN && !choiceok(i))
 		return;
+	if (choices[i].more == G_MORECOLAB) {
+		opencolab();
+		return;
+	}
 	/* More opens its list; the rest of OpenCode's providers sign in there */
 	if (choices[i].more >= 0) {
 		addmore = choices[i].more;
@@ -3244,6 +3282,9 @@ activate(int kind, int index)
 	case H_MPICK:
 		pickmodel(index);
 		break;
+	case H_MCOLAB:
+		opencolab();
+		break;
 	}
 }
 
@@ -3253,7 +3294,7 @@ activate(int kind, int index)
  * line's mark, star and terminal and each of its accounts not in use
  * (Autoswitch, Use), then the starters two by two. On the add screen: the X,
  * then the subscriptions. */
-typedef struct { int kind[3], index[3], n; } Row;
+typedef struct { int kind[4], index[4], n; } Row;
 
 static int
 rows(Row *out, int max)
@@ -3275,9 +3316,9 @@ rows(Row *out, int max)
 						r = &out[n++], r->n = 0;
 					r->kind[r->n] = H_CHOICE, r->index[r->n++] = i;
 				}
-		} else if (addstage == ADD_MORE && (addmore == G_MORELOCAL || addmore == G_MORECOLAB)) {
+		} else if (addstage == ADD_MORE && addmore == G_MORELOCAL) {
 			for (i = 0; i < nmodels; i++)
-				if (models[i].remote == (addmore == G_MORECOLAB) && modelfits(&models[i]))
+				if (!models[i].remote && modelfits(&models[i]))
 					r = &out[n++], r->n = 0, r->kind[r->n] = H_MPICK, r->index[r->n++] = i;
 		} else if (addstage == ADD_MORE) {
 			for (i = 0; i < (int)LENGTH(choices); i++)
@@ -3315,9 +3356,11 @@ rows(Row *out, int max)
 
 		r = &out[n];
 		r->n = 0;
+		if (m->remote)
+			r->kind[r->n] = H_MCOLAB, r->index[r->n++] = mlines[i];
 		if (!modelpassing(m))
 			r->kind[r->n] = H_MPLAY, r->index[r->n++] = mlines[i];
-		if (hasopencode) {
+		if (hasopencode && !m->speech) {
 			r->kind[r->n] = H_MSTAR, r->index[r->n++] = mlines[i];
 			r->kind[r->n] = H_MLAUNCH, r->index[r->n++] = mlines[i];
 		}
@@ -3598,7 +3641,8 @@ motion(double x, double y)
 	               hits[i].kind == H_ADD || hits[i].kind == H_HEROLAUNCH || hits[i].kind == H_CHOICE ||
 	               hits[i].kind == H_PASTELINK || hits[i].kind == H_REOPEN || hits[i].kind == H_FIELDOK ||
 	               hits[i].kind == H_MMARK || hits[i].kind == H_MPLAY || hits[i].kind == H_MSTAR ||
-	               hits[i].kind == H_MLAUNCH || hits[i].kind == H_MREMOVE || hits[i].kind == H_MPICK)) {
+	               hits[i].kind == H_MLAUNCH || hits[i].kind == H_MREMOVE || hits[i].kind == H_MPICK ||
+	               hits[i].kind == H_MCOLAB)) {
 		curkind = hits[i].kind;
 		curindex = hits[i].index;
 	}

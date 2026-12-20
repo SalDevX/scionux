@@ -17,7 +17,8 @@
 # provider opens OpenCode in a new terminal on a key provider's model
 #          (deepseek, fireworks, openrouter, minimax, synthetic, zai)
 # model    opens OpenCode in a new terminal on a model sxn-models serves,
-#          here or on Colab, starting it first; as the default agent it is
+#          here or on Colab (colab:<name> for one of this machine's models
+#          there), starting it first; as the default agent it is
 #          model:<name>
 # pick     chooses the default from the agents installed
 # prompt   opens it in a new terminal, starting on <text>
@@ -193,7 +194,7 @@ print(json.dumps({
                       "options": {"chat_template_kwargs": {"enable_thinking": False}}}},
   }},
   "model": "llamacpp/" + name,
-}))' "$name" "$context" "$("$models" key)")
+}))' "${name#colab:}" "$context" "$("$models" key)")
   (( ${#sandbox[@]} )) || cd "$(workdir)" || return
   if [[ -n ${2:-} ]]; then
     OPENCODE_CONFIG_CONTENT=$config exec "${sandbox[@]}" opencode --standalone --prompt "$2"

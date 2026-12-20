@@ -15,31 +15,43 @@
 #   sxn-models default text|speech  the default model of a kind
 #   sxn-models ensure <name>        start a text model, here or on Colab, unless it's served
 #   sxn-models info <name>          where a text model runs and its context, tab-separated
+#                                   (colab:<name> is one of this machine's models on Colab)
 #   sxn-models serve <name>         run the server in the foreground (the unit's command)
 #
 # The endpoint is http://127.0.0.1:11435/v1, with the API key in
 # ~/.config/scionux/models/key and the model's name as the model.
 #
 # The same, on a Colab GPU (the Colab CLI, signed in once with `colab usage`):
-#   sxn-models remote start [gpu] [name]  a machine (the GPU the model needs
-#                                   unless named: T4, L4, A100, H100), the text
-#                                   model and Whisper on it, and the tunnel; the
+#   sxn-models remote start [gpu] [name|none]  a machine, the text model (any
+#                                   in either catalog; none for Whisper alone)
+#                                   and Whisper on it, and the tunnel; the
 #                                   endpoint stays the same and dictation uses it
 #   sxn-models remote stop          release the machine
 #   sxn-models remote forget        release it and forget the model chosen
+#   sxn-models remote gpu [T4|L4|A100|H100|auto]  the GPU to ask for, unless
+#                                   the model needs a larger one
+#   sxn-models remote speech [on|off]  Whisper beside the text model
+#   sxn-models remote idle [minutes]   release the machine once its models
+#                                   go unused that long (30; 0 never)
+#   sxn-models remote usage         the balance, and the GPUs the plan offers
+#   sxn-models remote signin        sign in to Colab, in this terminal
 #   sxn-models remote status        the machine, its cost and what it serves
 #   sxn-models remote logs [lines]  the servers' logs there
 #   sxn-models remote list          what it can serve
 #
 # What each is doing is in $XDG_RUNTIME_DIR/sxn-models/, which the agents
-# panel follows: a file a job (local, colab, get-<name>), its line the model,
-# what it's doing (downloading, loading, running, failed; on Colab also
-# asking, setup, reconnecting, releasing) and a detail, tab-separated.
+# and Colab panels follow: a file a job (local, colab, get-<name>), its line
+# the model, what it's doing (downloading, loading, running, failed; on
+# Colab also asking, setup, reconnecting, releasing) and a detail,
+# tab-separated. Beside them, for Colab: colab-machine (its GPU, when it was
+# made, its rate an hour and the speech model on it), colab-used (when its
+# models were last used) and colab-account (`remote usage`'s answer).
 
 root="$(dirname "$(readlink -f "$0")")/.."
 catalog="$root/models/catalog"
 store="$HOME/.local/share/scionux/models"
 config="$HOME/.config/scionux/models"
+state="${XDG_STATE_HOME:-$HOME/.local/state}/scionux/models"
 runtime="${XDG_RUNTIME_DIR:-/tmp}/sxn-models"
 unit=sxn-model.service
 port=11435
@@ -54,14 +66,29 @@ context=32768
 colab="$(command -v colab || echo "$HOME/.local/bin/colab")"
 session=sxn-models
 remoteunit=sxn-model-remote.service
+idleunit=sxn-model-idle.service
+# Colab's GPUs smallest first, as the catalog's gpu column compares them (it
+# also offers G4, used only when named).
+gpus=(T4 L4 A100 H100)
 remotecatalog="$root/models/colab/catalog"
 sock="${XDG_RUNTIME_DIR:-/tmp}/sxn-model-remote.ssh"
 sshkey="$config/colab_ed25519"
 llamatag=b13042
 speechport=11436
 
+# The catalog in use: this machine's, or on Colab ($prefix set) Colab's
+# followed by this machine's text models, which a GPU runs as well.
+catalogtext() {
+  if [[ -n ${prefix:-} ]]; then
+    cat "$remotecatalog"
+    awk -F'\t' '!/^#/ && $2 == "text"' "$catalog"
+  else
+    cat "$catalog"
+  fi
+}
+
 entry() {
-  awk -F'\t' -v name="$1" '!/^#/ && $1 == name' "$catalog"
+  catalogtext | awk -F'\t' -v name="$1" '!/^#/ && $1 == name { print; exit }'
 }
 
 field() {
@@ -76,7 +103,7 @@ default() {
   if [[ -n $saved && -n $(entry "$saved") ]]; then
     echo "$saved"
   else
-    awk -F'\t' -v kind="$1" '!/^#/ && $2 == kind { print $1; exit }' "$catalog"
+    catalogtext | awk -F'\t' -v kind="$1" '!/^#/ && $2 == kind { print $1; exit }'
   fi
 }
 
@@ -102,6 +129,16 @@ unphase() {
   rm -f "$runtime/$1"
 }
 
+# One start at a time, here or on Colab: a second (the agents panel's button
+# and an agent opening on the model, say) waits for the first to finish, and
+# then finds what it started. Two setups at once on one machine took each
+# other's downloads away. The lock goes with the process.
+onestart() {
+  mkdir -p "$runtime"
+  exec 9>"$runtime/.start.lock"
+  flock 9
+}
+
 # The model a job's file says is running, if it is.
 running() {
   [[ -f $runtime/$1 ]] && awk -F'\t' '$2 == "running" { print $1 }' "$runtime/$1"
@@ -115,9 +152,9 @@ list() {
     mark=" "
     [[ -f $store/$file ]] && mark="*"
     # on Colab, the smallest GPU it fits
-    [[ -n $prefix && -n $last ]] && about="$about ($last and up)"
+    [[ -n $prefix && $kind == text ]] && about="$about ($(gpuneed "$name") and up)"
     printf '%-18s %-7s %-9s %s\n' "$name$mark" "$kind" "$size" "$about"
-  done <"$catalog"
+  done < <(catalogtext)
   echo
   if [[ -n $prefix ]]; then
     echo "Defaults: text $(default text), speech $(default speech)"
@@ -193,6 +230,7 @@ writeunit() {
 start() {
   local name=${1:-$(default text)}
   require "$name"
+  onestart
   if [[ $(field "$name" 2) != "text" ]]; then
     echo "$name is a speech model; dictation loads it by itself." >&2
     exit 1
@@ -274,13 +312,14 @@ status() {
 }
 
 # Where a text model runs and the context it's served with: local or colab.
+# colab:<name> is one of this machine's models on Colab.
 info() {
-  if [[ -n $(entry "$1") ]]; then
+  if [[ $1 != colab:* && -n $(entry "$1") ]]; then
     printf 'local\t%s\n' "$context"
     return
   fi
-  local catalog=$remotecatalog
-  require "$1"
+  local prefix=remote-
+  require "${1#colab:}"
   printf 'colab\t%s\n' "$context"
 }
 
@@ -288,12 +327,13 @@ info() {
 # (sxn-agent, before it opens an agent on one); returns when it answers.
 ensure() {
   local name=$1
-  if [[ -n $(entry "$name") ]]; then
+  if [[ $name != colab:* && -n $(entry "$name") ]]; then
     [[ $(running local) == "$name" ]] && return 0
     start "$name"
     return
   fi
-  local catalog=$remotecatalog prefix=remote-
+  local prefix=remote-
+  name=${name#colab:}
   require "$name"
   [[ $(running colab) == "$name" ]] && return 0
   remotestart "$name"
@@ -386,32 +426,114 @@ release() {
   machine
   if (( $? == 1 )); then
     unphase colab
+    rm -f "$runtime/colab-machine" "$runtime/colab-used"
     return 0
   fi
   echo "Releasing the Colab machine"
   [[ -f $runtime/colab ]] && phase colab "$(colabfield 1)" releasing
   "$colab" stop -s "$session"
   unphase colab
+  rm -f "$runtime/colab-machine" "$runtime/colab-used"
+}
+
+# A file of the runtime folder's, replaced whole: put <file> <text>.
+put() {
+  mkdir -p "$runtime"
+  printf '%s\n' "$2" >"$runtime/.$1" && mv "$runtime/.$1" "$runtime/$1"
+}
+
+# What the machine is: its GPU, when it was made, its rate an hour (once
+# known) and the speech model on it (- for none), tab-separated.
+machinefield() {
+  cut -f"$1" "$runtime/colab-machine" 2>/dev/null
+}
+
+# The GPU a model needs on Colab: the catalog's last column for Colab's
+# own, a T4 for this machine's models and for Whisper alone.
+gpuneed() {
+  local need=
+  [[ $1 != none ]] && need="$(field "$1" 7)"
+  [[ " ${gpus[*]} " == *" $need "* ]] || need=T4
+  echo "$need"
+}
+
+gpurank() {
+  local i
+  for i in "${!gpus[@]}"; do
+    [[ ${gpus[i]} == "$1" ]] && { echo "$i"; return; }
+  done
+  echo -1
+}
+
+# The GPU to ask for: the one chosen (remote-gpu), unless the model needs a
+# larger one.
+gpufor() {
+  local chosen need
+  chosen="$(cat "$config/remote-gpu" 2>/dev/null)"
+  need="$(gpuneed "$1")"
+  if [[ -z $chosen ]] || (( $(gpurank "$chosen") >= 0 && $(gpurank "$chosen") < $(gpurank "$need") )); then
+    echo "$need"
+  else
+    echo "$chosen"
+  fi
+}
+
+# A GPU with its article: a T4, an L4, an A100.
+a() {
+  [[ $1 == T4 ]] && echo "a $1" || echo "an $1"
+}
+
+# The machine Colab has, by its GPU: T4, L4...
+machinegpu() {
+  "$colab" status -s "$session" 2>/dev/null </dev/null | grep -o 'Hardware: [^|]*' | sed 's/^Hardware: //; s/ *$//'
+}
+
+# A new machine for remotestart, with its GPU and speech model.
+newmachine() {
+  echo "Asking Colab for $(a "$gpu") machine"
+  phase colab "$name" asking "Asking Colab for $(a "$gpu") machine"
+  if ! "$colab" new -s "$session" --gpu "$gpu" </dev/null; then
+    phase colab "$name" failed "Colab didn't give $(a "$gpu") machine"
+    return 1
+  fi
+  put colab-machine "$gpu"$'\t'"$(date +%s)"$'\t\t'"$speech"
 }
 
 remotestart() {
-  local catalog=$remotecatalog prefix=remote- gpu name arg speech i line last status hardware rate
+  local prefix=remote- gpu name arg speech speechurl text i line last status hardware rate since saved
   for arg; do
     case ${arg^^} in
       T4 | L4 | G4 | A100 | H100) gpu=${arg^^} ;;
       *) name=$arg ;;
     esac
   done
+  # The model chosen last, none included, unless one is named.
+  saved="$(cat "$config/remote-text" 2>/dev/null)"
+  [[ -z $name && ( $saved == none || -n $(entry "$saved") ) ]] && name=$saved
   name=${name:-$(default text)}
-  require "$name"
-  if [[ $(field "$name" 2) != "text" ]]; then
-    echo "$name is a speech model; name a text one (sxn-models remote list)." >&2
+  if [[ $name != none ]]; then
+    require "$name"
+    if [[ $(field "$name" 2) != "text" ]]; then
+      echo "$name is a speech model; name a text one (sxn-models remote list)." >&2
+      exit 1
+    fi
+  fi
+  speech=-
+  [[ $(cat "$config/remote-speech" 2>/dev/null) != off ]] && speech="$(default speech)"
+  if [[ $name == none && $speech == - ]]; then
+    echo "Nothing to run: no text model, and Whisper is off (sxn-models remote speech on)." >&2
     exit 1
   fi
-  # The smallest GPU it fits, the catalog's last column.
-  gpu=${gpu:-$(field "$name" 7)}
-  gpu=${gpu:-T4}
-  speech="$(default speech)"
+  mkdir -p "$config"
+  # A GPU named here is the one chosen from now on.
+  [[ -n $gpu ]] && echo "$gpu" >"$config/remote-gpu"
+  gpu=${gpu:-$(gpufor "$name")}
+  onestart
+  if [[ $(running colab) == "$name" && $(machinefield 1) == "$gpu" && $(machinefield 4) == "$speech" ]] &&
+    systemctl --user is-active -q "$remoteunit"; then
+    echo "$name already runs on $(a "$gpu") Colab machine"
+    return 0
+  fi
   if [[ ! -x $colab ]]; then
     echo "The Colab CLI isn't installed: uv tool install google-colab-cli, then colab usage to sign in." >&2
     phase colab "$name" failed "The Colab CLI isn't installed"
@@ -427,20 +549,25 @@ remotestart() {
     phase colab "$name" failed "Something here already listens on port $port"
     exit 1
   fi
-  mkdir -p "$config"
   echo "$name" >"$config/remote-text"
   colabkey || exit 1
-  phase colab "$name" asking "Asking Colab for a $gpu machine"
+  phase colab "$name" asking "Asking Colab for $(a "$gpu") machine"
   machine
   case $? in
-    0) echo "Using the Colab machine already running" ;;
-    1)
-      echo "Asking Colab for a $gpu machine"
-      if ! "$colab" new -s "$session" --gpu "$gpu" </dev/null; then
-        phase colab "$name" failed "Colab didn't give a $gpu machine"
-        exit 1
+    0)
+      hardware="$(machinegpu)"
+      if [[ -n $hardware && $hardware != "$gpu" ]]; then
+        echo "Releasing the $hardware machine for $(a "$gpu") one"
+        remotestop >/dev/null || exit 1
+        newmachine || exit 1
+      else
+        echo "Using the Colab machine already running"
+        # one made before this file was kept: its age is unknown
+        since="$(machinefield 2)"
+        put colab-machine "$gpu"$'\t'"${since:-$(date +%s)}"$'\t'"$(machinefield 3)"$'\t'"$speech"
       fi
       ;;
+    1) newmachine || exit 1 ;;
     3)
       echo "Sign in to Colab first, in a terminal: colab usage" >&2
       phase colab "$name" failed "Sign in to Colab first: colab usage, in a terminal"
@@ -453,6 +580,7 @@ remotestart() {
       ;;
   esac
   writeunit "$remoteunit" || exit 1
+  writeunit "$idleunit" || exit 1
   systemctl --user daemon-reload
   # Started, never restarted: a restart would release the machine.
   systemctl --user start "$remoteunit"
@@ -467,11 +595,15 @@ remotestart() {
     exit 1
   fi
   # The setup and the speech server go over as one archive; what the setup
-  # says is shown here and in the panel.
+  # says is shown here and in the panels. - is a part left out.
   phase colab "$name" setup "Setting up"
+  text=(- - -)
+  [[ $name != none ]] && text=("$name" "$(field "$name" 3)" "$(field "$name" 4)")
+  speechurl=-
+  [[ $speech != - ]] && speechurl="$(field "$speech" 4)"
   tar -C "$root/models/colab" -c setup speech.py |
     onmachine "mkdir -p /content/sxn && tar -x -C /content/sxn && bash /content/sxn/setup $(printf '%q ' \
-      "$llamatag" "$name" "$(field "$name" 3)" "$(field "$name" 4)" "$(field "$speech" 4)" "$context") 2>&1" |
+      "$llamatag" "${text[@]}" "$speechurl" "$context") 2>&1" |
     while IFS= read -r line; do
       echo "$line"
       phase colab "$name" setup "$line"
@@ -483,23 +615,34 @@ remotestart() {
     echo "The machine still runs: sxn-models remote logs, and sxn-models remote stop to release it." >&2
     exit 1
   fi
-  hardware="$("$colab" status -s "$session" 2>/dev/null | grep -o 'Hardware: [^|]*' | sed 's/^Hardware: //; s/ *$//')"
-  rate="$("$colab" usage 2>/dev/null | awk -F': *' '/Usage rate/ { sub("/hr", "", $2); print $2 }')"
+  hardware="$(machinegpu)"
+  # the rate of what runs, which `usage` learns for the GPU
+  remoteusage >/dev/null
+  rate="$(machinefield 3)"
   phase colab "$name" running "${hardware:-$gpu}${rate:+ · $rate units an hour}"
-  echo "On Colab: $name at http://127.0.0.1:$port/v1, and $speech for dictation."
+  systemctl --user restart "$idleunit"
+  if [[ $name == none ]]; then
+    echo "On Colab: $speech for dictation."
+  elif [[ $speech == - ]]; then
+    echo "On Colab: $name at http://127.0.0.1:$port/v1."
+  else
+    echo "On Colab: $name at http://127.0.0.1:$port/v1, and $speech for dictation."
+  fi
   echo "It costs compute units until sxn-models remote stop."
 }
 
 remotestop() {
   # The unit's ExecStopPost releases the machine; this, if the tunnel had
-  # already ended.
+  # already ended. The idle watcher, unless it is what stops it.
   [[ -f $runtime/colab ]] && phase colab "$(colabfield 1)" releasing
+  [[ -z ${fromwatch:-} ]] && systemctl --user stop "$idleunit" 2>/dev/null
   systemctl --user stop "$remoteunit" 2>/dev/null
   release
   machine
   case $? in
     1)
       unphase colab
+      rm -f "$runtime/colab-machine" "$runtime/colab-used"
       echo "The Colab machine is released."
       ;;
     0) echo "The Colab machine still runs: colab stop -s $session" >&2; return 1 ;;
@@ -507,10 +650,118 @@ remotestop() {
   esac
 }
 
+# The idle watcher's loop (sxn-model-idle.service): the models' counters,
+# through the tunnel, each minute, since nothing announces a request. Once
+# none has come for the minutes in remote-idle (30 unless set; 0 is never),
+# the machine goes back. It ends when the machine does.
+watch() {
+  local minutes used now seen was= busy text speech
+  used=$(date +%s)
+  put colab-used "$used"
+  while [[ -f $runtime/colab ]]; do
+    sleep 60
+    now=$(date +%s)
+    text="$(curl -s --max-time 5 "http://127.0.0.1:$port/metrics")"
+    speech="$(curl -s --max-time 5 "http://127.0.0.1:$speechport/uses")"
+    # a dropped tunnel says nothing either way
+    [[ -z $text && -z $speech ]] && continue
+    busy="$(awk '$1 == "llamacpp:requests_processing" { print int($2) }' <<<"$text")"
+    seen="$(awk '$1 == "llamacpp:n_decode_total" { print $2 }' <<<"$text")/$speech"
+    if [[ -n $was && $seen != "$was" ]] || ((${busy:-0} > 0)); then
+      used=$now
+      put colab-used "$used"
+    fi
+    was=$seen
+    minutes="$(cat "$config/remote-idle" 2>/dev/null)"
+    [[ $minutes =~ ^[0-9]+$ ]] || minutes=30
+    if ((minutes > 0 && now - used >= minutes * 60)) && [[ $(colabfield 2) == "running" ]]; then
+      echo "Unused for $minutes minutes: releasing the machine"
+      notify-send -a Colab "Colab GPU released" "Nothing used it for $minutes minutes." 2>/dev/null
+      fromwatch=1 remotestop
+      exit 0
+    fi
+  done
+}
+
+# The account, for the Colab panel, in the runtime folder's colab-account:
+# the balance, the rate of what runs, how many machines, and the GPUs the
+# plan offers; and each GPU's rate, learned while it runs, in colab-rates.
+# The CLI prints the GPUs only in its debug log, which also holds the
+# sign-in token: only the answer's figures are kept.
+remoteusage() {
+  local answer rate machines gpu
+  mkdir -p "$runtime" "$state"
+  if [[ ! -x $colab ]]; then
+    put colab-account "cli"$'\t'"missing"
+    echo "The Colab CLI isn't installed: uv tool install google-colab-cli" >&2
+    return 1
+  fi
+  answer="$("$colab" --logtostderr usage </dev/null 2>&1 | python3 -Ic '
+import json, re, sys, time
+text = sys.stdin.read()
+out = {}
+m = re.search(r"\{\"currentBalance\".*\}", text)
+if m:
+    try:
+        j = json.loads(m.group(0))
+        out["balance"] = "%.2f" % j.get("currentBalance", 0)
+        out["rate"] = "%.2f" % j.get("consumptionRateHourly", 0)
+        out["machines"] = "%d" % j.get("assignmentsCount", 0)
+        for key, name in (("eligibleGpus", "eligible"), ("ineligibleGpus", "ineligible")):
+            if isinstance(j.get(key), list):
+                out[name] = " ".join(str(g) for g in j[key])
+    except ValueError:
+        pass
+if "balance" not in out:
+    for name, pattern in (("balance", r"Current balance: ([0-9.]+)"), ("rate", r"Usage rate: ([0-9.]+)"),
+                          ("machines", r"Active assignments: ([0-9]+)")):
+        found = re.search(pattern, text)
+        if found:
+            out[name] = found.group(1)
+if "balance" not in out:
+    out["problem"] = "signin" if "To authorize colab-cli" in text else "noanswer"
+out["checked"] = "%d" % time.time()
+print("\n".join(k + "\t" + v for k, v in out.items()))
+')"
+  put colab-account "$answer"
+  # One machine running, ours: its rate is that GPU's.
+  rate="$(awk -F'\t' '$1 == "rate" { print $2 }' <<<"$answer")"
+  machines="$(awk -F'\t' '$1 == "machines" { print $2 }' <<<"$answer")"
+  gpu="$(machinefield 1)"
+  if [[ -n $gpu && $machines == 1 && -n $rate && $rate != 0.00 ]]; then
+    put colab-machine "$gpu"$'\t'"$(machinefield 2)"$'\t'"$rate"$'\t'"$(machinefield 4)"
+    { grep -v "^$gpu"$'\t' "$state/colab-rates" 2>/dev/null; printf '%s\t%s\n' "$gpu" "$rate"; } >"$state/.colab-rates" &&
+      mv "$state/.colab-rates" "$state/colab-rates"
+  fi
+  if grep -q '^problem'$'\t''signin' <<<"$answer"; then
+    echo "Sign in to Colab first: sxn-models remote signin" >&2
+    return 1
+  elif grep -q '^problem' <<<"$answer"; then
+    echo "Colab doesn't answer." >&2
+    return 1
+  fi
+  awk -F'\t' '$1 == "balance" { printf "%s compute units left\n", $2 }
+    $1 == "eligible" { printf "GPUs on your plan: %s\n", $2 }' <<<"$answer"
+}
+
+# A setting of one word in the config folder: shown, or set to $2 (auto
+# deletes it).
+setting() {
+  local file="$config/$1"
+  if [[ -z ${2:-} ]]; then
+    cat "$file" 2>/dev/null || echo "${3:-not set}"
+  elif [[ $2 == auto ]]; then
+    rm -f "$file"
+  else
+    mkdir -p "$config"
+    echo "$2" >"$file"
+  fi
+}
+
 remotestatus() {
-  local catalog=$remotecatalog prefix=remote- tunnel hardware text
+  local prefix=remote- tunnel hardware text
   tunnel="$(systemctl --user is-active "$remoteunit" 2>/dev/null)"
-  hardware="$("$colab" status -s "$session" 2>/dev/null | grep -o 'Hardware: [^|]*' | sed 's/^Hardware: //; s/ *$//')"
+  hardware="$(machinegpu)"
   if [[ -z $hardware ]]; then
     echo "No Colab machine."
     [[ $tunnel == active ]] && echo "The tunnel waits for one: sxn-models remote stop"
@@ -520,15 +771,15 @@ remotestatus() {
   text="$(curl -s --max-time 3 "http://127.0.0.1:$port/v1/models" | grep -o '"id":"[^"]*"' | head -1 | cut -d'"' -f4)"
   if [[ -n $text ]]; then
     echo "$text is running on http://127.0.0.1:$port/v1"
-  else
+  elif [[ $(colabfield 1) != none ]]; then
     echo "The text model doesn't answer: sxn-models remote logs"
   fi
   if [[ $(curl -s --max-time 3 "http://127.0.0.1:$speechport/health") == ok ]]; then
     echo "Dictation uses $(default speech)"
-  else
+  elif [[ $(machinefield 4) != - ]]; then
     echo "The speech model doesn't answer: sxn-models remote logs"
   fi
-  "$colab" usage 2>/dev/null | grep -E 'balance|rate'
+  "$colab" usage 2>/dev/null </dev/null | grep -E 'balance|rate'
 }
 
 remote() {
@@ -540,12 +791,34 @@ remote() {
       rm -f "$config/remote-text"
       unphase colab
       ;;
+    gpu)
+      if [[ -n ${2:-} && ${2^^} != AUTO && " ${gpus[*]} G4 " != *" ${2^^} "* ]]; then
+        echo "Colab's GPUs: ${gpus[*]} G4, or auto." >&2
+        exit 1
+      fi
+      setting remote-gpu "$([[ -n ${2:-} && ${2^^} != AUTO ]] && echo "${2^^}" || echo "${2:-}")" "auto (the one the model needs)"
+      ;;
+    speech)
+      [[ -z ${2:-} || $2 == on || $2 == off ]] || { echo "sxn-models remote speech on|off" >&2; exit 1; }
+      setting remote-speech "${2:-}" on
+      ;;
+    idle)
+      [[ -z ${2:-} || $2 =~ ^[0-9]+$ ]] || { echo "sxn-models remote idle <minutes> (0 never)" >&2; exit 1; }
+      setting remote-idle "${2:-}" 30
+      ;;
+    usage) remoteusage ;;
+    signin)
+      "$colab" usage
+      remoteusage >/dev/null
+      read -rp "Press Enter to close. " _
+      ;;
     status) remotestatus ;;
     logs) onmachine "tail -n ${2:-30} /content/sxn/logs/text.log /content/sxn/logs/speech.log" ;;
-    list) local catalog=$remotecatalog prefix=remote-; list ;;
+    list) local prefix=remote-; list ;;
     tunnel) tunnel ;;
     connected) connected ;;
     release) release ;;
+    watch) watch ;;
     *) sed -n '/^# The same, on a Colab GPU/,/^$/s/^# \{0,1\}//p' "$0" ;;
   esac
 }

@@ -85,8 +85,12 @@ script. Flatpak is there too, for apps that are only there.
   takes `ro <path>` and `rw <path>` lines to let more in, or `off`.
 - The agents panel (the bar's robot) shows every subscription's limits,
   and the models `sxn-models` runs, here and on Colab, with buttons that
-  start and stop them; `sxn-agent model <name>` opens OpenCode on one, and
-  `sxn-agent default model:<name>` makes that the default agent.
+  start and stop them; `sxn-agent model <name>` opens OpenCode on one
+  (`colab:<name>` for one of this machine's models on Colab), and
+  `sxn-agent default model:<name>` makes that the default agent. The gear
+  on its Colab line opens the Colab panel (`sxn-panel colab`): the GPU,
+  the models, Whisper, and how long an unused machine runs before it's
+  released.
   `sxn-agent-account` handles several accounts per agent, switching between
   them. Never run its `use`, `add` or `remove` on the user's behalf without
   being asked: a switch moves logins.
@@ -97,4 +101,7 @@ script. Flatpak is there too, for apps that are only there.
 - `sxn-models` serves local models (llama.cpp and whisper.cpp) for the dwl
   session and dictation. `sxn-models remote start` runs them on a Google
   Colab GPU instead, behind the same ports; it spends the user's Colab
-  compute units until `sxn-models remote stop`, so start it only when asked.
+  compute units until `sxn-models remote stop` (or until it has gone unused
+  for `sxn-models remote idle` minutes, 30 by default), so start it only
+  when asked. `sxn-models remote usage` shows the units left, and costs
+  nothing.

@@ -1,0 +1,10 @@
+# Gives the Colab machine back once its models have gone unused for the
+# minutes in ~/.config/scionux/models/remote-idle (30 unless set; 0 never),
+# so one forgotten doesn't spend compute units. `sxn-models remote start`
+# writes it beside sxn-model-remote.service and starts it once the models
+# answer; `remote stop` stops it, and it ends by itself with the machine.
+[Unit]
+Description=scionux models on a Colab GPU (released when unused)
+
+[Service]
+ExecStart="@ROOT@/session/sxn-models" remote watch
