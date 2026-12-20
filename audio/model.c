@@ -78,6 +78,76 @@ devkind(int sink, const char *blob)
 	return DEV_MIC;
 }
 
+/* ------------------------------------------------------- profiles, codecs */
+
+#include <stdio.h>
+
+/* s with its first from made to, which is no longer */
+static void
+cut(char *s, const char *from, const char *to)
+{
+	char *p = strstr(s, from);
+	size_t n = strlen(from), m = strlen(to);
+
+	if (!p || m > n)
+		return;
+	memcpy(p, to, m);
+	memmove(p + m, p + n, strlen(p + n) + 1);
+}
+
+void
+codecname(const char *raw, char *out, size_t size)
+{
+	static const struct { const char *raw, *name; } known[] = {
+		{ "msbc", "mSBC" }, { "aptx", "aptX" }, { "aptx_hd", "aptX HD" }, { "aptx_ll", "aptX LL" },
+		{ "aptx_ll_duplex", "aptX LL" }, { "faststream", "FastStream" }, { "faststream_duplex", "FastStream" },
+		{ "opus_05", "Opus" }, { "opus_05_duplex", "Opus" }, { "opus_05_pro", "Opus" }, { "opus_g", "Opus" },
+		{ "lc3plus_h3", "LC3plus" },
+	};
+	size_t i;
+	char *p;
+
+	for (i = 0; i < sizeof known / sizeof *known; i++)
+		if (!strcasecmp(raw, known[i].raw)) {
+			snprintf(out, size, "%s", known[i].name);
+			return;
+		}
+	snprintf(out, size, "%s", raw);
+	for (p = out; *p; p++)
+		*p = *p == '_' ? '-' : toupper((unsigned char)*p);
+}
+
+void
+profilelabel(const char *name, const char *description, char *out, size_t size)
+{
+	const char *c = description ? strstr(description, "codec ") : NULL;
+	char raw[32] = "", codec[32] = "";
+
+	if (c) {
+		c += 6;
+		snprintf(raw, sizeof raw, "%.*s", (int)strcspn(c, ")"), c);
+		codecname(raw, codec, sizeof codec);
+	}
+#define WITHCODEC(what) snprintf(out, size, *codec ? what " · %s" : what "%s", codec)
+	if (!strncmp(name, "a2dp-sink", 9))
+		WITHCODEC("Hi-Fi playback");
+	else if (!strncmp(name, "headset-head-unit", 17) || !strncmp(name, "handsfree-head-unit", 19))
+		WITHCODEC("Headset with mic");
+	else if (!strncmp(name, "bap-duplex", 10))
+		WITHCODEC("LE Audio with mic");
+	else if (!strncmp(name, "bap-sink", 8))
+		WITHCODEC("LE Audio playback");
+	else if (!strcmp(name, "pro-audio"))
+		snprintf(out, size, "Pro Audio");
+	else
+		snprintf(out, size, "%s", description && *description ? description : name);
+#undef WITHCODEC
+	/* "Analog Surround 2.1 Output + Analog Stereo Input" is "Analog
+	 * Surround 2.1 + Analog Input", short enough for the panel */
+	cut(out, " Output + ", " + ");
+	cut(out, "+ Analog Stereo Input", "+ Analog Input");
+}
+
 /* ------------------------------------------------------- names from players */
 
 #include <stdio.h>
@@ -183,8 +253,8 @@ unclaimed(const char *playerlabel, const void *data)
 {
 	int i;
 
-	for (i = 0; i < au.nstreams; i++)
-		if (!generic(au.streams[i].label) && represents(au.streams[i].label, playerlabel))
+	for (i = 0; i < au.napps[OUT]; i++)
+		if (!generic(au.apps[OUT][i].label) && represents(au.apps[OUT][i].label, playerlabel))
 			return 0;
 	return 1;
 }
@@ -193,7 +263,7 @@ void
 streamlabel(int i, const void *players, char *out, size_t size)
 {
 	const DvMedia *m = players;
-	const char *raw = au.streams[i].label;
+	const char *raw = au.apps[OUT][i].label;
 	char name[128] = "";
 
 	if (!generic(raw))
@@ -216,8 +286,8 @@ streamactive(int i, const void *players)
 	playerlabel(&m->p[m->active], player, sizeof player);
 	if (!*player)
 		return 0;
-	if (!generic(au.streams[i].label))
-		return represents(au.streams[i].label, player);
+	if (!generic(au.apps[OUT][i].label))
+		return represents(au.apps[OUT][i].label, player);
 	streamlabel(i, players, label, sizeof label);
 	return represents(label, player);
 }

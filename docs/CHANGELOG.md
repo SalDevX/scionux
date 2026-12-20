@@ -2,6 +2,14 @@
 
 Decisions and milestones, newest first, with the reason when it isn't obvious. Add an entry when something lands or a direction changes.
 
+## 2026-12-20
+
+- **The audio panel has fine controls** (the user, after a video player's sound went nowhere: "pack it with full fine grane controlls features"). Each device and each app opens its details (its chevron, a right click, Tab): a device's own level and mute, its balance, its port (the speakers or the headphone jack, an empty one dimmed) and its card's profile, which for Bluetooth is the codec (SBC or SBC-XQ) or the headset's microphone, with its format and its level in decibels; an app's balance and the device it plays to or records from, so one app can play on a speaker while the rest stay on the built-in. The output and each app playing have live levels, red at full scale; the app's would have shown at once that the player made no sound. The apps recording have a section of their own. Alt or Shift makes a key's or the wheel's step 1%, as Alt does the volume keys', 0 to 9 set a level in tens, and dragging catches a balance in the middle and an app at 100%.
+  - A level set from the panel keeps the balance now: it set every channel alike and read their average, where `sxn-volume` scales them from the loudest. They agree.
+  - Off isn't offered as a profile: the device, and the way back to it, would leave the panel. Nor are profiles making no device of the row's side (an input-only one under an output), unless active.
+  - The new levels let an idle device sleep; the panel's own record streams are neither news to its subscription nor listed as apps recording.
+  - Checked with `--demo` in Xephyr: every start (playing, muted, quiet, nomic, browser), the keys (a level up and a fine step down, the balance, a profile picked, an app moved to the headphones), the wheel with Shift, a right click muting and one opening, a balance dragged off and back into the middle; opened details scroll into view. The demo under a headless dwl too. Then the real panel, only opened and walked with j and Tab: the built-in's ports and nine profiles and the speaker's four, formats and decibels as `pactl` gives them, an app's level moving; the speaker stayed on its music profile though the input's level records its Bluetooth input, and the streams ended with the panel.
+
 ## 2026-12-19
 
 - **The local model's unit follows the folder.** Its command was `%h/dev/scionux-session/...`, so from a clone anywhere else, as the new README's `git clone` makes one (`~/scionux`), the model never started. `sxn-models start` now writes the unit into the user's systemd folder with the folder it runs from (quoted, `%` escaped), again at each start, removing the link older versions made first so it isn't written through. The ISO package's `sed` on that path now matches nothing, which is harmless: the package's `sxn-models` writes `/usr/lib/scionux` itself.
