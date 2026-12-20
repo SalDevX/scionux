@@ -4,7 +4,7 @@
 #   sxn-agent [run [--host]|launch|open <agent>|provider <id>|model <name>|pick|prompt <text>|default [name]]
 #   sxn-agent make <theme|bar|app|game>
 #   sxn-agent sandbox [command...]
-#   sxn-agent look <theme|bar|app|page> ...
+#   sxn-agent look <theme|bar|app|panel|page> ...
 #   sxn-agent skills | instructions [--edit] [harness...]
 #
 # run      runs the agent here, in the current terminal (what the others
@@ -27,8 +27,9 @@
 #          following Scionux's skill for it (the agents panel's starters);
 #          outside the sandbox, since that work changes the desktop
 # look     lets an agent see what it made without changing the desktop: a
-#          theme, a bar plugin, an app from the make-app scaffold, or a web
-#          page or game (agents/look/; each says more with no arguments)
+#          theme, a bar plugin, an app from the make-app scaffold, a panel or
+#          any X program on a screen of its own (Xvfb), or a web page or game
+#          (agents/look/; each says more with no arguments)
 # sandbox  runs a command (a shell by default) in the agents' sandbox, here
 # skills   links Scionux's skills (agents/skills/) into every agent harness;
 #          the session runs it at login
@@ -237,8 +238,8 @@ case ${1:-launch} in
     ;;
   look)
     case ${2:-} in
-      theme | bar | app | page) kind=$2; shift 2; exec "$agents/look/$kind" "$@" ;;
-      *) echo "usage: sxn-agent look <theme|bar|app|page> ..." >&2; exit 2 ;;
+      theme | bar | app | panel | page) kind=$2; shift 2; exec "$agents/look/$kind" "$@" ;;
+      *) echo "usage: sxn-agent look <theme|bar|app|panel|page> ..." >&2; exit 2 ;;
     esac
     ;;
   sandbox) shift; exec "$agents/sandbox" "$@" ;;

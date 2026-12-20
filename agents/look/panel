@@ -1,0 +1,165 @@
+#!/bin/bash
+# sxn-agent look panel [--keys "j l"] [--point X,Y] [--theme <name|dir>] [--scale 1.5] [--out file.png] -- <command> [args...]
+#
+# Opens a program's window on a screen of its own, Xvfb, never the user's,
+# and photographs it: one of Scionux's panels (calendar/sxn-calendar
+# --today 2026-12-24, network/sxn-network --demo; with --demo where the
+# panel has one, since without it a panel acts on the real machine) or any
+# X program. The pointer starts in the middle of the screen, where a panel
+# opens under it; --keys types into it (xdotool's key names, as "j j Return"),
+# --point then rests the pointer at X,Y on the window (its top left is 0,0),
+# to see a hover or a tooltip. The image is the window alone, the whole
+# screen when there isn't one. Prints its path and what the program printed.
+# Works in the agents' sandbox, which has no display of its own.
+#
+# --theme shows it in another theme without changing the user's, as look app
+# does: a throwaway HOME whose current-theme link points at it. --scale sets
+# the session's scale (_SXN_SCALE) on that screen, as a Retina screen has it.
+
+set -uo pipefail
+
+usage='Usage: sxn-agent look panel [--keys "j l"] [--point X,Y] [--theme <name|dir>] [--scale 1.5] [--out file.png] -- <command> [args...]'
+keys="" point="" theme="" scale="" out=""
+while (( $# )) && [[ $1 != "--" ]]; do
+  case $1 in
+    --keys) keys=$2; shift 2 ;;
+    --point) point=$2; shift 2 ;;
+    --theme) theme=$2; shift 2 ;;
+    --scale) scale=$2; shift 2 ;;
+    --out) out=$2; shift 2 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+shift
+if (( $# == 0 )); then
+  echo "$usage" >&2
+  exit 2
+fi
+if [[ -n $point && ! $point =~ ^[0-9]+,[0-9]+$ ]]; then
+  echo "--point takes x,y on the window, like 120,48" >&2
+  exit 2
+fi
+if [[ -n $scale && ! $scale =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+  echo "--scale takes a number, like 1.5" >&2
+  exit 2
+fi
+for tool in Xvfb xauth mcookie xdotool import; do
+  if ! command -v "$tool" >/dev/null; then
+    echo "look panel needs $tool (Xvfb: the xorg-server-xvfb package)" >&2
+    exit 1
+  fi
+done
+[[ -n $out ]] || out=$(mktemp --suffix=.png -p "${TMPDIR:-/tmp}" look-XXXXXX)
+rm -f "$out"
+out=$(realpath -m "$out")
+
+work=$(mktemp -d -p "${TMPDIR:-/tmp}" look-panel-XXXXXX)
+xvfb="" program=""
+finish() {
+  [[ -n $program ]] && kill "$program" 2>/dev/null
+  [[ -n $xvfb ]] && kill "$xvfb" 2>/dev/null
+  wait 2>/dev/null
+  rm -rf "$work"
+}
+trap finish EXIT
+
+env=()
+if [[ -n $theme ]]; then
+  dir=$("$(dirname "$(realpath "$0")")/themedir" "$theme") || exit 2
+  home=$work/home
+  mkdir -p "$home/.local/state/scionux/current" "$home/.local/share" "$home/.config"
+  ln -s "$dir" "$home/.local/state/scionux/current/theme"
+  [[ -d $HOME/.local/share/fonts ]] && ln -s "$HOME/.local/share/fonts" "$home/.local/share/fonts"
+  [[ -d $HOME/.config/fontconfig ]] && ln -s "$HOME/.config/fontconfig" "$home/.config/fontconfig"
+  env+=(HOME="$home")
+fi
+
+# The screen, on the first free display from :10, with a cookie of its own
+# that only this look's programs are given (the sandbox has no other way
+# in), and no socket but the file in /tmp/.X11-unix: the abstract one would
+# be shared with the sandbox's outside, the network being shared.
+# -noreset: it would start afresh, the scale with it, when xprop, its first
+# client, left. -displayfd says when it's ready.
+export XAUTHORITY=$work/auth
+for ((n = 10; n < 100; n++)); do
+  [[ -e /tmp/.X$n-lock || -e /tmp/.X11-unix/X$n ]] && continue
+  : >"$XAUTHORITY"
+  xauth -q add ":$n" . "$(mcookie)"
+  rm -f "$work/display"
+  mkfifo "$work/display"
+  Xvfb ":$n" -auth "$XAUTHORITY" -displayfd 3 -screen 0 1600x1000x24 -nolisten tcp -nolisten local -br -noreset \
+    3>"$work/display" >/dev/null 2>"$work/xvfb.log" &
+  xvfb=$!
+  read -r -t 10 _ <"$work/display" && break
+  kill "$xvfb" 2>/dev/null   # taken meanwhile: the next
+  xvfb=""
+done
+if [[ -z $xvfb ]]; then
+  echo "Xvfb didn't start:" >&2
+  tail -5 "$work/xvfb.log" >&2
+  exit 1
+fi
+export DISPLAY=:$n
+unset WAYLAND_DISPLAY
+if [[ -n $scale ]]; then
+  xprop -root -f _SXN_SCALE 32c -set _SXN_SCALE "$(awk -v s="$scale" 'BEGIN { printf "%d", s * 100 + 0.5 }')"
+fi
+xdotool mousemove 800 500
+
+env "${env[@]}" "$@" >"$work/log" 2>&1 &
+program=$!
+
+# Its window, within 10 s: the first shown with a name, else the first
+# smaller than the screen (the search finds the root window too).
+findwindow() {
+  local id any="" WIDTH HEIGHT X Y SCREEN WINDOW
+  for id in $(xdotool search --onlyvisible --name '' 2>/dev/null); do
+    if [[ -n $(xdotool getwindowname "$id" 2>/dev/null) ]]; then
+      echo "$id"
+      return
+    fi
+    eval "$(xdotool getwindowgeometry --shell "$id" 2>/dev/null)"
+    [[ -z $any ]] && ((WIDTH < 1600 || HEIGHT < 1000)) && any=$id
+  done
+  echo "$any"
+}
+win=""
+for ((i = 0; i < 100; i++)); do
+  win=$(findwindow)
+  [[ -n $win ]] && break
+  kill -0 "$program" 2>/dev/null || break
+  sleep 0.1
+done
+sleep 0.6   # drawn once mapped
+if [[ -n $keys ]]; then
+  # shellcheck disable=SC2086  # the names are words
+  xdotool key --delay 120 $keys
+  sleep 0.5
+fi
+geometry() {
+  local X=0 Y=0 WIDTH=0 HEIGHT=0 SCREEN WINDOW
+  [[ -n $win ]] && eval "$(xdotool getwindowgeometry --shell "$win" 2>/dev/null)"
+  echo "$X $Y $WIDTH $HEIGHT"
+}
+read -r x y w h < <(geometry)
+if [[ -n $point ]] && ((w > 0)); then
+  # two steps: the first motion over a window can be taken as an enter
+  xdotool mousemove $((x + ${point%,*} + 1)) $((y + ${point#*,})) mousemove $((x + ${point%,*})) $((y + ${point#*,}))
+  sleep 0.9   # past a tooltip's delay
+  read -r x y w h < <(geometry)
+fi
+
+if ((w > 0)) && xdotool getwindowname "$win" >/dev/null 2>&1; then
+  import -window root -crop "${w}x${h}+${x}+${y}" +repage "$out"
+else
+  import -window root "$out"
+  echo "No window was showing: this is the whole screen." >&2
+fi
+kill -0 "$program" 2>/dev/null || echo "$1 had ended by then (exit status in its output, if any)." >&2
+
+echo "screenshot: $out"
+if [[ -s $work/log ]]; then
+  echo "it printed:"
+  head -40 "$work/log"
+fi
+[[ -s $out ]]

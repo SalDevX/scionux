@@ -72,9 +72,12 @@ leave() {
 }
 
 # --metrics: the counters sxn-models' idle watcher reads.
-if [[ $name != - ]]; then
+textserver() {
   launch text "$llama/llama-server" -m "models/$file" --alias "$name" \
     --host 127.0.0.1 --port "$textport" -ngl 999 --ctx-size "$context" --parallel 1 --jinja --metrics
+}
+if [[ $name != - ]]; then
+  textserver
 else
   leave text
 fi
@@ -109,7 +112,17 @@ else
   echo "Loading ${speech#*/}"
 fi
 if [[ $name != - ]]; then
-  ready text "http://127.0.0.1:$textport/health" '"ok"' || exit 1
+  # A context the GPU hasn't the room for (a larger model on a smaller GPU):
+  # halved, down to 32K.
+  while ! ready text "http://127.0.0.1:$textport/health" '"ok"'; do
+    if ((context > 32768)) && grep -qiE 'out of memory|failed to allocate|cudaMalloc failed' logs/text.log; then
+      context=$((context / 2))
+      echo "No room on this GPU for that context: $context"
+      textserver
+    else
+      exit 1
+    fi
+  done
   # The first prompt makes CUDA compile llama.cpp's kernels for this GPU, a
   # minute on a T4: here rather than on the first question. A long prompt and
   # a few tokens, since a prompt's batches and a reply's tokens use different

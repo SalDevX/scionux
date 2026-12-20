@@ -48,6 +48,7 @@
 # tab-separated. Beside them, for Colab: colab-machine (its GPU, when it was
 # made, its rate an hour and the speech model on it), colab-used (when its
 # models were last used) and colab-account (`remote usage`'s answer).
+# colab-machine's fifth field is the context the setup was asked for.
 # colab-machine is kept in ~/.local/state/scionux/models too, until Colab
 # says the machine is gone: what `remote leftover` looks for.
 
@@ -63,6 +64,11 @@ port=11435
 # request is about 9,500 tokens); Qwen3.5 4B takes 0.75 GB more for it than
 # for 8K.
 context=32768
+# On Colab, twice that: a coding agent's instructions and a project's take
+# most of 32K (OpenCode's alone are 12K, and CLAUDE.md here another 24K),
+# and its GPUs have the room (Qwen3.5's cache is small: most of its layers
+# keep none). setup halves it when a GPU hasn't.
+remotecontext=65536
 
 # On Colab: the machine's session name, the tunnel's unit and its ssh control
 # socket, a key of its own (so no passphrase or agent is needed), and the
@@ -324,7 +330,15 @@ info() {
   fi
   local prefix=remote-
   require "${1#colab:}"
-  printf 'colab\t%s\n' "$context"
+  printf 'colab\t%s\n' "$(servedctx || echo "$remotecontext")"
+}
+
+# The context the text server through the port serves (its /props), which
+# on Colab may be less than asked.
+servedctx() {
+  local n
+  n="$(curl -s --max-time 3 "http://127.0.0.1:$port/props" 2>/dev/null | grep -o '"n_ctx":[0-9]*' | head -1)"
+  [[ -n $n ]] && echo "${n#*:}"
 }
 
 # Makes sure the endpoint serves a text model, starting it here or on Colab
@@ -546,8 +560,10 @@ remotestart() {
   [[ -n $gpu ]] && echo "$gpu" >"$config/remote-gpu"
   gpu=${gpu:-$(gpufor "$name")}
   onestart
-  if [[ $(running colab) == "$name" && $(machinefield 1) == "$gpu" && $(machinefield 4) == "$speech" ]] &&
-    systemctl --user is-active -q "$remoteunit"; then
+  # the same machine set up for the same, the context asked included (a
+  # machine set up for less is set up again)
+  if [[ $(running colab) == "$name" && $(machinefield 1) == "$gpu" && $(machinefield 4) == "$speech" &&
+    $(machinefield 5) == "$remotecontext" ]] && systemctl --user is-active -q "$remoteunit"; then
     echo "$name already runs on $(a "$gpu") Colab machine"
     return 0
   fi
@@ -624,7 +640,7 @@ remotestart() {
   [[ $speech != - ]] && speechurl="$(field "$speech" 4)"
   tar -C "$root/models/colab" -c setup speech.py |
     onmachine "mkdir -p /content/sxn && tar -x -C /content/sxn && bash /content/sxn/setup $(printf '%q ' \
-      "$llamatag" "${text[@]}" "$speechurl" "$context") 2>&1" |
+      "$llamatag" "${text[@]}" "$speechurl" "$remotecontext") 2>&1" |
     while IFS= read -r line; do
       echo "$line"
       phase colab "$name" setup "$line"
@@ -637,6 +653,7 @@ remotestart() {
     exit 1
   fi
   hardware="$(machinegpu)"
+  put colab-machine "$(machinefield 1)"$'\t'"$(machinefield 2)"$'\t'"$(machinefield 3)"$'\t'"$(machinefield 4)"$'\t'"$remotecontext"
   # the rate of what runs, which `usage` learns for the GPU
   remoteusage >/dev/null
   rate="$(machinefield 3)"
@@ -803,7 +820,7 @@ print("\n".join(k + "\t" + v for k, v in out.items()))
   machines="$(awk -F'\t' '$1 == "machines" { print $2 }' <<<"$answer")"
   gpu="$(machinefield 1)"
   if [[ -n $gpu && $machines == 1 && -n $rate && $rate != 0.00 ]]; then
-    put colab-machine "$gpu"$'\t'"$(machinefield 2)"$'\t'"$rate"$'\t'"$(machinefield 4)"
+    put colab-machine "$gpu"$'\t'"$(machinefield 2)"$'\t'"$rate"$'\t'"$(machinefield 4)"$'\t'"$(machinefield 5)"
     { grep -v "^$gpu"$'\t' "$state/colab-rates" 2>/dev/null; printf '%s\t%s\n' "$gpu" "$rate"; } >"$state/.colab-rates" &&
       mv "$state/.colab-rates" "$state/colab-rates"
   fi

@@ -13,9 +13,17 @@ sxn-agent look theme <name|dir>                   # a theme as a desktop, its pa
 sxn-agent look bar <plugin-dir> [--for 5]         # a bar plugin's lines checked, drawn on a strip of bar
 sxn-agent look app [--keys "space question"] [--theme <name>] -- ./build/app
                                                     # an app from the scionux-make-app scaffold, drawn offscreen
+sxn-agent look panel [--keys "j j Return"] [--point X,Y] [--scale 1.5] [--theme <name>] -- <command> [args]
+                                                    # a panel or any X program on a screen of its own (Xvfb),
+                                                    # its window cut out; --point rests the pointer on it
 sxn-agent look page <file.html> [--keys "Space ArrowLeft:400"] [--theme <name>]
                                                     # a web page or game in headless Chromium, its console errors
 ```
+
+A panel acts on the real machine (wifi, sound, Bluetooth, power): look at
+it with `--demo` where it has one (`network/sxn-network --demo`); the
+calendar takes `--today 2026-12-24`. `look panel` works in the agents'
+sandbox, which has no display of its own.
 
 ## A nested session
 

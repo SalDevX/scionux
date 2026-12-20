@@ -193,7 +193,7 @@ readall(void)
 	}
 	co.mgpu = -1, co.mwhisper = 0, co.since = 0, co.rate = 0;
 	if ((t = readfile(rundir, "colab-machine"))) {
-		f = g_strsplit(t, "\t", 4);
+		f = g_strsplit(t, "\t", 6); /* gpu, since, rate, speech, the context asked */
 		for (i = 0; f[i]; i++)
 			;
 		if (i >= 1)
