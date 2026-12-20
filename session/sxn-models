@@ -35,6 +35,8 @@
 #                                   go unused that long (30; 0 never)
 #   sxn-models remote usage         the balance, and the GPUs the plan offers
 #   sxn-models remote signin        sign in to Colab, in this terminal
+#   sxn-models remote leftover      at login: release a machine that a failed
+#                                   release (a shutdown's) left running
 #   sxn-models remote status        the machine, its cost and what it serves
 #   sxn-models remote logs [lines]  the servers' logs there
 #   sxn-models remote list          what it can serve
@@ -46,6 +48,8 @@
 # tab-separated. Beside them, for Colab: colab-machine (its GPU, when it was
 # made, its rate an hour and the speech model on it), colab-used (when its
 # models were last used) and colab-account (`remote usage`'s answer).
+# colab-machine is kept in ~/.local/state/scionux/models too, until Colab
+# says the machine is gone: what `remote leftover` looks for.
 
 root="$(dirname "$(readlink -f "$0")")/.."
 catalog="$root/models/catalog"
@@ -426,20 +430,33 @@ release() {
   machine
   if (( $? == 1 )); then
     unphase colab
-    rm -f "$runtime/colab-machine" "$runtime/colab-used"
+    gone
     return 0
   fi
   echo "Releasing the Colab machine"
   [[ -f $runtime/colab ]] && phase colab "$(colabfield 1)" releasing
-  "$colab" stop -s "$session"
+  # What the state folder keeps stays when Colab can't be asked (at a
+  # shutdown, once, the keyring had already gone): the next login's
+  # `remote leftover` releases it then.
+  "$colab" stop -s "$session" </dev/null && rm -f "$state/colab-machine"
   unphase colab
   rm -f "$runtime/colab-machine" "$runtime/colab-used"
+}
+
+# Colab says the machine is gone: nothing of it is kept.
+gone() {
+  rm -f "$runtime/colab-machine" "$runtime/colab-used" "$state/colab-machine"
 }
 
 # A file of the runtime folder's, replaced whole: put <file> <text>.
 put() {
   mkdir -p "$runtime"
   printf '%s\n' "$2" >"$runtime/.$1" && mv "$runtime/.$1" "$runtime/$1"
+  # where a reboot doesn't clear it, for `remote leftover`
+  if [[ $1 == colab-machine ]]; then
+    mkdir -p "$state"
+    printf '%s\n' "$2" >"$state/.$1" && mv "$state/.$1" "$state/$1"
+  fi
 }
 
 # What the machine is: its GPU, when it was made, its rate an hour (once
@@ -562,7 +579,11 @@ remotestart() {
         newmachine || exit 1
       else
         echo "Using the Colab machine already running"
-        # one made before this file was kept: its age is unknown
+        # After a reboot, the state folder's copy says when it was made, if
+        # it's this machine's; one made before either was kept: unknown.
+        if [[ ! -f $runtime/colab-machine && $(cut -f1 "$state/colab-machine" 2>/dev/null) == "$gpu" ]]; then
+          cp "$state/colab-machine" "$runtime/colab-machine"
+        fi
         since="$(machinefield 2)"
         put colab-machine "$gpu"$'\t'"${since:-$(date +%s)}"$'\t'"$(machinefield 3)"$'\t'"$speech"
       fi
@@ -642,7 +663,7 @@ remotestop() {
   case $? in
     1)
       unphase colab
-      rm -f "$runtime/colab-machine" "$runtime/colab-used"
+      gone
       echo "The Colab machine is released."
       ;;
     0) echo "The Colab machine still runs: colab stop -s $session" >&2; return 1 ;;
@@ -688,6 +709,59 @@ watch() {
 # plan offers; and each GPU's rate, learned while it runs, in colab-rates.
 # The CLI prints the GPUs only in its debug log, which also holds the
 # sign-in token: only the answer's figures are kept.
+# At login: a machine a release didn't give back, the last logout's or a
+# shutdown's, that nothing here runs now, is released, with a notification.
+# Colab is asked only when the state folder still keeps one. A start since
+# the login goes first and keeps it (onestart); Colab is asked a few times,
+# since the network can come up after the login.
+leftover() {
+  local i status=2 gpu since rate
+  [[ -f $state/colab-machine && -x $colab ]] || return 0
+  command -v nm-online >/dev/null && nm-online -q -t 120
+  for ((i = 0; i < 4; i++)); do
+    ((i)) && sleep 30
+    onestart
+    if [[ -f $runtime/colab ]] || systemctl --user is-active -q "$remoteunit"; then
+      return 0
+    fi
+    machine
+    status=$?
+    case $status in
+      0) break ;;
+      1) gone; return 0 ;;
+    esac
+    exec 9>&-    # a start isn't kept waiting meanwhile
+  done
+  if ((status == 3)); then
+    notify-send -a Colab "A Colab machine may still be running" \
+      "Sign in to Colab to release it: sxn-models remote signin, then sxn-models remote stop."
+    return 1
+  elif ((status != 0)); then
+    notify-send -a Colab "A Colab machine may still be running" \
+      "Colab didn't answer. sxn-models remote stop releases it; the next login asks again."
+    return 1
+  fi
+  IFS=$'\t' read -r gpu since rate _ <"$state/colab-machine"
+  "$colab" stop -s "$session" </dev/null >/dev/null 2>&1 || return 1
+  rm -f "$state/colab-machine"
+  # What it was, since when, and about what it cost: "A T4 machine was
+  # still running from before, since 18:58 (about 1.4 units)."
+  local what="A machine" when="" cost=""
+  [[ -n $gpu ]] && what="$(a "$gpu")" && what="${what^} machine"
+  [[ -z $rate ]] && rate="$(awk -v g="$gpu" '$1 == g { print $2 }' "$state/colab-rates" 2>/dev/null)"
+  if [[ $since =~ ^[0-9]+$ ]]; then
+    if [[ $(date -d "@$since" +%F) == "$(date +%F)" ]]; then
+      when="$(date -d "@$since" +%H:%M)"
+    else
+      when="$(date -d "@$since" '+%a %H:%M')"
+    fi
+    [[ $rate =~ ^[0-9]+(\.[0-9]+)?$ ]] &&
+      cost="$(awk -v r="$rate" -v s="$(($(date +%s) - since))" 'BEGIN { printf "%.1f", r * s / 3600 }')"
+  fi
+  notify-send -a Colab "Colab GPU released" \
+    "$what was still running from before${when:+, since $when}${cost:+ (about $cost units)}. It has been given back."
+}
+
 remoteusage() {
   local answer rate machines gpu
   mkdir -p "$runtime" "$state"
@@ -815,6 +889,7 @@ remote() {
     status) remotestatus ;;
     logs) onmachine "tail -n ${2:-30} /content/sxn/logs/text.log /content/sxn/logs/speech.log" ;;
     list) local prefix=remote-; list ;;
+    leftover) leftover ;;
     tunnel) tunnel ;;
     connected) connected ;;
     release) release ;;

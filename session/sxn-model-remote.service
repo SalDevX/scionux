@@ -5,6 +5,10 @@
 # logout, releases the machine, which costs compute units while it runs.
 [Unit]
 Description=scionux models on a Colab GPU (tunnel)
+# Stopped before the session bus and the keyring at the last logout or a
+# shutdown: the release asks the keyring for the Colab sign-in, and once
+# failed when both were stopped at once, leaving the machine running.
+After=dbus.socket dbus.service gnome-keyring-daemon.service
 
 [Service]
 ExecStart="@ROOT@/session/sxn-models" remote tunnel

@@ -14,8 +14,10 @@ speechport=18081
 
 mkdir -p "$home/models" "$home/logs"
 cd "$home" || exit 1
-# One setup at a time: two at once took each other's downloads away.
-exec 9>"$home/.lock"
+# One setup at a time: two at once took each other's downloads away. The
+# servers it starts don't inherit the lock (launch), or a second setup would
+# wait for as long as they run; .lock was that one's, held by such servers.
+exec 9>"$home/.setup.lock"
 flock 9
 
 # An ssh shell lacks what the notebook's kernel has: the driver's libraries
@@ -59,7 +61,7 @@ launch() {
   local what=$1
   shift
   [[ -f $what.pid ]] && kill "$(<"$what.pid")" 2>/dev/null && sleep 1
-  setsid "$@" </dev/null >"logs/$what.log" 2>&1 &
+  setsid "$@" </dev/null >"logs/$what.log" 2>&1 9>&- &
   echo $! >"$what.pid"
 }
 

@@ -43,6 +43,9 @@ setsid -f sxn-dwm-gestures >/dev/null 2>&1
 # The lock's blurred wallpaper, ahead of the first lock.
 setsid -f "$root/lock/sxn-lock" --cache "$(sxn-background current)" >/dev/null 2>&1
 setsid -f wl-paste --watch cliphist store >/dev/null 2>&1
+# A Colab machine that a shutdown didn't give back, released with a
+# notification (sxn-models remote leftover; Colab is asked only if one was).
+setsid -f sxn-models remote leftover >/dev/null 2>&1
 # The theme and background pickers' thumbnails, made ahead at low priority,
 # as the dwm session does.
 { sxn-background list; find "$root/themes" "$HOME/.config/scionux/themes" -name preview.png 2>/dev/null; } \

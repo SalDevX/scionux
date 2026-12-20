@@ -102,6 +102,7 @@ script. Flatpak is there too, for apps that are only there.
   session and dictation. `sxn-models remote start` runs them on a Google
   Colab GPU instead, behind the same ports; it spends the user's Colab
   compute units until `sxn-models remote stop` (or until it has gone unused
-  for `sxn-models remote idle` minutes, 30 by default), so start it only
+  for `sxn-models remote idle` minutes, 30 by default; a machine a failed
+  release left is given back at the next login), so start it only
   when asked. `sxn-models remote usage` shows the units left, and costs
   nothing.

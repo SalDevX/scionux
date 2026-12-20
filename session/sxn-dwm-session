@@ -176,6 +176,9 @@ done
 # Scionux's agent skills (agents/skills) linked where each coding agent looks,
 # so an agent asked to make a theme or an app finds how it's done here.
 sxn-agent skills >/dev/null 2>&1 &
+# A Colab machine that a shutdown didn't give back, released with a
+# notification (sxn-models remote leftover; Colab is asked only if one was).
+sxn-models remote leftover >/dev/null 2>&1 &
 
 # The power panel's screen-on time: the screen counts as on while the
 # session is unlocked (sxn-dwm-lock writes around the lock). Two days kept.
