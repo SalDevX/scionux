@@ -17,6 +17,7 @@ enum { OUT, IN };
 /* a choice: one of a device's ports, or of a card's profiles */
 typedef struct {
 	char name[96], label[96];
+	char hint[96];           /* a profile's: what it means, in words */
 	int available;
 	int sinks, sources;      /* a profile's: the devices it makes */
 } Opt;
@@ -38,6 +39,8 @@ typedef struct {
 	Opt ports[MAXOPTS];
 	int nports, port;        /* the active one; -1 none */
 	char info[96];           /* its format: "SBC · 48 kHz · 16-bit · stereo" */
+	int standin;             /* a Bluetooth device's input while its card is in a music mode:
+	                          * WirePlumber's stand-in, recording nothing until a calls mode */
 } Dev;
 
 typedef struct {
@@ -91,10 +94,11 @@ void peakchanged(void);
 void friendlylabel(char *label);
 int devkind(int sink, const char *blob);
 
-/* A profile's label: "High Fidelity Playback (A2DP Sink, codec SBC-XQ)" is
- * "Hi-Fi playback · SBC-XQ". A codec's name as people write it: msbc is
- * mSBC, aptx_hd aptX HD. */
-void profilelabel(const char *name, const char *description, char *out, size_t size);
+/* A profile's label and hint, in words: "High Fidelity Playback (A2DP
+ * Sink, codec SBC-XQ)" is "Music · SBC-XQ", "Clearer; may stutter on a
+ * weak signal". A codec's name as people write it: msbc is mSBC, aptx_hd
+ * aptX HD. */
+void profiletext(const char *name, const char *description, Opt *o);
 void codecname(const char *raw, char *out, size_t size);
 
 /* A playing app's label, and whether it is a player's: an app's name as its

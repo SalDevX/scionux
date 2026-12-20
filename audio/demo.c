@@ -56,10 +56,10 @@ addprofile(int card, const char *name, const char *description, int sinks, int s
 	Opt *o = &c->profiles[c->nprofiles++];
 
 	snprintf(o->name, sizeof o->name, "%s", name);
-	profilelabel(name, description, o->label, sizeof o->label);
 	o->available = 1;
 	o->sinks = sinks;
 	o->sources = sources;
+	profiletext(name, description, o);
 }
 
 static Dev *
@@ -128,7 +128,9 @@ start(void)
 	addprofile(bt, "a2dp-sink-ldac", "High Fidelity Playback (A2DP Sink, codec LDAC)", 1, 0);
 	addprofile(bt, "a2dp-sink-aac", "High Fidelity Playback (A2DP Sink, codec AAC)", 1, 0);
 	addprofile(bt, "a2dp-sink", "High Fidelity Playback (A2DP Sink, codec SBC)", 1, 0);
+	addprofile(bt, "a2dp-sink-sbc_xq", "High Fidelity Playback (A2DP Sink, codec SBC-XQ)", 1, 0);
 	addprofile(bt, "headset-head-unit", "Headset Head Unit (HSP/HFP, codec mSBC)", 1, 1);
+	addprofile(bt, "headset-head-unit-cvsd", "Headset Head Unit (HSP/HFP, codec CVSD)", 1, 1);
 	hdmi = addcard("alsa_card.pci-0000_00_03.0");
 	addprofile(hdmi, "output:hdmi-stereo", "Digital Stereo (HDMI) Output", 1, 0);
 	addprofile(hdmi, "output:hdmi-surround", "Digital Surround 5.1 (HDMI) Output", 1, 0);
@@ -153,6 +155,10 @@ start(void)
 		d = adddev(IN, "alsa_input.usb-Apple_FaceTime_HD_Camera", "FaceTime HD Camera", -1, 1,
 		           "48 kHz · 16-bit · mono");
 		d->stereo = 0;
+		/* the headphones' input, recording nothing in a music mode */
+		d = adddev(IN, "bluez_input.AC:80:0A:00:00:00", "WH-1000XM4 Headphones", bt, 1, "48 kHz · 32-bit float · mono");
+		d->stereo = 0;
+		d->standin = 1;
 		au.def[IN] = 0;
 		au.vol[IN] = au.devs[IN][0].volume;
 		au.muted[IN] = au.devs[IN][0].muted = !strcmp(mode, "muted");
@@ -251,6 +257,9 @@ setprofile(int card, int profile)
 			         headset ? "16 kHz · 16-bit · mono" : "48 kHz · 24-bit · stereo");
 			au.devs[OUT][i].stereo = !headset;
 		}
+	for (i = 0; i < au.ndevs[IN]; i++)
+		if (au.devs[IN][i].card == card)
+			au.devs[IN][i].standin = !headset;
 	audiochanged();
 }
 

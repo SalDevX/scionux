@@ -117,35 +117,66 @@ codecname(const char *raw, char *out, size_t size)
 		*p = *p == '_' ? '-' : toupper((unsigned char)*p);
 }
 
+/* What a Bluetooth codec sounds like, in a few words */
+static const char *
+codechint(const char *codec, int calls)
+{
+	static const struct { const char *codec, *hint; } known[] = {
+		{ "SBC", "Standard quality" },
+		{ "SBC-XQ", "Better quality; may stutter on a weak signal" },
+		{ "AAC", "High quality" },
+		{ "aptX", "High quality" },
+		{ "aptX HD", "Higher quality; needs a good signal" },
+		{ "aptX LL", "Low delay, for games and video" },
+		{ "LDAC", "Best quality; needs a strong signal" },
+		{ "FastStream", "Low delay, for older devices" },
+		{ "Opus", "High quality" },
+		{ "LC3plus", "High quality, low delay" },
+		{ "LC3", "LE Audio, high quality" },
+		{ "mSBC", "Clearer voice" },
+		{ "CVSD", "Basic voice, for older devices" },
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof known / sizeof *known; i++)
+		if (!strcmp(codec, known[i].codec))
+			return known[i].hint;
+	return calls ? "Voice quality" : "";
+}
+
 void
-profilelabel(const char *name, const char *description, char *out, size_t size)
+profiletext(const char *name, const char *description, Opt *o)
 {
 	const char *c = description ? strstr(description, "codec ") : NULL;
 	char raw[32] = "", codec[32] = "";
+	int music = !strncmp(name, "a2dp-sink", 9) || !strncmp(name, "bap-sink", 8);
+	int calls = !strncmp(name, "headset-head-unit", 17) || !strncmp(name, "handsfree-head-unit", 19) ||
+	            !strncmp(name, "bap-duplex", 10);
 
 	if (c) {
 		c += 6;
 		snprintf(raw, sizeof raw, "%.*s", (int)strcspn(c, ")"), c);
 		codecname(raw, codec, sizeof codec);
+	} else if (!strncmp(name, "bap-", 4)) {
+		snprintf(codec, sizeof codec, "LC3");
 	}
-#define WITHCODEC(what) snprintf(out, size, *codec ? what " · %s" : what "%s", codec)
-	if (!strncmp(name, "a2dp-sink", 9))
-		WITHCODEC("Hi-Fi playback");
-	else if (!strncmp(name, "headset-head-unit", 17) || !strncmp(name, "handsfree-head-unit", 19))
-		WITHCODEC("Headset with mic");
-	else if (!strncmp(name, "bap-duplex", 10))
-		WITHCODEC("LE Audio with mic");
-	else if (!strncmp(name, "bap-sink", 8))
-		WITHCODEC("LE Audio playback");
-	else if (!strcmp(name, "pro-audio"))
-		snprintf(out, size, "Pro Audio");
-	else
-		snprintf(out, size, "%s", description && *description ? description : name);
-#undef WITHCODEC
+	if (music || calls) {
+		snprintf(o->label, sizeof o->label, *codec ? "%s · %s" : "%s%s", music ? "Music" : "Calls", codec);
+		snprintf(o->hint, sizeof o->hint, "%s", codechint(codec, calls));
+		return;
+	}
+	if (!strcmp(name, "pro-audio")) {
+		snprintf(o->label, sizeof o->label, "Pro Audio");
+		snprintf(o->hint, sizeof o->hint, "Every channel, unprocessed");
+		return;
+	}
+	snprintf(o->label, sizeof o->label, "%s", description && *description ? description : name);
 	/* "Analog Surround 2.1 Output + Analog Stereo Input" is "Analog
 	 * Surround 2.1 + Analog Input", short enough for the panel */
-	cut(out, " Output + ", " + ");
-	cut(out, "+ Analog Stereo Input", "+ Analog Input");
+	cut(o->label, " Output + ", " + ");
+	cut(o->label, "+ Analog Stereo Input", "+ Analog Input");
+	snprintf(o->hint, sizeof o->hint, "%s",
+	         o->sinks && o->sources ? "Plays and records" : o->sinks ? "Plays only, no input" : "Records only, no output");
 }
 
 /* ------------------------------------------------------- names from players */

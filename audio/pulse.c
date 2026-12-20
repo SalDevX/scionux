@@ -28,6 +28,7 @@
 typedef struct {
 	Dev d;
 	int hidden;
+	int loopback;            /* WirePlumber's Bluetooth input, there in every mode */
 	uint32_t card;           /* the server's index; PA_INVALID_INDEX for none */
 	pa_cvolume cv;
 	pa_channel_map map;
@@ -429,6 +430,10 @@ finish(void)
 			devmap[io][n] = f->map;
 			if (io == OUT)
 				snprintf(monitors[n], sizeof monitors[n], "%s", f->monitor);
+			/* in a music mode, a Bluetooth input records nothing */
+			k = au.devs[io][n].card;
+			au.devs[io][n].standin = f->loopback && k >= 0 && au.cards[k].profile >= 0 &&
+			                         !au.cards[k].profiles[au.cards[k].profile].sources;
 			if (current)
 				au.def[io] = n;
 		}
@@ -490,10 +495,10 @@ gotcard(pa_context *c, const pa_card_info *i, int eol, void *data)
 		if (!strcmp(p->name, "off"))
 			continue;
 		snprintf(o.name, sizeof o.name, "%s", p->name);
-		profilelabel(p->name, p->description, o.label, sizeof o.label);
 		o.available = p->available;
 		o.sinks = p->n_sinks;
 		o.sources = p->n_sources;
+		profiletext(p->name, p->description, &o);
 		for (n = k->nprofiles; n > 0 && prio[n - 1] < p->priority; n--) {
 			k->profiles[n] = k->profiles[n - 1];
 			prio[n] = prio[n - 1];
@@ -568,6 +573,7 @@ gotsource(pa_context *c, const pa_source_info *i, int eol, void *data)
 	READPORTS(&f->d, i);
 	devinfo(f->d.info, sizeof f->d.info, &i->sample_spec, i->proplist);
 	f->hidden = unplugged(i->n_ports, (void **)i->ports, 0);
+	f->loopback = prop(i->proplist, "bluez5.loopback") && !strcmp(prop(i->proplist, "bluez5.loopback"), "true");
 }
 
 static FoundApp *

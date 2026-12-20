@@ -8,20 +8,25 @@
  * SXN_AUDIODEMO picks a start) and changes nothing real. Escape or a click
  * outside closes it.
  *
- * The hero (the speaker, the level's name, a switch muting everything), the
- * output's slider with its live level and the devices to play through, the
- * input's slider with its level and the devices to record from, the apps
- * playing, each with its slider (to 150%) and level, and the apps
- * recording. A device or an app opens its details (its chevron, a right
- * click, Tab): a device's own level and mute, its balance, its port, its
- * card's profile (a Bluetooth codec, or the headset's microphone) and its
+ * The hero (the speaker, the device playing, a switch muting output and
+ * input), the output's slider and the devices to play through, the input's
+ * slider and the devices to record from, the apps playing, each with its
+ * slider (to 150%, marked at 100%), and the apps recording. The output's,
+ * the input's and each playing app's live level shows inside its slider's
+ * track, in the accent colour. A device or an app opens its details (its
+ * chevron, a right click, l): a device's own volume and mute, its balance,
+ * its connector, its card's mode (for Bluetooth: music, by codec, or calls
+ * with the microphone; the same list wherever the device shows) and its
  * format; an app's balance and the device it plays to or records from.
  *
- * Keys: j/k walk everything in order, h/l move the slider the cursor is on
- * (with Alt or Shift a fine step) and open or close a device, 0 to 9 set a
- * level in tens (0 is 100%), Enter or Space acts (picks a device or a
- * choice, mutes on a slider, centres a balance), m mutes, Tab opens or
- * closes the details. */
+ * Keys: j/k, the arrows or Tab and Shift+Tab walk everything in order, a
+ * ring in the accent colour showing where; h/l move a slider (with Alt or
+ * Shift a fine step) and open or close a row; Home and End set a slider to
+ * its ends (an app's to 100%), 1 to 9 a volume in tens, 0 to nothing;
+ * Enter or Space does what a click does (picks a device or a choice, opens
+ * an app, mutes on a slider, centres a balance), m mutes. The wheel scrolls
+ * the card when it is taller than the screen allows, and otherwise moves
+ * the slider under it. */
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
@@ -72,7 +77,9 @@ static cairo_surface_t *surface;
 static int winx, winy, winh, anchor;
 static double ox, oy, cw;             /* the content's corner and width */
 static double px = -1, py = -1;       /* the pointer, in the window */
-static double scroll, contenth;       /* the column scrolls past maxheight */
+static double scroll, contenth;       /* the column scrolls past maxheight, or the screen's room */
+static double room = 1e9;             /* the screen's room under the bar, for the column */
+static int bykey;                     /* the keys moved the cursor last, not the pointer */
 static guint redrawid;
 
 /* the label column: past a row's 22px glyph */
@@ -217,30 +224,14 @@ shown(int kind, int io, unsigned id, double v)
 	return dragging && drag.kind == kind && drag.io == io && drag.id == id ? dragvalue : v;
 }
 
-/* The level's name: bands wide enough that small tweaks don't
- * rename the room you're in */
-static const char *
-volumename(double v, int muted)
+/* The hero's line under "Audio": where the sound goes */
+static void
+herotext(char *out, size_t size)
 {
-	int p = pct(v);
-
-	if (muted)
-		return "Muted";
-	if (p == 0)
-		return "Silenced";
-	if (p >= 100)
-		return "Concert hall";
-	if (p >= 85)
-		return "Party mode";
-	if (p >= 70)
-		return "Cranked up";
-	if (p >= 50)
-		return "Steady groove";
-	if (p >= 30)
-		return "Easy listening";
-	if (p >= 15)
-		return "Murmur";
-	return "Whisper";
+	if (!has(OUT))
+		snprintf(out, size, "No output");
+	else
+		snprintf(out, size, "%s%s", au.devs[OUT][au.def[OUT]].label, au.muted[OUT] ? " · muted" : "");
 }
 
 static const char *
@@ -324,8 +315,8 @@ toggleopen(Key k)
 	setopen(k, !isopen(rowof(k)));
 }
 
-/* sliders: the ones dragged, the ones a key or the wheel moves (an app's
- * row moves its slider), and the balances among them */
+/* sliders: the ones dragged, a key or the wheel moves, and the balances
+ * among them */
 static int
 isdrag(int kind)
 {
@@ -335,7 +326,7 @@ isdrag(int kind)
 static int
 isslider(int kind)
 {
-	return isdrag(kind) || kind == H_APP;
+	return isdrag(kind);
 }
 
 static int
@@ -384,18 +375,6 @@ stop(Key k, DvRect r)
 	return 1;
 }
 
-/* a slider, dimmed when muted */
-static void
-slider(cairo_t *cr, DvRect s, double progress, int ticks, int dim, int hot)
-{
-	if (dim)
-		cairo_push_group(cr);
-	dv_sliderticks(cr, &theme, s, progress, hot, ticks);
-	if (dim) {
-		cairo_pop_group_to_source(cr);
-		cairo_paint_with_alpha(cr, 0.5);
-	}
-}
 
 /* How full a level's bar is: the peak on PulseAudio's cube-root curve, as
  * a slider would set it, so quiet sound still shows. */
@@ -405,22 +384,77 @@ fullness(double peak)
 	return peak < 0 ? 0 : cbrt(clamp(peak, 0, 1));
 }
 
-/* A live level under a slider, inset like its track, in the urgent colour
- * at full scale (clipping). id says which, for peakchanged(). */
+/* the keyboard's cursor: a ring in the accent colour */
 static void
-meter(cairo_t *cr, DvRect s, double y, double peak, int dim, int id)
+ring(cairo_t *cr, DvRect r)
 {
-	double mx = s.x + 7, mw = s.w - 14, f = fullness(peak);
+	dv_roundrect(cr, r.x + 1, r.y + 1, r.w - 2, r.h - 2, DV_RADIUS - 1);
+	dv_rgba(cr, theme.accent, 1);
+	cairo_set_line_width(cr, 2);
+	cairo_stroke(cr);
+}
+
+/* A place for the cursor and its ground: hot under the cursor, chosen when
+ * it's the one in use, ringed when the keys brought the cursor there, so
+ * it shows where they act. Says whether the cursor is on it. */
+static int
+cell(cairo_t *cr, DvRect r, Key k, int chosen)
+{
+	int on = stop(k, r);
+
+	dv_surface(cr, r, theme.fg, (on ? DV_HOT : 0) | (chosen ? DV_CHOSEN : 0));
+	if (on && bykey)
+		ring(cr, r);
+	return on;
+}
+
+/* A slider, dimmed when muted, its top at range (1.5 for an app's), with a
+ * mark across the track at mark (an app's 100%, a balance's middle; -1
+ * none). A live level shows inside the track, over the fill, in the accent
+ * colour (the urgent one at full scale, clipping), so that it can't be
+ * taken for a second slider; id says which, for peakchanged(), -1 none. */
+static void
+track(cairo_t *cr, DvRect s, double v, double range, double mark, double peak, int id, int dim, int hot)
+{
+	double knob = 14, tx = s.x + knob / 2, tw = s.w - knob, cy = s.y + s.h / 2;
+	double p = clamp(v / range, 0, 1), f = fmin(1, fullness(peak) / range), k;
 
 	if (dim)
 		cairo_push_group(cr);
-	dv_meter(cr, &theme, mx, y, mw, 4, f, peak >= 0.999);
+	dv_roundrect(cr, tx, cy - 2, tw, 4, 2);
+	dv_rgba(cr, theme.fg, DV_FILLCHOSEN);
+	cairo_fill(cr);
+	if (p > 0) {
+		dv_roundrect(cr, tx, cy - 2, tw * p, 4, fmin(2, tw * p / 2));
+		dv_rgba(cr, theme.fg, 1);
+		cairo_fill(cr);
+	}
+	if (id >= 0 && f > 0) {
+		dv_roundrect(cr, tx, cy - 2, tw * f, 4, fmin(2, tw * f / 2));
+		dv_rgba(cr, peak >= 0.999 ? theme.urgent : theme.accent, 1);
+		cairo_fill(cr);
+	}
+	if (mark >= 0) {
+		dv_roundrect(cr, tx + tw * mark - 1, cy - 6, 2, 12, 1);
+		dv_rgba(cr, theme.fg, 0.6);
+		cairo_fill(cr);
+	}
+	k = hot ? knob * 1.15 : knob;
+	cairo_new_path(cr);
+	cairo_arc(cr, tx + tw * p, cy, k / 2, 0, 2 * M_PI);
+	dv_rgba(cr, theme.bg, 1);
+	cairo_fill(cr);
+	cairo_arc(cr, tx + tw * p, cy, k / 2 - 2, 0, 2 * M_PI);
+	dv_rgba(cr, theme.fg, 1);
+	cairo_fill(cr);
 	if (dim) {
 		cairo_pop_group_to_source(cr);
-		cairo_paint_with_alpha(cr, 0.35);
+		cairo_paint_with_alpha(cr, 0.5);
 	}
-	drawn[id].w = mw;
-	drawn[id].px = round(mw * f);
+	if (id >= 0) {
+		drawn[id].w = tw / range;
+		drawn[id].px = round(tw / range * fullness(peak));
+	}
 }
 
 /* a glyph to click: filled under the pointer, dimmed when off */
@@ -457,16 +491,18 @@ static double
 hero(cairo_t *cr, double y, int draw)
 {
 	double sw, sh, h;
+	char where[160];
 
+	herotext(where, sizeof where);
 	dv_switchsize(22, 6, &sw, &sh);
-	h = dv_hero(cr, &theme, font, ox, y, cw, outputglyph(), theme.fg, au.muted[OUT] ? 0.5 : 1, "Audio",
-	            volumename(shown(H_VOL, OUT, 0, au.vol[OUT]), au.muted[OUT]), NULL, 1, sw, sh, draw);
+	h = dv_hero(cr, &theme, font, ox, y, cw, outputglyph(), theme.fg, au.muted[OUT] ? 0.5 : 1, "Audio", where,
+	            NULL, 1, sw, sh, draw);
 	if (draw) {
 		DvRect r = { ox + cw - sw, y + (h - sh) / 2, sw, sh };
 		Key k = key(H_SWITCH, OUT, 0, 0);
 
 		dv_switch(cr, &theme, r.x, r.y, 22, 6, anyaudible(), stop(k, r) ? DV_HOT : 0);
-		addhit(r, r, k, k, anyaudible() ? "Mute" : "Unmute");
+		addhit(r, r, k, k, anyaudible() ? "Mute output and input" : "Unmute output and input");
 	}
 	return h;
 }
@@ -497,51 +533,69 @@ subhead(cairo_t *cr, double y, const char *title, int draw)
 	return dv_textheight(cr, font, DV_CAPTION) + 4;
 }
 
-/* A choice among a few: a radio glyph, its name (bold when picked), and a
- * note on the right ("unplugged"); dimmed when it isn't available. */
+/* A choice among a few: a radio glyph, its name (bold, on a chosen ground,
+ * when picked), what it means under it ("Better quality; …"), and a note
+ * on the right ("unplugged"); dimmed when it isn't available. */
 static double
-choice(cairo_t *cr, double y, const char *label, const char *note, int picked, int available, Key k, int draw)
+choice(cairo_t *cr, double y, const char *label, const char *hint, const char *note, int picked, int available,
+       Key k, int draw)
 {
-	double th = dv_textheight(cr, font, DV_BODYSMALL), gh = dv_textheight(cr, font, DV_BODY);
-	double nh = dv_textheight(cr, font, DV_CAPTION), h = fmax(th, gh) + 6, nw = 0;
+	double th = dv_textheight(cr, font, DV_BODY), hh = hint && *hint ? dv_textheight(cr, font, DV_CAPTION) : 0;
+	double nh = dv_textheight(cr, font, DV_CAPTION), h = th + (hh > 0 ? hh + 1 : 0) + 10, ty = y + 5, nw = 0;
 	DvRect r = { ox + 2, y, cw - 4, h };
 
 	if (!draw)
 		return h;
-	dv_surface(cr, r, theme.fg, stop(k, r) ? DV_HOT : 0);
+	cell(cr, r, k, picked);
 	dv_rgba(cr, theme.fg, available ? 1 : 0.5);
-	dv_label(cr, font, picked ? GL_PICKED : GL_UNPICKED, DV_BODY, PANGO_WEIGHT_NORMAL, ox + 6 + 11, y + (h - gh) / 2,
-	         0, DV_CENTER);
+	dv_label(cr, font, picked ? GL_PICKED : GL_UNPICKED, DV_BODY, PANGO_WEIGHT_NORMAL, ox + 6 + 11, ty, 0, DV_CENTER);
 	if (note && *note) {
-		dv_darker(cr, theme.fg, 1.5, 1);
-		nw = dv_label(cr, font, note, DV_CAPTION, PANGO_WEIGHT_NORMAL, ox + cw - 10, y + (h - nh) / 2, 0, DV_RIGHT) +
+		dv_darker(cr, theme.fg, 1.4, 1);
+		nw = dv_label(cr, font, note, DV_CAPTION, PANGO_WEIGHT_NORMAL, ox + cw - 10, ty + (th - nh) / 2, 0, DV_RIGHT) +
 		     8;
 	}
 	dv_rgba(cr, theme.fg, available ? 1 : 0.5);
-	dv_label(cr, font, label, DV_BODYSMALL, picked ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL, LX, y + (h - th) / 2,
+	dv_label(cr, font, label, DV_BODY, picked ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL, LX, ty,
 	         ox + cw - 10 - nw - LX, DV_LEFT);
+	if (hh > 0) {
+		dv_darker(cr, theme.fg, 1.4, available ? 1 : 0.5);
+		dv_label(cr, font, hint, DV_CAPTION, PANGO_WEIGHT_NORMAL, LX, ty + th + 1, ox + cw - 10 - LX, DV_LEFT);
+	}
 	addhit(r, r, k, k, NULL);
 	return h;
 }
 
-/* A device's own level in its details: its mute, its slider, the
+/* A line in the details: its glyph, its word ("Volume", "Balance"), its
+ * slider and its value. The word's column, and the slider's place. */
+#define LW 60
+#define DETAILSLIDER(y) ((DvRect){ LX + LW - 7, (y) + 3, ox + cw - 10 - 46 - (LX + LW - 7), DV_SLIDERH })
+
+static void
+detailword(cairo_t *cr, double y, double h, const char *word, int dim)
+{
+	dv_darker(cr, theme.fg, 1.4, dim ? 0.5 : 1);
+	dv_label(cr, font, word, DV_CAPTION, PANGO_WEIGHT_BOLD, LX, y + (h - dv_textheight(cr, font, DV_CAPTION)) / 2,
+	         LW - 10, DV_LEFT);
+}
+
+/* A device's own volume in its details: its mute, its slider, the
  * percentage. */
 static double
 levelline(cairo_t *cr, double y, int io, unsigned id, double v, int muted, int draw)
 {
-	double h = DV_SLIDERH + 4, ch = dv_textheight(cr, font, DV_CAPTION);
-	DvRect line = { ox + 2, y, cw - 4, h }, mute = { ox + 6, y + 2, 22, DV_SLIDERH };
-	DvRect s = { LX - 7, y + 2, ox + cw - 6 - 40 - (LX - 7), DV_SLIDERH };
+	double h = DV_SLIDERH + 6, ch = dv_textheight(cr, font, DV_CAPTION);
+	DvRect line = { ox + 2, y, cw - 4, h }, mute = { ox + 6, y + 3, 22, DV_SLIDERH }, s = DETAILSLIDER(y);
 	Key k = key(H_DEVVOL, io, id, 0);
 	char p[16];
 
 	if (!draw)
 		return h;
-	dv_surface(cr, line, theme.fg, stop(k, line) ? DV_HOT : 0);
+	cell(cr, line, k, 0);
 	glyphbutton(cr, mute, io == OUT ? (muted ? GL_STREAMOFF : GL_STREAMON) : muted ? GL_MICOFF : GL_MIC, muted);
-	slider(cr, s, v, 0, muted, (dragging && same(drag, k)) || dv_in(s, px, py));
+	detailword(cr, y, h, "Volume", muted);
+	track(cr, s, v, 1, -1, -1, -1, muted, (dragging && same(drag, k)) || dv_in(s, px, py));
 	snprintf(p, sizeof p, "%d%%", pct(v));
-	dv_darker(cr, theme.fg, 1.5, muted ? 0.5 : 1);
+	dv_darker(cr, theme.fg, 1.4, muted ? 0.5 : 1);
 	dv_label(cr, font, p, DV_CAPTION, PANGO_WEIGHT_BOLD, ox + cw - 10, y + (h - ch) / 2, 0, DV_RIGHT);
 	addhit(s, s, k, k, NULL);
 	addhit(mute, mute, key(H_DEVMUTE, io, id, 0), k, muted ? "Unmute" : "Mute");
@@ -553,40 +607,59 @@ levelline(cairo_t *cr, double y, int io, unsigned id, double v, int muted, int d
 static double
 balanceline(cairo_t *cr, double y, int kind, int io, unsigned id, double b, int dim, int draw)
 {
-	double h = DV_SLIDERH + 4, ch = dv_textheight(cr, font, DV_CAPTION), gh = dv_textheight(cr, font, DV_TITLE);
-	DvRect line = { ox + 2, y, cw - 4, h }, s = { LX - 7, y + 2, ox + cw - 6 - 40 - (LX - 7), DV_SLIDERH };
+	double h = DV_SLIDERH + 6, ch = dv_textheight(cr, font, DV_CAPTION), gh = dv_textheight(cr, font, DV_TITLE);
+	DvRect line = { ox + 2, y, cw - 4, h }, s = DETAILSLIDER(y);
 	Key k = key(kind, io, id, 0);
 	char where[16];
 
 	if (!draw)
 		return h;
-	dv_surface(cr, line, theme.fg, stop(k, line) ? DV_HOT : 0);
+	cell(cr, line, k, 0);
 	dv_rgba(cr, theme.fg, dim ? 0.5 : 1);
 	dv_label(cr, font, GL_BALANCE, DV_TITLE, PANGO_WEIGHT_NORMAL, ox + 6 + 11, y + (h - gh) / 2, 0, DV_CENTER);
-	slider(cr, s, (b + 1) / 2, 3, dim, (dragging && same(drag, k)) || dv_in(s, px, py));
+	detailword(cr, y, h, "Balance", dim);
+	track(cr, s, (b + 1) / 2, 1, 0.5, -1, -1, dim, (dragging && same(drag, k)) || dv_in(s, px, py));
 	if (pct(b) == 0)
 		snprintf(where, sizeof where, "Centre");
 	else
 		snprintf(where, sizeof where, "%s %d%%", b < 0 ? "L" : "R", abs(pct(b)));
-	dv_darker(cr, theme.fg, 1.5, dim ? 0.5 : 1);
+	dv_darker(cr, theme.fg, 1.4, dim ? 0.5 : 1);
 	dv_label(cr, font, where, DV_CAPTION, PANGO_WEIGHT_BOLD, ox + cw - 10, y + (h - ch) / 2, 0, DV_RIGHT);
 	addhit(s, s, k, k, NULL);
 	return h;
 }
 
-/* a profile worth offering on a device's side: an available one making a
- * device of that side, or the active one */
+/* A mode worth offering: an available one, or the active one. Every
+ * device of a card offers them all, the same list wherever it shows: a
+ * Bluetooth speaker is an output and an input, and either must lead back
+ * to any mode. Off is left out (pulse.c), as it would take the card's
+ * devices, and the way back, out of the panel. */
 static int
-profileshown(const Card *c, int j, int io)
+profileshown(const Card *c, int j)
 {
-	const Opt *o = &c->profiles[j];
-
-	return j == c->profile || (o->available && (io == OUT ? o->sinks : o->sources) > 0);
+	return j == c->profile || c->profiles[j].available;
 }
 
-/* A device's details: its own level and balance, its ports, its card's
- * profiles, and its format with the level in decibels (PulseAudio's
- * cubic curve: 60 log10 of the level). */
+/* a Bluetooth card with music modes and calls modes, which wants them told
+ * apart */
+static int
+musicandcalls(const Card *c)
+{
+	int j, music = 0, calls = 0;
+
+	if (strncmp(c->name, "bluez_card.", 11))
+		return 0;
+	for (j = 0; j < c->nprofiles; j++)
+		if (c->profiles[j].sources)
+			calls = 1;
+		else if (c->profiles[j].sinks)
+			music = 1;
+	return music && calls;
+}
+
+/* A device's details: its own volume and balance, its connectors, its
+ * card's modes, and its format with the volume in decibels (PulseAudio's
+ * cubic curve: 60 log10 of the volume). */
 static double
 devdetails(cairo_t *cr, double y, int io, int i, int draw)
 {
@@ -602,19 +675,28 @@ devdetails(cairo_t *cr, double y, int io, int i, int draw)
 		y += 2 + balanceline(cr, y + 2, H_DEVBAL, io, d->index, shown(H_DEVBAL, io, d->index, d->balance), d->muted,
 		                     draw);
 	if (d->nports > 1) {
-		y += 8 + subhead(cr, y + 8, "PORT", draw);
+		y += 8 + subhead(cr, y + 8, "CONNECTOR", draw);
 		for (j = 0; j < d->nports; j++)
-			y += choice(cr, y, d->ports[j].label, d->ports[j].available ? NULL : "unplugged", j == d->port,
+			y += choice(cr, y, d->ports[j].label, NULL, d->ports[j].available ? NULL : "unplugged", j == d->port,
 			            d->ports[j].available, key(H_PORT, io, d->index, j), draw);
 	}
 	for (j = 0; c && j < c->nprofiles; j++)
-		n += profileshown(c, j, io);
+		n += profileshown(c, j);
 	if (n > 1) {
-		y += 8 + subhead(cr, y + 8, "PROFILE", draw);
+		y += 8 + subhead(cr, y + 8, "MODE", draw);
+		if (musicandcalls(c)) {
+			if (draw) {
+				dv_darker(cr, theme.fg, 1.4, 1);
+				dv_label(cr, font, "Calls modes turn on the mic, with poorer sound.", DV_CAPTION,
+				         PANGO_WEIGHT_NORMAL, LX, y, ox + cw - 10 - LX, DV_LEFT);
+			}
+			y += dv_textheight(cr, font, DV_CAPTION) + 4;
+		}
 		for (j = 0; j < c->nprofiles; j++)
-			if (profileshown(c, j, io))
-				y += choice(cr, y, c->profiles[j].label, c->profiles[j].available ? NULL : "unavailable",
-				            j == c->profile, c->profiles[j].available, key(H_PROFILE, io, d->index, j), draw);
+			if (profileshown(c, j))
+				y += choice(cr, y, c->profiles[j].label, c->profiles[j].hint,
+				            c->profiles[j].available ? NULL : "unavailable", j == c->profile,
+				            c->profiles[j].available, key(H_PROFILE, io, d->index, j), draw);
 	}
 	db = v > 0 ? 60 * log10(v) : -INFINITY;
 	if (isinf(db))
@@ -645,7 +727,7 @@ appdetails(cairo_t *cr, double y, int io, int i, int draw)
 		                 draw);
 	y += 6 + subhead(cr, y + 6, io == OUT ? "PLAY ON" : "RECORD FROM", draw);
 	for (j = 0; j < au.ndevs[io]; j++)
-		y += choice(cr, y, au.devs[io][j].label, j == au.def[io] ? "default" : NULL, j == st->dev, 1,
+		y += choice(cr, y, au.devs[io][j].label, NULL, j == au.def[io] ? "default" : NULL, j == st->dev, 1,
 		            key(H_APPDEV, io, st->index, (int)au.devs[io][j].index), draw);
 	return y + 6 - y0;
 }
@@ -669,8 +751,10 @@ withdetails(cairo_t *cr, double y, int io, int i, int isdev, int draw)
 	return h;
 }
 
-/* A device: its glyph in a 22px column, its name, bold when in use, a note
- * when it's muted on its own, and the chevron opening its details. */
+/* A device: its glyph in a 22px column, its name, bold on a chosen ground
+ * when it's the default, notes saying so, when it's muted on its own and
+ * when it's a Bluetooth input without its microphone, and the chevron
+ * opening its details. */
 static double
 devrow(cairo_t *cr, double y, int io, int i, int draw)
 {
@@ -680,19 +764,22 @@ devrow(cairo_t *cr, double y, int io, int i, int draw)
 	int current = i == au.def[io];
 	DvRect r = { ox, y, cw, h }, chev = { ox + cw - 4 - fb, y + (h - fb) / 2, fb, fb };
 	Key k = key(H_DEV, io, d->index, 0);
+	char note[96];
 
 	if (!draw)
 		return h;
-	dv_surface(cr, r, theme.fg, (stop(k, r) ? DV_HOT : 0) | (current ? DV_CHOSEN : 0));
+	snprintf(note, sizeof note, "%s%s%s%s%s", current ? "default" : "", current && d->muted ? " · " : "",
+	         d->muted ? "muted" : "", (current || d->muted) && d->standin ? " · " : "",
+	         d->standin ? "no mic in Music mode" : "");
+	cell(cr, r, k, current);
 	dv_rgba(cr, theme.fg, d->muted ? 0.5 : 1);
 	dv_label(cr, font, devglyphs[d->kind], DV_TITLE, PANGO_WEIGHT_NORMAL, ox + 6 + 11, y + (h - gh) / 2, 0,
 	         DV_CENTER);
 	chevron(cr, chev, isopen(k));
 	right = chev.x - 6;
-	if (d->muted) {
-		dv_darker(cr, theme.fg, 1.5, 1);
-		right -= dv_label(cr, font, "muted", DV_CAPTION, PANGO_WEIGHT_NORMAL, right, y + (h - ch) / 2, 0, DV_RIGHT) +
-		         8;
+	if (*note) {
+		dv_darker(cr, theme.fg, 1.4, 1);
+		right -= dv_label(cr, font, note, DV_CAPTION, PANGO_WEIGHT_NORMAL, right, y + (h - ch) / 2, 0, DV_RIGHT) + 8;
 	}
 	dv_rgba(cr, theme.fg, 1);
 	dv_label(cr, font, d->label, DV_BODY, current ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL, LX, y + (h - lh) / 2,
@@ -707,7 +794,8 @@ static double
 master(cairo_t *cr, double y, int io, int draw)
 {
 	char level[16];
-	double y0 = y, v = shown(H_VOL, io, 0, au.vol[io]), rowh = DV_SLIDERH + DV_GAP + (io == IN || meters ? 7 : 0);
+	double y0 = y, v = shown(H_VOL, io, 0, au.vol[io]), rowh = DV_SLIDERH + DV_GAP;
+	int metered = io == IN || meters;
 	int i;
 
 	if (has(io))
@@ -721,10 +809,9 @@ master(cairo_t *cr, double y, int io, int draw)
 			DvRect row = { ox, y, cw, rowh }, s = { ox + 6, y + DV_GAP / 2, cw - 12, DV_SLIDERH };
 			Key k = key(H_VOL, io, 0, 0);
 
-			dv_surface(cr, row, theme.fg, stop(k, row) ? DV_HOT : 0);
-			slider(cr, s, v, 0, au.muted[io], (dragging && same(drag, k)) || dv_in(s, px, py));
-			if (io == IN || meters)
-				meter(cr, s, s.y + DV_SLIDERH + 3, au.peak[io], au.muted[io], io);
+			cell(cr, row, k, 0);
+			track(cr, s, v, 1, -1, metered ? au.peak[io] : -1, metered ? io : -1, au.muted[io],
+			      (dragging && same(drag, k)) || dv_in(s, px, py));
 			addhit(row, s, k, k, NULL);
 		}
 		y += rowh;
@@ -738,8 +825,9 @@ master(cairo_t *cr, double y, int io, int draw)
 }
 
 /* An app: its mute glyph, its name (and the device, when not the
- * default), its level and chevron, then its slider (to 150%, notched at
- * every 50) and, playing, its live level. */
+ * default), its volume and chevron, then its slider (to 150%, marked at
+ * 100%) with, playing, its live level: the row and the slider are each a
+ * place for the cursor. */
 static double
 approw(cairo_t *cr, double y, int io, int i, int draw)
 {
@@ -748,9 +836,10 @@ approw(cairo_t *cr, double y, int io, int i, int draw)
 	int current = io == OUT && streamactive(i, &media), metered = io == OUT && meters;
 	double gh = dv_textheight(cr, font, DV_TITLE), lh = dv_textheight(cr, font, DV_BODY);
 	double ch = dv_textheight(cr, font, DV_CAPTION), line = fmax(gh, lh), fb = dv_iconbuttonsize(DV_BODY);
-	double h = line + 2 + DV_SLIDERH + (metered ? 7 : 0) + 10, ty = y + 5, v, right, lw;
+	double h = line + 2 + DV_SLIDERH + 12, ty = y + 5, v, right, lw;
 	DvRect r = { ox, y, cw, h }, mute = { ox + 6, ty, 22, line }, chev = { ox + cw - 4 - fb, ty + (line - fb) / 2, fb, fb };
-	DvRect s = { ox + 6, ty + line + 2, cw - 12, DV_SLIDERH };
+	DvRect top = { ox, y, cw, line + 7 }, s = { ox + 6, ty + line + 3, cw - 12, DV_SLIDERH };
+	DvRect sline = { ox + 2, s.y - 2, cw - 4, DV_SLIDERH + 4 };
 	Key k = key(H_APP, io, st->index, 0), sk = key(H_APPVOL, io, st->index, 0);
 
 	if (!draw)
@@ -763,29 +852,31 @@ approw(cairo_t *cr, double y, int io, int i, int draw)
 	*where = '\0';
 	if (st->dev >= 0 && st->dev != au.def[io])
 		snprintf(where, sizeof where, "%s %s", io == OUT ? "on" : "from", au.devs[io][st->dev].label);
-	dv_surface(cr, r, theme.fg, (stop(k, r) ? DV_HOT : 0) | (current ? DV_CHOSEN : 0));
+	if (current)
+		dv_surface(cr, r, theme.fg, DV_CHOSEN);
+	cell(cr, top, k, 0);
+	cell(cr, sline, sk, 0);
 	dv_rgba(cr, theme.fg, st->muted ? 0.5 : 1);
 	dv_label(cr, font, io == OUT ? (st->muted ? GL_STREAMOFF : GL_STREAMON) : st->muted ? GL_MICOFF : GL_MIC, DV_TITLE,
 	         PANGO_WEIGHT_NORMAL, mute.x + 11, ty + (line - gh) / 2, 0, DV_CENTER);
 	chevron(cr, chev, isopen(k));
 	snprintf(p, sizeof p, "%d%%", pct(v));
-	dv_darker(cr, theme.fg, 1.5, st->muted ? 0.5 : 1);
+	dv_darker(cr, theme.fg, 1.4, st->muted ? 0.5 : 1);
 	right = chev.x - 4;
 	right -= dv_label(cr, font, p, DV_CAPTION, PANGO_WEIGHT_BOLD, right, ty + (line - ch) / 2, 0, DV_RIGHT) + 10;
 	dv_rgba(cr, theme.fg, 1);
 	lw = dv_label(cr, font, label, DV_BODY, current ? PANGO_WEIGHT_BOLD : PANGO_WEIGHT_NORMAL, LX, ty + (line - lh) / 2,
 	              right - LX, DV_LEFT);
 	if (*where && LX + lw + 8 < right - 24) {
-		dv_darker(cr, theme.fg, 1.5, 1);
+		dv_darker(cr, theme.fg, 1.4, 1);
 		dv_label(cr, font, where, DV_CAPTION, PANGO_WEIGHT_NORMAL, LX + lw + 8, ty + (line - ch) / 2,
 		         right - (LX + lw + 8), DV_LEFT);
 	}
-	slider(cr, s, v / 1.5, 4, st->muted, (dragging && same(drag, sk)) || dv_in(s, px, py));
-	if (metered)
-		meter(cr, s, s.y + DV_SLIDERH + 3, st->peak, st->muted, 2 + i);
+	track(cr, s, v, 1.5, 1 / 1.5, metered ? st->peak : -1, metered ? 2 + i : -1, st->muted,
+	      (dragging && same(drag, sk)) || dv_in(s, px, py));
 	addhit(r, r, k, k, NULL);
 	addhit(mute, mute, key(H_APPMUTE, io, st->index, 0), k, st->muted ? "Unmute" : "Mute");
-	addhit(s, s, sk, k, NULL);
+	addhit(sline, s, sk, sk, NULL);
 	addhit(chev, chev, key(H_APPOPEN, io, st->index, 0), k, isopen(k) ? "Hide details" : "Details");
 	return h;
 }
@@ -848,7 +939,14 @@ layout(cairo_t *cr, double y, int draw)
 static double
 viewh(void)
 {
-	return fmin(contenth, maxheight);
+	return fmin(contenth, fmin(maxheight, room));
+}
+
+/* the column taller than its view: the wheel scrolls it */
+static int
+scrolls(void)
+{
+	return contenth > viewh() + 0.5;
 }
 
 static void
@@ -922,6 +1020,15 @@ draw(void)
 		cairo_clip(cr);
 		layout(cr, oy - scroll, 1);
 		cairo_restore(cr);
+		/* a scrollbar in the margin, so a taller column shows that it is */
+		if (scrolls()) {
+			double th = fmax(24, viewh() * viewh() / contenth);
+
+			dv_roundrect(cr, width - DV_POPUPBORDER - DV_POPUPPAD / 2 - 2, oy + (viewh() - th) * scroll / (contenth - viewh()),
+			             4, th, 2);
+			dv_rgba(cr, theme.fg, 0.4);
+			cairo_fill(cr);
+		}
 		tooltip(cr);
 
 		/* the cursor's control went away: whatever is in its place now
@@ -944,8 +1051,10 @@ draw(void)
 			cairo_destroy(cr);
 			continue;
 		}
-		/* the cursor moved out of view: scroll to it and draw again */
-		if (pass < 2 && cursoron && cursorbox.h > 0 &&
+		/* the keys moved the cursor out of view: scroll to it and draw
+		 * again (not the pointer: a row half in view would scroll under
+		 * it, and another row come under it) */
+		if (pass < 2 && cursoron && bykey && cursorbox.h > 0 &&
 		    (cursorbox.y < oy || cursorbox.y + cursorbox.h > oy + viewh())) {
 			scroll += cursorbox.y < oy ? cursorbox.y - oy : cursorbox.y + cursorbox.h - oy - viewh();
 			scroll = fmax(0, fmin(scroll, contenth - viewh()));
@@ -1010,7 +1119,7 @@ valueof(Key k)
 		return (i = devat(k.io, k.id)) >= 0 ? au.devs[k.io][i].volume : 0;
 	case H_DEVBAL:
 		return (i = devat(k.io, k.id)) >= 0 ? au.devs[k.io][i].balance : 0;
-	case H_APP: case H_APPVOL:
+	case H_APPVOL:
 		return (i = appat(k.io, k.id)) >= 0 ? au.apps[k.io][i].volume : 0;
 	case H_APPBAL:
 		return (i = appat(k.io, k.id)) >= 0 ? au.apps[k.io][i].balance : 0;
@@ -1036,7 +1145,7 @@ setvalue(Key k, double v)
 		if ((i = devat(k.io, k.id)) >= 0)
 			backend->setdevbalance(k.io, i, clamp(v, -1, 1));
 		break;
-	case H_APP: case H_APPVOL:
+	case H_APPVOL:
 		if ((i = appat(k.io, k.id)) >= 0)
 			backend->setappvol(k.io, i, clamp(v, 0, 1.5));
 		break;
@@ -1057,7 +1166,7 @@ togglemute(Key k)
 
 	switch (rowof(k).kind) {
 	case H_SWITCH:
-		backend->setmute(OUT, !au.muted[OUT]);
+		toggleall();
 		break;
 	case H_VOL:
 		backend->setmute(k.io, !au.muted[k.io]);
@@ -1077,7 +1186,7 @@ togglemute(Key k)
 	}
 }
 
-/* What Enter, Space or a click does. */
+/* What Enter, Space or a click does: an app's row opens or closes. */
 static void
 act(Key k)
 {
@@ -1091,7 +1200,7 @@ act(Key k)
 		if ((i = devat(k.io, k.id)) >= 0)
 			backend->setdefault(k.io, i);
 		break;
-	case H_DEVOPEN: case H_APPOPEN:
+	case H_APP: case H_DEVOPEN: case H_APPOPEN:
 		toggleopen(k);
 		break;
 	case H_DEVBAL: case H_APPBAL:
@@ -1115,8 +1224,8 @@ act(Key k)
 	}
 }
 
-/* h and l: a slider moves a step; a device's row opens or closes; h on a
- * choice goes up to its row */
+/* h and l: a slider moves a step; a device's or an app's row opens or
+ * closes; h in its details goes up to its row */
 static void
 adjust(int dir, int fine)
 {
@@ -1124,27 +1233,10 @@ adjust(int dir, int fine)
 		double st = isbalance(cur.kind) ? (fine ? finebal : balstep) : (fine ? finestep : step);
 
 		setvalue(cur, valueof(cur) + dir * st);
-	} else if (cur.kind == H_DEV) {
+	} else if (cur.kind == H_DEV || cur.kind == H_APP) {
 		setopen(cur, dir > 0);
 	} else if (dir < 0 && (cur.kind == H_PORT || cur.kind == H_PROFILE || cur.kind == H_APPDEV)) {
 		cur = rowof(cur);
-	}
-}
-
-/* Tab: a row opens or closes; in its details, they close and the cursor
- * goes back to the row */
-static void
-tab(void)
-{
-	Key row = rowof(cur);
-
-	if (row.kind != H_DEV && row.kind != H_APP)
-		return;
-	if (same(row, cur)) {
-		toggleopen(row);
-	} else {
-		setopen(row, 0);
-		cur = row;
 	}
 }
 
@@ -1210,13 +1302,17 @@ static void
 keyact(KeySym sym, unsigned int mods)
 {
 	int dx = 0, dy = 0, fine = (mods & (ShiftMask | Mod1Mask)) != 0;
+	int volume = cur.kind == H_VOL || cur.kind == H_DEVVOL || cur.kind == H_APPVOL;
 
+	bykey = 1;
 	switch (sym) {
 	case XK_Escape:
 		quit();
 		return;
 	case XK_Down: case XK_j: dy = 1; break;
 	case XK_Up: case XK_k: dy = -1; break;
+	case XK_Tab: dy = mods & ShiftMask ? -1 : 1; break;
+	case XK_ISO_Left_Tab: dy = -1; break;
 	case XK_Right: case XK_l: dx = 1; break;
 	case XK_Left: case XK_h: dx = -1; break;
 	case XK_Return: case XK_KP_Enter: case XK_space:
@@ -1227,16 +1323,19 @@ keyact(KeySym sym, unsigned int mods)
 		if (cursoron)
 			togglemute(cur);
 		break;
-	case XK_Tab: case XK_ISO_Left_Tab:
-		if (cursoron)
-			tab();
-		cursoron = 1;
+	/* a slider's ends; an app's End is 100%, not its 150% */
+	case XK_Home:
+		if (cursoron && isslider(cur.kind))
+			setvalue(cur, isbalance(cur.kind) ? -1 : 0);
+		break;
+	case XK_End:
+		if (cursoron && isslider(cur.kind))
+			setvalue(cur, 1);
 		break;
 	default:
-		/* a level in tens, 0 for 100% */
-		if (cursoron && sym >= XK_0 && sym <= XK_9 &&
-		    (cur.kind == H_VOL || cur.kind == H_DEVVOL || cur.kind == H_APP || cur.kind == H_APPVOL))
-			setvalue(cur, sym == XK_0 ? 1 : (sym - XK_0) / 10.0);
+		/* a volume in tens, 0 for nothing */
+		if (cursoron && volume && sym >= XK_0 && sym <= XK_9)
+			setvalue(cur, (sym - XK_0) / 10.0);
 		break;
 	}
 	/* the first move only shows the cursor */
@@ -1340,6 +1439,7 @@ motion(double x, double y)
 	}
 	if (i >= 0) {
 		cursoron = 1;
+		bykey = 0;
 		cur = hits[i].stop;
 	}
 	redraw();
@@ -1357,30 +1457,31 @@ press(int x, int y, unsigned int button, unsigned int mods)
 	sl = sliderat(x, y);
 	i = hitat(x, y);
 
-	/* the wheel: a slider under it moves a step, anywhere else scrolls */
+	/* The wheel scrolls a column taller than its view, never moving a
+	 * slider that passes under it on the way; in a column that fits, a
+	 * slider under it moves a step. */
 	if (button == Button4 || button == Button5) {
 		int dir = button == Button4 ? 1 : -1;
 
-		if (sl >= 0) {
+		if (scrolls()) {
+			scroll = fmax(0, fmin(scroll - dir * 40, contenth - viewh()));
+			/* what's under the pointer now takes the cursor */
+			draw();
+			motion(px, py);
+			return;
+		} else if (sl >= 0) {
 			Key k = hits[sl].k;
 			double st = isbalance(k.kind) ? (fine ? finebal : balstep) : (fine ? finestep : step);
 
 			setvalue(k, valueof(k) + dir * st);
-		} else {
-			scroll = fmax(0, fmin(scroll - dir * 40, contenth - viewh()));
 		}
 		redraw();
 		return;
 	}
-	/* the right button: on a slider mutes what it controls (centres a
-	 * balance), on a device or an app opens its details */
+	/* the right button opens or closes the details of the row it's on */
 	if (button == Button3) {
-		if (sl >= 0 && isbalance(hits[sl].k.kind))
-			setvalue(hits[sl].k, 0);
-		else if (sl >= 0)
-			togglemute(hits[sl].k);
-		else if (i >= 0)
-			toggleopen(hits[i].k);
+		if (i >= 0)
+			toggleopen(hits[i].stop);
 		redraw();
 		return;
 	}
@@ -1392,11 +1493,7 @@ press(int x, int y, unsigned int button, unsigned int mods)
 		dragto(x);
 		return;
 	}
-	/* an app's row opens its details; anything else acts */
-	if (hits[i].k.kind == H_APP)
-		toggleopen(hits[i].k);
-	else
-		act(hits[i].k);
+	act(hits[i].k);
 	redraw();
 }
 
@@ -1465,6 +1562,7 @@ place(void)
 		x = mx + edge;
 	winx = x;
 	winy = my + barheight + bargap;
+	room = mh - barheight - bargap - edge - 2 * (DV_POPUPPAD + DV_POPUPBORDER);
 }
 
 static gboolean
@@ -1503,6 +1601,7 @@ wconfigure(DvWsurface *s, int w, int h, void *data)
 		x = edge;
 	winx = x;
 	winy = barheight + bargap;
+	room = h - barheight - bargap - edge - 2 * (DV_POPUPPAD + DV_POPUPBORDER);
 	redraw();
 }
 
