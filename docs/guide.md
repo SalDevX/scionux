@@ -109,6 +109,8 @@ The dwm session's log is `~/.local/state/scionux/dwm.log`.
 | `sxn-models get whisper-base.en` | Download the dictation model |
 | `sxn-models status` / `stop` | See or stop the running model |
 | `sxn-models remote start` / `stop` | Run the models on a Google Colab GPU instead, or release it |
+| `sxn-models remove qwen3-1.7b` | Delete a model's download |
+| `sxn-agent model qwen3.5-4b` | Open OpenCode on a model you run, starting it first |
 | `Super + Ctrl + Alt + A` | Ask the local model; selected text goes along with the question |
 | `Alt + Space` | Dictate: press to start, again to type what you said |
 | `Super + Shift + Ctrl + A` | Open your coding agent, in its sandbox (`sxn-agent pick` chooses it) |
@@ -118,6 +120,8 @@ The dwm session's log is `~/.local/state/scionux/dwm.log`.
 The text model serves an OpenAI-compatible API on `http://127.0.0.1:11435/v1`, listening on this machine only. The model is the name from `sxn-models list` and the key is in `~/.config/scionux/models/key`, so any agent that takes a custom OpenAI provider can use it.
 
 A Google Colab GPU can run larger models than this machine can (`sxn-models remote list`). Install the Colab CLI (`uv tool install google-colab-cli`) and sign in once with `colab usage`; `sxn-models remote start [T4|L4|A100|H100] [model]` then takes a Colab machine (a T4 unless named), runs the text model and Whisper large-v3-turbo on it, and reaches them through an ssh tunnel on the same ports. The endpoint above and dictation work as before, and dictation falls back to whisper.cpp here when the machine is gone. The machine costs compute units for as long as it runs: `sxn-models remote stop`, or logging out, gives it back (`remote status` shows the rate).
+
+The agents panel shows these models beside the subscriptions: a line for each model downloaded here and one for the model chosen for Colab, saying what it's doing (downloading, loading, running, the Colab machine's setup and rate, or why it failed), with a button to start or stop it, a star that makes OpenCode on it your default agent, and a terminal button that opens OpenCode on it. Remove deletes a download and Forget takes the Colab model off; both ask again first. The add screen's **Run your own model** lists both catalogs, dimming any model too large for this machine's memory. OpenCode reaches the model through a provider passed at launch (`llamacpp`, on the endpoint above), so its own config isn't touched. sxn-models serves a 32K context, room for a coding agent's instructions and tools, and Qwen's thinking is off for it. On this machine's processor the first OpenCode session after the model starts waits about 6½ minutes for its first answer, while the model reads those instructions; the server keeps them, so later sessions answer in seconds. A Colab GPU should read them in seconds from the start (not yet tried with OpenCode).
 
 ## Making things with an agent
 

@@ -83,7 +83,10 @@ script. Flatpak is there too, for apps that are only there.
   The make starters and an agent typed in a terminal run outside;
   `sxn-agent run --host` starts one outside. `~/.config/scionux/agent-sandbox`
   takes `ro <path>` and `rw <path>` lines to let more in, or `off`.
-- The agents panel (the bar's robot) shows every subscription's limits;
+- The agents panel (the bar's robot) shows every subscription's limits,
+  and the models `sxn-models` runs, here and on Colab, with buttons that
+  start and stop them; `sxn-agent model <name>` opens OpenCode on one, and
+  `sxn-agent default model:<name>` makes that the default agent.
   `sxn-agent-account` handles several accounts per agent, switching between
   them. Never run its `use`, `add` or `remove` on the user's behalf without
   being asked: a switch moves logins.

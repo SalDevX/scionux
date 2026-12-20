@@ -4,9 +4,9 @@
 # speech servers on the machine's loopback, where the tunnel reaches them.
 # Run again on the same machine, it keeps what it fetched and starts the
 # servers anew.
-#   setup <llama.cpp release> <text name> <text file> <text url> <speech model>
+#   setup <llama.cpp release> <text name> <text file> <text url> <speech model> [context]
 
-tag=$1 name=$2 file=$3 url=$4 speech=$5
+tag=$1 name=$2 file=$3 url=$4 speech=$5 context=${6:-32768}
 home=/content/sxn
 textport=18080   # Colab's own server holds 8080
 speechport=18081
@@ -60,7 +60,7 @@ launch() {
 }
 
 launch text "$llama/llama-server" -m "models/$file" --alias "$name" \
-  --host 127.0.0.1 --port "$textport" -ngl 999 --ctx-size 32768 --parallel 1 --jinja
+  --host 127.0.0.1 --port "$textport" -ngl 999 --ctx-size "$context" --parallel 1 --jinja
 launch speech env HF_HUB_DISABLE_PROGRESS_BARS=1 TRANSFORMERS_VERBOSITY=error \
   python3 "$home/speech.py" "$speech" "$speechport"
 

@@ -1,7 +1,7 @@
 #!/bin/bash
 # The default coding agent: one hotkey opens it in a terminal,
 # another drops it down as a console, and a prompt can start it on a task.
-#   sxn-agent [run [--host]|launch|open <agent>|provider <id>|pick|prompt <text>|default [name]]
+#   sxn-agent [run [--host]|launch|open <agent>|provider <id>|model <name>|pick|prompt <text>|default [name]]
 #   sxn-agent make <theme|bar|app|game>
 #   sxn-agent sandbox [command...]
 #   sxn-agent look <theme|bar|app|page> ...
@@ -16,6 +16,9 @@
 #          agents panel's terminal buttons)
 # provider opens OpenCode in a new terminal on a key provider's model
 #          (deepseek, fireworks, openrouter, minimax, synthetic, zai)
+# model    opens OpenCode in a new terminal on a model sxn-models serves,
+#          here or on Colab, starting it first; as the default agent it is
+#          model:<name>
 # pick     chooses the default from the agents installed
 # prompt   opens it in a new terminal, starting on <text>
 # default  prints the default, or sets it
@@ -33,6 +36,7 @@
 
 config="$HOME/.config/scionux/agent"
 agents="$(dirname "$(realpath "$0")")/../agents"
+models="$(dirname "$(realpath "$0")")/sxn-models"
 
 # The agents' sandbox, unless its settings say off.
 sandbox=("$agents/sandbox")
@@ -52,6 +56,8 @@ current() {
   local agent
   agent="${SXN_AGENT:-$(cat "$config" 2>/dev/null)}"
   if [[ -n $agent ]] && command -v "$agent" >/dev/null; then
+    echo "$agent"
+  elif [[ $agent == model:* ]] && command -v opencode >/dev/null && "$models" info "${agent#model:}" >/dev/null 2>&1; then
     echo "$agent"
   else
     return 1
@@ -89,6 +95,10 @@ run() {
     shift
   fi
   agent="$(current || pick)" || { echo "No agent chosen." >&2; return 1; }
+  if [[ $agent == model:* ]]; then
+    run_model "${agent#model:}" "$1"
+    return
+  fi
   if (( ${#sandbox[@]} )); then
     # Inside, an agent signs in on its own: the accounts are outside's.
     start=("${sandbox[@]}" "$agent")
@@ -151,11 +161,55 @@ if listed:
   exec "${sandbox[@]}" opencode
 }
 
+# A model sxn-models serves, here or on Colab, opens in OpenCode through a
+# provider passed at launch, as a key provider's model is. Its id, llamacpp,
+# is one the usage collectors count as a model of your own (collectors/local).
+# The model starts first if it isn't running: in the terminal, which shows
+# it loading. Qwen's thinking is off: it thought through 6,000 tokens for
+# OpenCode's session title, holding the server's one slot. OpenCode waits
+# as long as the first answer takes (its default gives up at 5 minutes, and
+# on this machine's processor its first request, about 9,500 tokens of
+# instructions and tools, takes about 6).
+run_model() {
+  local name=$1 where context config
+  command -v opencode >/dev/null || { echo "OpenCode isn't installed." >&2; return 1; }
+  IFS=$'\t' read -r where context < <("$models" info "$name") || return 1
+  if ! "$models" ensure "$name"; then
+    read -rp "Press Enter to close. " _
+    return 1
+  fi
+  config=$(python3 -Ic '
+import json, re, sys
+name, context, key = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+words = [w.upper() if re.fullmatch(r"a?\d+(\.\d+)?b", w) else w for w in name.split("-")]
+title = " ".join(words)
+title = title[:1].upper() + title[1:]
+print(json.dumps({
+  "provider": {"llamacpp": {
+    "npm": "@ai-sdk/openai-compatible",
+    "name": "Your models",
+    "options": {"baseURL": "http://127.0.0.1:11435/v1", "apiKey": key, "timeout": False},
+    "models": {name: {"name": title, "tool_call": True, "limit": {"context": context, "output": 8192},
+                      "options": {"chat_template_kwargs": {"enable_thinking": False}}}},
+  }},
+  "model": "llamacpp/" + name,
+}))' "$name" "$context" "$("$models" key)")
+  (( ${#sandbox[@]} )) || cd "$(workdir)" || return
+  if [[ -n ${2:-} ]]; then
+    OPENCODE_CONFIG_CONTENT=$config exec "${sandbox[@]}" opencode --standalone --prompt "$2"
+  fi
+  OPENCODE_CONFIG_CONTENT=$config exec "${sandbox[@]}" opencode --standalone
+}
+
 case ${1:-launch} in
   run) shift; run "$@" ;;
   launch) setsid -f sxn-ui term sxn-agent sxn-agent run >/dev/null 2>&1 ;;
   open)
-    [[ -n $2 ]] && command -v "$2" >/dev/null || { echo "sxn-agent: no agent $2" >&2; exit 1; }
+    if [[ ${2:-} == model:* ]]; then
+      "$models" info "${2#model:}" >/dev/null || exit 1
+    else
+      [[ -n $2 ]] && command -v "$2" >/dev/null || { echo "sxn-agent: no agent $2" >&2; exit 1; }
+    fi
     SXN_AGENT=$2 setsid -f sxn-ui term sxn-agent sxn-agent run >/dev/null 2>&1
     ;;
   provider)
@@ -164,6 +218,10 @@ case ${1:-launch} in
     setsid -f sxn-ui term sxn-agent sxn-agent run-provider "$2" >/dev/null 2>&1
     ;;
   run-provider) run_provider "$2" ;;
+  model)
+    "$models" info "${2:-}" >/dev/null || exit 1
+    SXN_AGENT=model:$2 setsid -f sxn-ui term sxn-agent sxn-agent run >/dev/null 2>&1
+    ;;
   prompt) setsid -f sxn-ui term sxn-agent sxn-agent run "$2" >/dev/null 2>&1 ;;
   pick) pick >/dev/null ;;
   make)

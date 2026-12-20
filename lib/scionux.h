@@ -208,9 +208,11 @@ void dv_fieldpad(cairo_t *cr, const DvTheme *t, const char *font, DvRect r, doub
                  const char *text, const char *placeholder, int masked, int state);
 
 /* A tooltip: text in a box whose top is at y, centred on x, kept between
- * minx and maxx. */
+ * minx and maxx; a line in the text for each newline. dv_tooltipheight is
+ * the box's height. */
 void dv_tooltip(cairo_t *cr, const DvTheme *t, const char *font, const char *text, double x, double y,
                 double minx, double maxx);
+double dv_tooltipheight(cairo_t *cr, const char *font, const char *text);
 
 /* ------------------------------------------------------------------ icons */
 

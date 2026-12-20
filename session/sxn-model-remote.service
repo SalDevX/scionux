@@ -8,6 +8,8 @@ Description=scionux models on a Colab GPU (tunnel)
 
 [Service]
 ExecStart="@ROOT@/session/sxn-models" remote tunnel
+# The start waits for the connection.
+ExecStartPost="@ROOT@/session/sxn-models" remote connected
 ExecStopPost="@ROOT@/session/sxn-models" remote release
 Restart=on-failure
 RestartSec=5

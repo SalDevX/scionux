@@ -423,7 +423,7 @@ dv_tooltip(cairo_t *cr, const DvTheme *t, const char *font, const char *text, do
            double minx, double maxx)
 {
 	double w = dv_textwidth(cr, font, text, DV_BODYSMALL, PANGO_WEIGHT_NORMAL) + 2 * DV_PADX + 2;
-	double h = dv_textheight(cr, font, DV_BODYSMALL) + 2 * DV_PADY + 2;
+	double h = dv_tooltipheight(cr, font, text);
 	DvRect r;
 
 	x -= w / 2;
@@ -435,4 +435,15 @@ dv_tooltip(cairo_t *cr, const DvTheme *t, const char *font, const char *text, do
 	dv_box(cr, r, DV_RADIUS, t->fg, 0, 1);
 	dv_rgba(cr, t->fg, 1);
 	dv_label(cr, font, text, DV_BODYSMALL, PANGO_WEIGHT_NORMAL, r.x + 1 + DV_PADX, r.y + 1 + DV_PADY, 0, DV_LEFT);
+}
+
+double
+dv_tooltipheight(cairo_t *cr, const char *font, const char *text)
+{
+	const char *c;
+	int lines = 1;
+
+	for (c = text; *c; c++)
+		lines += *c == '\n';
+	return lines * dv_textheight(cr, font, DV_BODYSMALL) + 2 * DV_PADY + 2;
 }

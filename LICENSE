@@ -33,7 +33,8 @@ Parts that come from elsewhere keep their own licences:
   menu/emojis.tsv, agents/collectors/ (their headers, comments, state
   paths and where they find collectors.py changed), agents/accounts/
   account-state (its paths, notifications and switch mode changed),
-  agents/marks/, agents/look/theme and agents/look/page (adapted),
+  agents/marks/ (but colab.svg and colab-light.svg, ours), agents/look/theme
+  and agents/look/page (adapted),
   agents/skills-link and agents/instructions (adapted),
   session/sxn-audio-output-sink (adapted),
   agents/skills/scionux-make-game/ (its SKILL.md and template.html adapted),
