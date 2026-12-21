@@ -53,6 +53,10 @@ Parts that come from elsewhere keep their own licences:
   machine; Copyright 2019 Josef Gajdusek, MIT (Expat), in the file.
 - agents/skills/scionux-make-game/three.min.js: three.js 0.180
   (https://threejs.org) with its bloom passes, MIT.
+- moon/data/: the Moon's colour and heights, made from NASA's CGI Moon
+  Kit (https://svs.gsfc.nasa.gov/4720; LROC WAC colour: NASA/GSFC/Arizona
+  State University; LOLA heights: NASA/GSFC), public domain in the United
+  States, credited as NASA asks. See moon/data/NOTICE.
 
 dwm, dwl, dwlb, Folio, llama.cpp and whisper.cpp are not part of this
 repository: tools/fetch-upstream clones them under their own licences.

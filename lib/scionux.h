@@ -16,6 +16,11 @@
 #include <cairo.h>
 #include <pango/pangocairo.h>
 
+/* C++ programs (moon/) call it as C. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* ------------------------------------------------------------------ theme */
 
 /* The current theme's colours, 0 to 1. Each starts at the scionux theme's, so a
@@ -280,6 +285,63 @@ void dv_modeltitle(const char *name, char *out, size_t size);
 double dv_moonphase(long long ms);
 long long dv_moonquarter(long long ms, int *quarter);
 void dv_moon(cairo_t *cr, double x, double y, double r, double phase, const double rgb[3]);
+
+/* ----------------------------------------------------------------- astro.c */
+/* Where the sky's bodies are, after Meeus' Astronomical Algorithms (2nd
+ * edition). Angles in degrees, distances in km. Times are Julian days:
+ * dv_jd from Unix milliseconds (universal time), dv_jde in dynamical time,
+ * which the orbits run on (dv_deltat, the difference in seconds: 69 these
+ * years).
+ * dv_moonpos: the Moon's apparent place (chapter 47, to about 10"), and
+ * dv_sunpos the Sun's (25, about 0.01°): ecliptic longitude and latitude
+ * of date, distance, right ascension and declination. dv_nutation: in
+ * longitude and obliquity (22, half an arcsecond).
+ * dv_moonlook: how the Moon looks from the Earth's centre. dv_sidereal:
+ * Greenwich's mean sidereal time; dv_horizon: a place in the sky seen from
+ * lat, lon (east positive): azimuth from north through east, altitude, and
+ * the parallactic angle q (the zenith's position angle there; any may be
+ * NULL). dv_moonalt: the Moon's altitude from there, its parallax taken off.
+ * dv_moonrise: the first rise and set in [from, to), Unix ms, 0 for none
+ * (its upper limb on the horizon, refraction counted). dv_moonapsis: the
+ * next perigee (*perigee 1) or apogee after ms, and how far. dv_eclipse:
+ * the eclipse at a new or full moon at ms (dv_moonquarter's time), and its
+ * magnitude. dv_galilean: Jupiter's four great moons, Io to Callisto (44);
+ * dv_jupiter: Jupiter itself, to a few tenths of a degree. */
+typedef struct {
+	double lon, lat;    /* ecliptic, apparent */
+	double dist;
+	double ra, dec;
+} DvBody;
+typedef struct {
+	double phase;       /* the elongation's share of a turn: 0 new, 0.25 first quarter, 0.5 full */
+	double lit;         /* the lit share of the disc, 0 to 1 */
+	double phaseangle;  /* Sun-Moon-Earth: 180 new, 0 full */
+	double limb;        /* the bright limb's position angle, from north through east */
+	double axis;        /* the Moon's north pole's position angle */
+	double libl, libb;  /* optical libration: the selenographic place at the disc's centre */
+	double radius;      /* apparent, from the Earth's centre */
+	double dist;
+} DvMoonLook;
+enum { DV_NOECLIPSE, DV_PENUMBRAL, DV_PARTIALLUNAR, DV_TOTALLUNAR, DV_PARTIALSOLAR, DV_ANNULAR, DV_TOTALSOLAR };
+typedef struct {
+	double x, y;        /* from Jupiter's centre, west and north, in its equatorial radii */
+	int front;          /* nearer than Jupiter */
+} DvSatellite;
+double dv_jd(long long ms);
+double dv_jde(long long ms);
+double dv_deltat(double jd);
+void dv_nutation(double jde, double *dpsi, double *deps);
+void dv_moonpos(double jde, DvBody *b);
+void dv_sunpos(double jde, DvBody *b);
+void dv_moonlook(double jde, DvMoonLook *m);
+double dv_sidereal(double jd);
+void dv_horizon(double jd, double ra, double dec, double lat, double lon, double *az, double *alt, double *q);
+double dv_moonalt(long long ms, double lat, double lon);
+void dv_moonrise(long long from, long long to, double lat, double lon, long long *rise, long long *set);
+long long dv_moonapsis(long long ms, int *perigee, double *km);
+int dv_eclipse(long long ms, double *mag);
+void dv_galilean(double jde, DvSatellite s[4], double *dist);
+void dv_jupiter(double jde, DvBody *b);
 
 /* ----------------------------------------------------------------- media.c */
 
@@ -613,5 +675,9 @@ int dv_xmedia(Display *dpy, Window root, DvMedia *m);
 int dv_xlevelkey(XKeyEvent *e);
 
 #endif /* _X11_XLIB_H_ */
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* SXN_H */

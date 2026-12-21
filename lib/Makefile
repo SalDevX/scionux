@@ -11,7 +11,7 @@ PROTO   = wlr-layer-shell-unstable-v1 xdg-shell cursor-shape-v1 tablet-unstable-
 PROTOH  = $(PROTO:%=%-client-protocol.h)
 PROTOO  = $(PROTO:%=%-protocol.o)
 
-OBJ = theme.o draw.o x11.o icons.o widgets.o image.o media.o models.o moon.o run.o wl.o $(PROTOO)
+OBJ = theme.o draw.o x11.o icons.o widgets.o image.o media.o models.o moon.o astro.o run.o wl.o $(PROTOO)
 
 libscionux.a: $(OBJ)
 	$(AR) rcs $@ $(OBJ)

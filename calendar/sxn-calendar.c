@@ -29,6 +29,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "scionux.h"
 #include "config.h"
@@ -80,6 +81,7 @@ typedef struct {
 static Hit hits[24];
 static int nhits;
 static char weektip[64], moontip[96], daytips[8][48];
+static long long markms[8]; /* the phase each day's mark is for */
 static int tiphit = -1;
 static guint tipid;
 
@@ -496,7 +498,7 @@ moonblock(cairo_t *cr, double y, int draw)
 		localtime_r(&s1, &tm);
 		datestr(day, sizeof day, "%A, %B %-d", tm.tm_year + 1900, tm.tm_mon, tm.tm_mday);
 		clockstr(when, sizeof when, s1 * 1000LL);
-		snprintf(moontip, sizeof moontip, "%s on %s, at %s", quarternames[nq], day, when);
+		snprintf(moontip, sizeof moontip, "%s on %s, at %s\nClick to open Moon", quarternames[nq], day, when);
 	}
 	snprintf(pct, sizeof pct, "%d%%", (int)round(lit * 100));
 
@@ -639,7 +641,9 @@ grid(cairo_t *cr, double y, int draw)
 				cairo_pop_group_to_source(cr);
 				cairo_paint_with_alpha(cr, inmonth ? 1 : 0.4);
 				clockstr(when, sizeof when, phases[i].ms);
-				snprintf(daytips[nmarks], sizeof daytips[nmarks], "%s, %s", quarternames[phases[i].quarter], when);
+				snprintf(daytips[nmarks], sizeof daytips[nmarks], "%s, %s\nClick to open Moon",
+				         quarternames[phases[i].quarter], when);
+				markms[nmarks] = phases[i].ms;
 				marks[nmarks++] = (DvRect){ cxx, ry, cellw, cellh };
 			}
 		}
@@ -940,6 +944,35 @@ motion(double x, double y)
 	redraw();
 }
 
+static void
+detach(gpointer data)
+{
+	setsid();
+}
+
+/* Moon (moon/sxn-moon), the Moon as it looks from here: at ms, or the day
+ * shown when 0 (now, or --today's evening), in a session of its own, since
+ * this card closes. */
+static void
+openmoon(long long ms)
+{
+	char at[32] = "";
+	char *argv[] = { "sxn-moon", "--view", "tonight", "--at", at, NULL };
+	time_t t = ms / 1000;
+	struct tm tm;
+
+	if (ms) {
+		localtime_r(&t, &tm);
+		strftime(at, sizeof at, "%Y-%m-%d %H:%M", &tm);
+	} else if (fixedtoday) {
+		snprintf(at, sizeof at, "%04d-%02d-%02d", tyear, tmonth + 1, tday);
+	} else {
+		argv[3] = NULL;
+	}
+	g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, detach, NULL, NULL, NULL);
+	quit();
+}
+
 /* A button at x, y on the card, at time ms. */
 static void
 press(int x, int y, unsigned int button, unsigned long time)
@@ -973,6 +1006,12 @@ press(int x, int y, unsigned int button, unsigned long time)
 		case H_NEXT: stepmonth(1); break;
 		case H_YEAR: if (dbl) startediting(); break;
 		case H_LIFE: if (dbl) birthyear = 0, writesettings(); break;
+		case H_MOON: openmoon(0); break;
+		case H_MOONDAY:
+			for (int j = 0; j < (int)LENGTH(daytips); j++)
+				if (hits[i].tip == daytips[j])
+					openmoon(markms[j]);
+			break;
 		case H_BORN: editfield = 0; break;
 		case H_LIVETO: editfield = 1; break;
 		}

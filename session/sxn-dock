@@ -47,6 +47,17 @@ StartupWMClass=sxn-agent
 X-Sxn-Dock-Click=new
 NoDisplay=true
 DESKTOP
+# Moon is an app of its own, so its entry shows in the app grid.
+cat >"$apps/sxn-moon.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Moon
+Comment=The Moon's orbit, how it looks from here, and Jupiter's moons, at any time
+Exec=$root/session/sxn-moon
+Icon=weather-clear-night
+StartupWMClass=sxn-moon
+Categories=Education;Science;Astronomy;
+DESKTOP
 cat >"$apps/sxn-calc.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application

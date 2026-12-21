@@ -19,6 +19,7 @@ after they log out and back in. Their sizes and colours are the library's
 | `mission/` | Mission Control (F3) |
 | `media/` | what's playing: the daemon behind the bar's now-playing button and the media keys, and its card |
 | `network/`, `audio/`, `bluetooth/`, `power/`, `calendar/`, `display/`, `agents/`, `elsewhen/` | the bar's panels, one program each (`--demo` shows invented devices; `elsewhen` is the world clock, its cities in `~/.config/scionux/elsewhen.json`) |
+| `moon/` | Moon, an app (C++): the Moon's orbit, how it looks from here and Jupiter's moons, at any time; the calendar's moon opens it |
 
 ## The bar
 

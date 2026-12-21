@@ -1,0 +1,25 @@
+#!/bin/bash
+# Makes Moon's two maps (moon/data/) from NASA's CGI Moon Kit
+# (https://svs.gsfc.nasa.gov/4720), public domain:
+#   albedo.webp  the 2025 colour map, from the LRO camera's Hapke-normalised
+#                mosaic, 4096x2048, its 16-bit sRGB taken to 8 bits
+#   height.png   LOLA's heights at 16 pixels a degree, averaged to 8, as
+#                16-bit grey in steps of 20 m: km = value * 0.02 - 10
+# Both are equirectangular, 0 longitude in the middle, east to the right.
+#   tools/moon-maps <dir>    downloads into <dir> (93 MB) unless the files
+#                            are there, then writes moon/data/
+set -euo pipefail
+
+dir=${1:?usage: tools/moon-maps <dir for the downloads>}
+out="$(dirname "$(readlink -f "$0")")/../moon/data"
+base=https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004700/a004720
+mkdir -p "$dir" "$out"
+for f in lroc_color_16bit_srgb_4k.tif ldem_16_uint.tif; do
+  [[ -s $dir/$f ]] || curl -fL --max-time 600 -o "$dir/$f" "$base/$f"
+done
+
+magick "$dir/lroc_color_16bit_srgb_4k.tif" -depth 8 -strip -quality 85 "$out/albedo.webp"
+# half-metres over 1727.4 km, to 20 m steps over 1727.4 km
+magick "$dir/ldem_16_uint.tif" -filter box -resize 2880x1440 -evaluate divide 40 -depth 16 -strip \
+  -define png:compression-level=9 -define png:compression-filter=5 "$out/height.png"
+ls -l "$out"
