@@ -342,6 +342,10 @@ status(cairo_t *cr, double y0, int draw)
 		}
 		if (co.account == ACCOUNT_SIGNIN) {
 			snprintf(b, sizeof b, "Sign in to Colab to see your units and start a machine.");
+		} else if (isphase("failed") &&
+		           (!strncmp(co.detail, "Colab has no ", 13) || !strncmp(co.detail, "Colab didn't ", 13))) {
+			/* sxn-models' words when Colab had no machine free */
+			snprintf(b, sizeof b, "Try again in a while, or another GPU.");
 		} else if (co.account == ACCOUNT_NOANSWER) {
 			snprintf(b, sizeof b, "Colab doesn't answer; your units show when it does.");
 		} else if (co.account == ACCOUNT_OK) {
@@ -793,7 +797,9 @@ pickgpu(int g)
 	backend->save();
 }
 
-/* A model chosen: the GPU goes up to one it fits on. */
+/* A model chosen: the GPU chosen goes up to one it fits on (effgpu()
+ * already counts the new model, so it can't tell), and stays there when a
+ * smaller model is chosen next. Auto stays auto. */
 static void
 pickmodel(int i)
 {
@@ -803,7 +809,7 @@ pickmodel(int i)
 		return;
 	snprintf(co.text, sizeof co.text, "%s", i < co.nmodels ? co.models[i].name : "none");
 	need = needof(co.text);
-	if (effgpu() < need)
+	if (co.gpu >= 0 && co.gpu < need)
 		co.gpu = need;
 	backend->save();
 }

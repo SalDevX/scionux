@@ -26,7 +26,8 @@
 #                                   in either catalog; none for Whisper alone)
 #                                   and Whisper on it, and the tunnel; the
 #                                   endpoint stays the same and dictation uses it
-#   sxn-models remote stop          release the machine
+#   sxn-models remote stop          release the machine, ending a start under
+#                                   way and dropping those waiting
 #   sxn-models remote forget        release it and forget the model chosen
 #   sxn-models remote gpu [T4|L4|A100|H100|auto]  the GPU to ask for, unless
 #                                   the model needs a larger one
@@ -142,10 +143,13 @@ unphase() {
 # One start at a time, here or on Colab: a second (the agents panel's button
 # and an agent opening on the model, say) waits for the first to finish, and
 # then finds what it started. Two setups at once on one machine took each
-# other's downloads away. The lock goes with the process.
+# other's downloads away. The lock goes with the process. A command given
+# runs first if another holds it: what a start says while it waits.
 onestart() {
   mkdir -p "$runtime"
   exec 9>"$runtime/.start.lock"
+  flock -n 9 && return
+  (($#)) && "$@"
   flock 9
 }
 
@@ -519,19 +523,208 @@ machinegpu() {
   "$colab" status -s "$session" 2>/dev/null </dev/null | grep -o 'Hardware: [^|]*' | sed 's/^Hardware: //; s/ *$//'
 }
 
-# A new machine for remotestart, with its GPU and speech model.
+# A stop ends a start under way, and those waiting go when their turn
+# comes: before, the start went on, and a machine Colab gave after the stop
+# was set up and spent units. Only the latest start counts: one that waited
+# finds the latest's pid, or stop, in .start.want, and goes. The start
+# holding the lock keeps its pid in .start.pid; its long steps run as a
+# child (step), so its trap (cancelled) runs at once.
+asked= asked_at= before=
+want() {
+  mkdir -p "$runtime"
+  printf '%s\n' "$1" >"$runtime/.want.$$" && mv -f "$runtime/.want.$$" "$runtime/.start.want"
+}
+
+# The Colab start holding the lock, if one does.
+starter() {
+  local pid
+  pid="$(cat "$runtime/.start.pid" 2>/dev/null)"
+  [[ $pid =~ ^[0-9]+$ ]] && ((pid != $$)) && kill -0 "$pid" 2>/dev/null &&
+    tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -q sxn-models && echo "$pid"
+}
+
+remotecancel() {
+  local pid
+  want stop
+  pid="$(starter)" || return 0
+  echo "Ending the start under way"
+  kill -TERM "$pid" 2>/dev/null
+  # it has ended once the lock is free; the release goes on under it
+  mkdir -p "$runtime"
+  exec 9>"$runtime/.start.lock"
+  flock -w 90 9 || echo "The start doesn't end: releasing anyway" >&2
+}
+
+# A process and all it started: stopped first, so it starts nothing more.
+killtree() {
+  local c
+  kill -STOP "$1" 2>/dev/null
+  for c in $(pgrep -P "$1"); do killtree "$c"; done
+  kill -TERM "$1" 2>/dev/null
+  kill -CONT "$1" 2>/dev/null
+}
+
+# A long step of a start, run so that a stop ends it at once: bash runs a
+# trap only between commands, after one in the foreground has finished. A
+# step doesn't hold the lock: one left running would keep it.
+step() {
+  "$@" 9>&- &
+  wait $!
+}
+
+# The start's trap: a stop's TERM, or ^C. The step under way ends, and a
+# machine Colab gave the ask meanwhile goes back; a stop releases the rest
+# and says so. After ^C nothing follows: the phase says what's left.
+cancelled() {
+  local c
+  trap - TERM INT
+  for c in $(pgrep -P $$); do killtree "$c"; done
+  if [[ -n $asked ]]; then
+    strays
+    latestrays
+  fi
+  if [[ ${1:-} == interrupted ]]; then
+    if [[ $(cat "$runtime/.start.pid" 2>/dev/null) != "$$" ]]; then
+      [[ $(colabfield 1) == "$name" && $(colabfield 3) == "Waiting for another start to finish" ]] &&
+        unphase colab
+    elif [[ -f $runtime/colab-machine ]]; then
+      phase colab "$name" failed "Stopped while setting up; the machine still runs"
+      echo "The machine still runs: sxn-models remote stop releases it." >&2
+    else
+      unphase colab
+    fi
+  fi
+  exit 1
+}
+
+ended() {
+  [[ $(cat "$runtime/.start.pid" 2>/dev/null) == "$$" ]] && rm -f "$runtime/.start.pid"
+}
+
+# What a start says while it waits for another, unless a Colab start under
+# way says more.
+waiting() {
+  [[ $(colabfield 2) =~ ^(asking|setup|releasing|reconnecting)$ ]] ||
+    phase colab "$name" asking "Waiting for another start to finish"
+}
+
+# Colab's answer. The CLI asks again while Colab has no GPU free (four
+# tries, each waiting up to two minutes, 10, 20 and 40 s apart) and says so
+# only in its log. With --logtostderr the log comes here, with the sign-in
+# token in it: only the tries and the CLI's own messages are read, the rest
+# dropped. A failure's reason is the phase's detail.
+ask() {
+  local line try=1 why= status
+  shopt -s lastpipe
+  COLAB_CLI_ASSIGN_RETRIES=3 "$colab" --logtostderr new -s "$session" --gpu "$gpu" </dev/null 2>&1 |
+    while IFS= read -r line; do
+      case $line in
+        *"Assignment request failed; retrying in "*)
+          ((try++))
+          phase colab "$name" asking "No $gpu free yet; asking Colab again ($try of 4)"
+          ;;
+        "[colab] Backend returned HTTP 5"*) why="Colab has no $gpu free now" ;;
+        "[colab] Allocation request for "*" timed out"*) why="Colab didn't answer with $(a "$gpu") machine in time" ;;
+        "[colab] Allocation refused"*) why="Colab refused: a machine already runs, or a usage limit" ;;
+        "[colab] Backend rejected accelerator"*) why="Your plan doesn't offer $(a "$gpu") machine" ;;
+        "[colab] "*) echo "${line#"[colab] "}" ;;
+      esac
+    done
+  status=${PIPESTATUS[0]}
+  ((status == 0)) && return 0
+  [[ -z $why ]] && why="Colab didn't give $(a "$gpu") machine"
+  echo "$why" >&2
+  phase colab "$name" failed "$why"
+  return "$status"
+}
+
+# The machines Colab has that the CLI knows by no name ([?] in `colab
+# sessions`), an endpoint and its GPU a line; it fails when Colab doesn't
+# answer.
+unnamed() {
+  local out
+  out="$("$colab" sessions </dev/null 2>&1)" || return 1
+  sed -nE 's/^\[\?\] ([^ ]+) \| Hardware: ([^ |]+).*/\1\t\2/p' <<<"$out"
+}
+
+# Colab can still give a machine for a request the CLI stopped waiting on
+# (it gives up on one after two minutes) or a stop cut short. The CLI never
+# hears of it, so it has no name, `colab stop -s sxn-models` doesn't find it,
+# and it would run on unseen. One of the GPU asked for that wasn't there
+# before the ask ($before) is the ask's.
+newstrays() {
+  local endpoint hw
+  [[ $before == - ]] && return 0
+  unnamed | while IFS=$'\t' read -r endpoint hw; do
+    [[ $hw == "$asked" && $'\n'$before$'\n' != *$'\n'"$endpoint"$'\t'* ]] && echo "$endpoint"
+  done
+}
+
+# Right after the ask, it goes back.
+strays() {
+  local endpoint n=0
+  for endpoint in $(newstrays); do
+    echo "Colab gave $(a "$asked") machine after all: giving it back"
+    "$colab" stop -s "$endpoint" </dev/null >/dev/null 2>&1 && ((n++))
+  done
+  ((n)) && notify-send -a Colab "Colab GPU released" \
+    "Colab gave $(a "$asked") machine after the request had ended. It has been given back."
+  return 0
+}
+
+# One given minutes later is only told of, with a button to give it back:
+# by then it could be one made in the browser. Not during a start, whose
+# new machine has no name yet.
+latestrays() {
+  (
+    local endpoint found
+    sleep 150
+    onestart
+    found="$(newstrays)"
+    exec 9>&-
+    for endpoint in $found; do
+      [[ $(notify-send -a Colab -u critical -A release="Give it back" \
+        "Colab gave $(a "$asked") machine after all" \
+        "It was asked for at $(date -d "@$asked_at" +%H:%M) and spends compute units until it's given back.") == release ]] &&
+        "$colab" stop -s "$endpoint" </dev/null
+    done
+  ) </dev/null >/dev/null 2>&1 9>&- &
+}
+
+# A new machine for remotestart, with its GPU and speech model. A failure
+# is kept a while in .start.failed: a start that waited behind it fails too.
 newmachine() {
   echo "Asking Colab for $(a "$gpu") machine"
   phase colab "$name" asking "Asking Colab for $(a "$gpu") machine"
-  if ! "$colab" new -s "$session" --gpu "$gpu" </dev/null; then
-    phase colab "$name" failed "Colab didn't give $(a "$gpu") machine"
+  before="$(unnamed)" || before=-
+  asked=$gpu asked_at=$(date +%s)
+  if ! step ask; then
+    strays
+    latestrays
+    asked=
+    printf '%s\t%s\t%s\n' "$gpu" "$(date +%s)" "$(colabfield 3)" >"$runtime/.start.failed"
     return 1
   fi
+  asked=
   put colab-machine "$gpu"$'\t'"$(date +%s)"$'\t\t'"$speech"
 }
 
+# The setup and the speech server go over as one archive; what the setup
+# says is shown here and in the panels. - is a part left out.
+setupmachine() {
+  local line
+  tar -C "$root/models/colab" -c setup speech.py |
+    onmachine "mkdir -p /content/sxn && tar -x -C /content/sxn && bash /content/sxn/setup $(printf '%q ' \
+      "$llamatag" "${text[@]}" "$speechurl" "$remotecontext") 2>&1" |
+    while IFS= read -r line; do
+      echo "$line"
+      phase colab "$name" setup "$line"
+    done
+  return "${PIPESTATUS[1]}"
+}
+
 remotestart() {
-  local prefix=remote- gpu name arg speech speechurl text i line last status hardware rate since saved
+  local prefix=remote- gpu name arg speech speechurl text i last status hardware rate since saved queued fgpu fat fwhy
   for arg; do
     case ${arg^^} in
       T4 | L4 | G4 | A100 | H100) gpu=${arg^^} ;;
@@ -559,7 +752,12 @@ remotestart() {
   # A GPU named here is the one chosen from now on.
   [[ -n $gpu ]] && echo "$gpu" >"$config/remote-gpu"
   gpu=${gpu:-$(gpufor "$name")}
-  onestart
+  trap ended EXIT
+  trap cancelled TERM
+  trap 'cancelled interrupted' INT
+  want $$
+  queued=$(date +%s)
+  onestart waiting
   # the same machine set up for the same, the context asked included (a
   # machine set up for less is set up again)
   if [[ $(running colab) == "$name" && $(machinefield 1) == "$gpu" && $(machinefield 4) == "$speech" &&
@@ -567,6 +765,20 @@ remotestart() {
     echo "$name already runs on $(a "$gpu") Colab machine"
     return 0
   fi
+  # A later start, or a stop, came while this one waited: it counts instead.
+  if [[ $(cat "$runtime/.start.want" 2>/dev/null) != "$$" ]]; then
+    echo "A later start, or a stop, took this one's place." >&2
+    exit 1
+  fi
+  # One that waited behind a start that has just failed to get the same GPU
+  # fails with it, rather than ask Colab for minutes again.
+  IFS=$'\t' read -r fgpu fat fwhy 2>/dev/null <"$runtime/.start.failed"
+  if [[ $fgpu == "$gpu" && $fat =~ ^[0-9]+$ ]] && ((fat >= queued)); then
+    echo "$fwhy" >&2
+    phase colab "$name" failed "$fwhy"
+    exit 1
+  fi
+  echo $$ >"$runtime/.start.pid"
   if [[ ! -x $colab ]]; then
     echo "The Colab CLI isn't installed: uv tool install google-colab-cli, then colab usage to sign in." >&2
     phase colab "$name" failed "The Colab CLI isn't installed"
@@ -620,7 +832,7 @@ remotestart() {
   writeunit "$idleunit" || exit 1
   systemctl --user daemon-reload
   # Started, never restarted: a restart would release the machine.
-  systemctl --user start "$remoteunit"
+  step systemctl --user start "$remoteunit"
   setsshopts
   for ((i = 0; i < 60; i++)); do
     ssh "${sshopts[@]}" -O check root@colab-runtime 2>/dev/null && break
@@ -631,21 +843,13 @@ remotestart() {
     phase colab "$name" failed "The tunnel didn't come up"
     exit 1
   fi
-  # The setup and the speech server go over as one archive; what the setup
-  # says is shown here and in the panels. - is a part left out.
   phase colab "$name" setup "Setting up"
   text=(- - -)
   [[ $name != none ]] && text=("$name" "$(field "$name" 3)" "$(field "$name" 4)")
   speechurl=-
   [[ $speech != - ]] && speechurl="$(field "$speech" 4)"
-  tar -C "$root/models/colab" -c setup speech.py |
-    onmachine "mkdir -p /content/sxn && tar -x -C /content/sxn && bash /content/sxn/setup $(printf '%q ' \
-      "$llamatag" "${text[@]}" "$speechurl" "$remotecontext") 2>&1" |
-    while IFS= read -r line; do
-      echo "$line"
-      phase colab "$name" setup "$line"
-    done
-  status=${PIPESTATUS[1]}
+  step setupmachine
+  status=$?
   if ((status != 0)); then
     last="$(colabfield 3)"
     phase colab "$name" failed "${last:-The setup failed}"
@@ -876,8 +1080,9 @@ remotestatus() {
 remote() {
   case $1 in
     start) shift; remotestart "$@" ;;
-    stop) remotestop ;;
+    stop) remotecancel; remotestop ;;
     forget)
+      remotecancel
       remotestop
       rm -f "$config/remote-text"
       unphase colab
@@ -927,7 +1132,8 @@ case $1 in
     ;;
   start) start "$2" ;;
   stop)
-    if systemctl --user is-active -q "$remoteunit"; then
+    if systemctl --user is-active -q "$remoteunit" || [[ -n $(starter) ]]; then
+      remotecancel
       remotestop
     else
       systemctl --user stop "$unit"
