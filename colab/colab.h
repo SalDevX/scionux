@@ -2,8 +2,9 @@
  * (models.c from what sxn-models writes, demo.c invented). */
 #include <time.h>
 
-/* Colab's GPUs smallest first, as sxn-models compares them */
-enum { GPU_T4, GPU_L4, GPU_A100, GPU_H100, NGPUS };
+/* Colab's GPUs smallest first, by memory, as sxn-models compares them: G4
+ * is an RTX PRO 6000 Blackwell, 96 GB */
+enum { GPU_T4, GPU_L4, GPU_A100, GPU_H100, GPU_G4, NGPUS };
 #define MAXMODELS 16
 
 typedef struct {
@@ -59,3 +60,4 @@ void colabchanged(void);
 void readcatalogs(const char *root);
 int gpuindex(const char *name);
 extern const char *gpunames[NGPUS];
+const char *article(int gpu);

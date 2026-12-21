@@ -9,7 +9,7 @@ static const int tooltipms   = 400;   /* hover before a tooltip shows */
 static const int tickms      = 30000; /* the time running is redrawn this often */
 
 /* Each GPU's memory, in GB as it's sold, by GPU_* */
-static const int gpumemory[] = { 16, 24, 40, 80 };
+static const int gpumemory[] = { 16, 24, 40, 80, 96 };
 
 /* What a machine may go unused for before it's released, in minutes (0:
  * never), and how they're shown */

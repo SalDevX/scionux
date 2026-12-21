@@ -953,7 +953,7 @@ modelid(const Model *m, char *out, size_t size)
 static const char *
 colabgpu(const Model *m)
 {
-	static const char *order[] = { "T4", "L4", "A100", "H100" };
+	static const char *order[] = { "T4", "L4", "A100", "H100", "G4" };
 	int i, chosen = -1, need = -1;
 
 	if (modelup(m) && *machinegpu)

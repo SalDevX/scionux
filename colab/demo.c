@@ -58,7 +58,7 @@ next(gpointer data)
 		phase("setup", setuplines[step]);
 	} else if (!strcmp(co.phase, "setup")) {
 		if (!co.rates[co.mgpu])
-			co.rates[co.mgpu] = co.mgpu == GPU_T4 ? 1.32 : 4.8;
+			co.rates[co.mgpu] = co.mgpu == GPU_T4 ? 1.32 : co.mgpu == GPU_G4 ? 10.05 : 4.8;
 		co.rate = co.rates[co.mgpu];
 		snprintf(detail, sizeof detail, "%s · %.2f units an hour", gpunames[co.mgpu], co.rate);
 		phase("running", detail);
@@ -153,7 +153,7 @@ run(void)
 	machine();
 	phase("asking", "Asking Colab for a T4 machine");
 	snprintf(co.detail, sizeof co.detail, "Asking Colab for %s %s machine",
-	         co.mgpu == GPU_T4 ? "a" : "an", gpunames[co.mgpu]);
+	         article(co.mgpu), gpunames[co.mgpu]);
 	later();
 	colabchanged();
 }

@@ -141,12 +141,6 @@ differs(void)
 }
 
 static const char *
-article(int gpu)
-{
-	return gpu == GPU_T4 ? "a" : "an";
-}
-
-static const char *
 modeltitle(const char *name)
 {
 	int i = findmodel(name);
@@ -237,7 +231,7 @@ meta(void)
 	if (isphase("setup"))
 		return "SETTING UP";
 	if (isphase("running")) {
-		snprintf(text, sizeof text, "RUNNING ON %s %s", co.mgpu == GPU_T4 ? "A" : "AN",
+		snprintf(text, sizeof text, "RUNNING ON %s %s", co.mgpu < 0 || !article(co.mgpu)[1] ? "A" : "AN",
 		         co.mgpu >= 0 ? gpunames[co.mgpu] : "GPU");
 		return text;
 	}
@@ -357,7 +351,7 @@ status(cairo_t *cr, double y0, int draw)
 			else if (hours >= 0)
 				snprintf(b, sizeof b, "Your units last less than two hours on %s %s.", article(g), gpunames[g]);
 			else
-				snprintf(b, sizeof b, "%s %s's rate shows once one has run.", g == GPU_T4 ? "A" : "An",
+				snprintf(b, sizeof b, "%s %s's rate shows once one has run.", article(g)[1] ? "An" : "A",
 				         gpunames[g]);
 		}
 	}
@@ -391,12 +385,13 @@ gpus(cairo_t *cr, double y0, int draw)
 
 		off = co.offered[g] == 0;
 		snprintf(mem, sizeof mem, "%d GB", gpumemory[g]);
+		/* five tiles leave room for about nine letters; the tooltip says it whole */
 		if (off)
-			snprintf(rate, sizeof rate, "not on plan");
+			snprintf(rate, sizeof rate, "off plan");
 		else if (co.rates[g] > 0)
 			snprintf(rate, sizeof rate, "%.2f/h", co.rates[g]);
 		else
-			snprintf(rate, sizeof rate, "rate unknown");
+			snprintf(rate, sizeof rate, "rate ?");
 		state = DV_BORDERED;
 		if (g == effgpu())
 			state |= DV_CHOSEN;

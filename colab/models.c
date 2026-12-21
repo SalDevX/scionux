@@ -17,13 +17,20 @@
 #include "scionux.h"
 #include "colab.h"
 
-const char *gpunames[NGPUS] = { "T4", "L4", "A100", "H100" };
+const char *gpunames[NGPUS] = { "T4", "L4", "A100", "H100", "G4" };
 Colab co;
 
 static char *configdir, *rundir, *statedir;
 static GFileMonitor *monitors[3];
 static guint readid, checkid;
 static int asked;                    /* the balance asked for since opening */
+
+/* A GPU's article, as spoken: a T4, a G4, an L4, an A100, an H100. */
+const char *
+article(int gpu)
+{
+	return gpu == GPU_T4 || gpu == GPU_G4 ? "a" : "an";
+}
 
 int
 gpuindex(const char *name)

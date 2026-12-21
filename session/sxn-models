@@ -29,7 +29,7 @@
 #   sxn-models remote stop          release the machine, ending a start under
 #                                   way and dropping those waiting
 #   sxn-models remote forget        release it and forget the model chosen
-#   sxn-models remote gpu [T4|L4|A100|H100|auto]  the GPU to ask for, unless
+#   sxn-models remote gpu [T4|L4|A100|H100|G4|auto]  the GPU to ask for, unless
 #                                   the model needs a larger one
 #   sxn-models remote speech [on|off]  Whisper beside the text model
 #   sxn-models remote idle [minutes]   release the machine once its models
@@ -78,9 +78,9 @@ colab="$(command -v colab || echo "$HOME/.local/bin/colab")"
 session=sxn-models
 remoteunit=sxn-model-remote.service
 idleunit=sxn-model-idle.service
-# Colab's GPUs smallest first, as the catalog's gpu column compares them (it
-# also offers G4, used only when named).
-gpus=(T4 L4 A100 H100)
+# Colab's GPUs smallest first, by memory, as the catalog's gpu column
+# compares them: G4 is an RTX PRO 6000 Blackwell, 96 GB.
+gpus=(T4 L4 A100 H100 G4)
 remotecatalog="$root/models/colab/catalog"
 sock="${XDG_RUNTIME_DIR:-/tmp}/sxn-model-remote.ssh"
 sshkey="$config/colab_ed25519"
@@ -513,9 +513,9 @@ gpufor() {
   fi
 }
 
-# A GPU with its article: a T4, an L4, an A100.
+# A GPU with its article: a T4, a G4, an L4, an A100.
 a() {
-  [[ $1 == T4 ]] && echo "a $1" || echo "an $1"
+  [[ $1 == T4 || $1 == G4 ]] && echo "a $1" || echo "an $1"
 }
 
 # The machine Colab has, by its GPU: T4, L4...
@@ -1088,8 +1088,8 @@ remote() {
       unphase colab
       ;;
     gpu)
-      if [[ -n ${2:-} && ${2^^} != AUTO && " ${gpus[*]} G4 " != *" ${2^^} "* ]]; then
-        echo "Colab's GPUs: ${gpus[*]} G4, or auto." >&2
+      if [[ -n ${2:-} && ${2^^} != AUTO && " ${gpus[*]} " != *" ${2^^} "* ]]; then
+        echo "Colab's GPUs: ${gpus[*]}, or auto." >&2
         exit 1
       fi
       setting remote-gpu "$([[ -n ${2:-} && ${2^^} != AUTO ]] && echo "${2^^}" || echo "${2:-}")" "auto (the one the model needs)"
