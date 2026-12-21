@@ -112,7 +112,7 @@ The dwm session's log is `~/.local/state/scionux/dwm.log`.
 | `sxn-models remote gpu L4` / `speech off` / `idle 60` | Choose Colab's GPU, run Whisper there or not, and how long a machine may go unused before it's released |
 | `sxn-models remote usage` | Your Colab compute units, and the GPUs your plan offers |
 | `sxn-models remove qwen3-1.7b` | Delete a model's download |
-| `sxn-agent model qwen3.5-4b` | Open OpenCode on a model you run, starting it first |
+| `sxn-agent model qwen3.5-4b` | Open OpenCode on a model you run, starting it first; with no name, the default agent's model |
 | `Super + Ctrl + Alt + A` | Ask the local model; selected text goes along with the question |
 | `Alt + Space` | Dictate: press to start, again to type what you said |
 | `Super + Shift + Ctrl + A` | Open your coding agent, in its sandbox (`sxn-agent pick` chooses it) |

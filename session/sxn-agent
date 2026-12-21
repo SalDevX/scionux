@@ -1,7 +1,7 @@
 #!/bin/bash
 # The default coding agent: one hotkey opens it in a terminal,
 # another drops it down as a console, and a prompt can start it on a task.
-#   sxn-agent [run [--host]|launch|open <agent>|provider <id>|model <name>|pick|prompt <text>|default [name]]
+#   sxn-agent [run [--host]|launch|open <agent>|provider <id>|model [name]|pick|prompt <text>|default [name]]
 #   sxn-agent make <theme|bar|app|game>
 #   sxn-agent sandbox [command...]
 #   sxn-agent look <theme|bar|app|panel|page> ...
@@ -19,7 +19,7 @@
 # model    opens OpenCode in a new terminal on a model sxn-models serves,
 #          here or on Colab (colab:<name> for one of this machine's models
 #          there), starting it first; as the default agent it is
-#          model:<name>
+#          model:<name>, and with no name it opens that one
 # pick     chooses the default from the agents installed
 # prompt   opens it in a new terminal, starting on <text>
 # default  prints the default, or sets it
@@ -221,8 +221,18 @@ case ${1:-launch} in
     ;;
   run-provider) run_provider "$2" ;;
   model)
-    "$models" info "${2:-}" >/dev/null || exit 1
-    SXN_AGENT=model:$2 setsid -f sxn-ui term sxn-agent sxn-agent run >/dev/null 2>&1
+    # with no name, the default agent's model, when the default is one
+    name=${2:-}
+    if [[ -z $name ]]; then
+      name=$(head -1 "$config" 2>/dev/null)
+      if [[ $name != model:* ]]; then
+        echo "usage: sxn-agent model <name>: a model sxn-models list shows, or colab:<name> on Colab" >&2
+        exit 2
+      fi
+      name=${name#model:}
+    fi
+    "$models" info "$name" >/dev/null || exit 1
+    SXN_AGENT=model:$name setsid -f sxn-ui term sxn-agent sxn-agent run >/dev/null 2>&1
     ;;
   prompt) setsid -f sxn-ui term sxn-agent sxn-agent run "$2" >/dev/null 2>&1 ;;
   pick) pick >/dev/null ;;

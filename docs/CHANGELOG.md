@@ -11,6 +11,7 @@ Decisions and milestones, newest first, with the reason when it isn't obvious. A
   - The CLI's retries show ("No A100 free yet; asking Colab again (2 of 4)"), read from its `--logtostderr` output with everything else dropped (the sign-in token is in it), and a failure says why ("Colab has no A100 free now"), the panel adding "Try again in a while, or another GPU."
   - The panel's model choice never raised the GPU chosen (`pickmodel()` compared with a GPU that already counted the new model): the start asked for the right one, but a smaller model chosen next fell back to the old GPU. It is raised now and stays.
   - Checked with stand-ins for `colab`, `systemctl`, `ssh` and `notify-send` in the scratchpad, never the account: a stop during the request and during the setup (each ended within a second, the stray given back, the phase gone), three clicks in a row (only the last asked), a start behind a failed one, a start behind a local one, ^C in a terminal at each stage, strays early and late; the panel on its own screen with a scratch home, choosing models by key and showing the new lines.
+- **An agent in Scionux's folder may change it, and `sxn-agent model` opens the default** (the user, after testing Qwen there). The skill told an agent in the sandbox that Scionux's folder is read only, which since the day before it isn't when it is the project; it says so now. `sxn-agent model` with no name said "No model named ."; it opens the default agent's model when the default is one, and says how to name one otherwise.
 
 ## 2026-12-20
 
