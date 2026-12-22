@@ -37,6 +37,7 @@
   <span class="bar-where" id="where" aria-hidden="true"></span>
   <span class="bar-clock" id="clock" aria-hidden="true"></span>
   <div class="bar-right">
+    <a href="#security" class="bar-link">Security</a>
     <a href="https://github.com/SalDevX/scionux" class="bar-link">GitHub</a>
     <a href="#get" class="bar-get">Get Scionux</a>
   </div>
@@ -318,6 +319,42 @@
       <p>The same desktop on Wayland and dwl, with rounded corners and each display at its own scale. Wants a GPU that handles Wayland well.</p>
     </article>
   </div>
+</section>
+
+<!-- ================================================================ security -->
+<section class="chapter" id="security">
+  <div class="chapter-head">
+    <p class="eyebrow">Security</p>
+    <h2>Don't take our word for it. Check.</h2>
+    <p>Public code can be read; that doesn't mean somebody has. So here is what protects you, what you are trusting when you install Scionux, and what isn't solved yet.</p>
+  </div>
+  <div class="features">
+    <div class="feature">
+      <h3>On from the first boot</h3>
+      <p>The firewall refuses what comes in and lets out what you start. SSH is off, root can't log in, and administrator rights ask for your password.</p>
+    </div>
+    <div class="feature">
+      <h3>A disk only you can open</h3>
+      <p>Tick one box in the installer and the system and your files are encrypted with LUKS2. The small boot partition isn't, since the Mac has to read it to start.</p>
+    </div>
+    <div class="feature">
+      <h3>Agents behind a boundary</h3>
+      <p>A coding agent started from the desktop works in a sandbox: its project, and nothing else of your home. One you start in a terminal yourself runs outside it.</p>
+    </div>
+    <div class="feature">
+      <h3>Only what you need</h3>
+      <p>The installer lists the browsers, editors, languages and network tools it brings. Untick what you won't use, and it's left out.</p>
+    </div>
+    <div class="feature">
+      <h3>What you're trusting</h3>
+      <p>Of some 1,340 packages, all but about 80 are Arch's own, their signatures checked by pacman. The rest come from the AUR or are built by us: <a href="https://github.com/SalDevX/devos/blob/master/aur-build-list.txt">the list</a>, each with why it's there.</p>
+    </div>
+    <div class="feature">
+      <h3>What isn't solved yet</h3>
+      <p>Those 80 aren't pinned to reviewed versions or signed by us, and our own have no update channel. Nobody independent has audited Scionux, and Secure Boot isn't supported.</p>
+    </div>
+  </div>
+  <p class="security-report">Found a hole? Report it privately on the repository's <a href="https://github.com/SalDevX/scionux/security">Security page</a>, not in a public issue.</p>
 </section>
 
 <!-- ================================================================ get -->

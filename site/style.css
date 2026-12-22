@@ -269,6 +269,10 @@ kbd.fkey { font-size: 0.72em; min-width: 2.4em; }
 .edition-tag { margin-top: 6px; font: 500 12px/1.4 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--wedge); }
 .edition p:last-child { margin-top: 12px; color: var(--ink-2); font-size: 15.5px; }
 
+/* ------------------------------------------------------------ security */
+
+.security-report { margin-top: 24px; color: var(--ink-2); font-size: 15.5px; }
+
 /* ------------------------------------------------------------ get */
 
 .get-grid { display: grid; grid-template-columns: 1fr 1.4fr; gap: 12px; align-items: stretch; }
