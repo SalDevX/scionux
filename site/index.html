@@ -208,6 +208,48 @@
   </div>
 </section>
 
+<!-- ================================================================ software -->
+<section class="chapter" id="software">
+  <div class="chapter-head">
+    <p class="eyebrow">Software</p>
+    <h2>Start working. It's already there.</h2>
+    <p>The ISO carries @PACKAGES@ packages, so it installs without a network: the Mac's drivers, editors, languages, browsers and an office suite. The installer lists the larger apps, all ticked; untick what you don't want, and it's left out.</p>
+  </div>
+  <div class="features software">
+    <div class="feature">
+      <h3>Write code</h3>
+      <p>Languages, build tools and two editors, ready for the first clone.</p>
+      <ul><li>VS Code</li><li>Neovim</li><li>Git</li><li>GitHub CLI</li><li>Python</li><li>uv</li><li>Node.js</li><li>Go</li><li>rustup</li><li>Java 25</li><li>GCC</li><li>CMake</li><li>Meson</li><li>Arduino CLI</li></ul>
+    </div>
+    <div class="feature">
+      <h3>Take things apart</h3>
+      <p>For reading what a program does, or what a network says.</p>
+      <ul><li>Ghidra</li><li>GDB</li><li>strace</li><li>tshark</li><li>tcpdump</li><li>nmap</li></ul>
+    </div>
+    <div class="feature">
+      <h3>Make and write</h3>
+      <p>Photographs, drawings, documents and notes, and the text out of a scan.</p>
+      <ul><li>GIMP</li><li>Inkscape</li><li>LibreOffice</li><li>Obsidian</li><li>Evince</li><li>Tesseract</li></ul>
+    </div>
+    <div class="feature">
+      <h3>Every day</h3>
+      <p>Three browsers to choose from, mail, and a video player.</p>
+      <ul><li>Brave</li><li>Firefox</li><li>Chromium</li><li>Thunderbird</li><li>Proton Mail Bridge</li><li>mpv</li></ul>
+    </div>
+    <div class="feature">
+      <h3>A terminal set up</h3>
+      <p>The shell completes, highlights and remembers, with the quick tools beside it.</p>
+      <ul><li>Alacritty</li><li>tmux</li><li>zsh</li><li>Powerlevel10k</li><li>fzf</li><li>ripgrep</li><li>fd</li><li>bat</li><li>eza</li><li>btop</li><li>yazi</li></ul>
+    </div>
+    <div class="feature">
+      <h3>And whatever's missing</h3>
+      <p>It's Arch underneath: its repositories, the AUR and Flatpak are a command away.</p>
+      <ul><li>pacman</li><li>yay</li><li>Flatpak</li></ul>
+    </div>
+  </div>
+  <p class="after"><a href="packages.txt">Every package and its version</a>, as the ISO lists them.</p>
+</section>
+
 <!-- ================================================================ themes -->
 <section class="chapter" id="themes">
   <div class="chapter-head">
@@ -347,14 +389,15 @@
     </div>
     <div class="feature">
       <h3>What you're trusting</h3>
-      <p>Of some 1,340 packages, all but about 80 are Arch's own, their signatures checked by pacman. The rest come from the AUR or are built by us: <a href="https://github.com/SalDevX/devos/blob/master/aur-build-list.txt">the list</a>, each with why it's there.</p>
+      <!-- The numbers are packages.txt's: count them again when it changes. -->
+      <p>Of the ISO's 1,339 packages, 1,261 come from Arch's official repositories, and pacman checks their signatures. Another 63 come from the AUR, where anyone can publish, and 15 we build ourselves. <a href="https://github.com/SalDevX/devos/blob/master/aur-build-list.txt">Those 78, and why they're there</a>.</p>
     </div>
     <div class="feature">
       <h3>What isn't solved yet</h3>
-      <p>Those 80 aren't pinned to reviewed versions or signed by us, and our own have no update channel. Nobody independent has audited Scionux, and Secure Boot isn't supported.</p>
+      <p>The AUR packages aren't pinned to versions we've reviewed, none of the 78 are signed, and the ones we build have no update channel. Nobody independent has audited Scionux, and Secure Boot isn't supported.</p>
     </div>
   </div>
-  <p class="security-report">Found a hole? Report it privately on the repository's <a href="https://github.com/SalDevX/scionux/security">Security page</a>, not in a public issue.</p>
+  <p class="after">Found a hole? Report it privately on the repository's <a href="https://github.com/SalDevX/scionux/security">Security page</a>, not in a public issue.</p>
 </section>
 
 <!-- ================================================================ get -->

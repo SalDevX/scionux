@@ -12,7 +12,11 @@ dest=${1:-$root/_site}
 
 rm -rf "$dest"
 mkdir -p "$dest"/{brand,shots,themes,docs,media}
-cp "$root"/site/{index.html,style.css,site.js} "$dest/"
+cp "$root"/site/{index.html,style.css,site.js,packages.txt} "$dest/"
+# How many packages the ISO has, to the hundred below, from the list it carries
+# (arch/pkglist.x86_64.txt on it: copy that here for each release).
+count=$(($(wc -l <"$root/site/packages.txt") / 100))
+sed -i "s/@PACKAGES@/$((count / 10)),$((count % 10))00+/" "$dest/index.html"
 cp "$root"/site/media/*.{mp4,webp} "$dest/media/" 2>/dev/null
 cp "$root"/brand/*.svg "$dest/brand/"
 cp "$root"/intro/shots/*.webp "$dest/shots/"

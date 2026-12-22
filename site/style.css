@@ -269,9 +269,16 @@ kbd.fkey { font-size: 0.72em; min-width: 2.4em; }
 .edition-tag { margin-top: 6px; font: 500 12px/1.4 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--wedge); }
 .edition p:last-child { margin-top: 12px; color: var(--ink-2); font-size: 15.5px; }
 
-/* ------------------------------------------------------------ security */
+/* ------------------------------------------------------------ software */
 
-.security-report { margin-top: 24px; color: var(--ink-2); font-size: 15.5px; }
+.software .feature ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 18px 0 0; padding: 0; list-style: none; }
+.software .feature li {
+  padding: 5px 9px; font: 13px/1.2 var(--mono); color: var(--ink);
+  background: var(--tile-2); border: 1px solid var(--line-2); border-radius: 6px;
+}
+
+/* A line under a chapter's tiles. */
+.after { margin-top: 24px; color: var(--ink-2); font-size: 15.5px; }
 
 /* ------------------------------------------------------------ get */
 
