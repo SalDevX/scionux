@@ -190,11 +190,22 @@ p kbd + kbd { margin-left: 0.2em; }
   scroll-snap-type: x mandatory; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent;
   align-items: flex-start;
 }
+/* A side with more cards past it fades out (site.js says which). */
+.cards.more-left, .cards.more-right {
+  --l: 0px; --r: 0px;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--l), #000 calc(100% - var(--r)), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 var(--l), #000 calc(100% - var(--r)), transparent);
+}
+.cards.more-left { --l: 72px; }
+.cards.more-right { --r: 72px; }
 .card { flex: none; margin: 0; width: 300px; scroll-snap-align: start; }
-/* The cards were cut from a magenta ground, which stays in their corners:
-   at half their size (as here, or smaller) 12px covers it. */
-.card img { width: 100%; height: auto; border-radius: 12px; }
+/* The cards were cut from a magenta ground, which stays in their corners. They
+   are drawn at twice the size with corners of 20 pixels: cut at 22 of the
+   picture's pixels, whatever size it's shown at, that hides the magenta and
+   keeps the border whole. More cuts through the border. */
+.card img { width: 100%; height: auto; border-radius: calc(22 / 760 * 300px); }
 .card:has(img[width="592"]) { width: 420px; }
+.card img[width="592"] { border-radius: calc(22 / 1184 * 420px); }
 .card figcaption { margin-top: 14px; color: var(--ink-3); font-size: 14px; line-height: 1.5; }
 .card figcaption b { display: block; color: var(--ink); font-weight: 500; margin-bottom: 2px; }
 

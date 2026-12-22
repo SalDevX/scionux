@@ -169,3 +169,15 @@ fetch("themes.json").then((r) => r.json()).then((themes) => {
     list.appendChild(b);
   });
 }).catch(() => { list.hidden = true; });
+
+// The panels' row: a side fades while there are more cards past it
+document.querySelectorAll(".cards").forEach((row) => {
+  const look = () => {
+    const past = row.scrollWidth - row.clientWidth - row.scrollLeft;
+    row.classList.toggle("more-left", row.scrollLeft > 4);
+    row.classList.toggle("more-right", past > 4);
+  };
+  row.addEventListener("scroll", look, { passive: true });
+  new ResizeObserver(look).observe(row);
+  look();
+});
