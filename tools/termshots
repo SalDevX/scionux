@@ -1,0 +1,78 @@
+#!/bin/bash
+# Takes the site's pictures of the terminal: Alacritty, tmux and zsh with the
+# ISO's own settings, in the theme given, on an X screen nobody sees.
+#   SXN_SKEL=<the ISO profile's /etc/skel> tools/termshots [name:theme...]
+# writes site/media/<name>.webp. It runs in a sandbox: a home made from
+# SXN_SKEL, an invented user and host, no network, none of this machine's
+# processes, and this folder's last commit as the project shown.
+
+root="$(readlink -f "$(dirname "$(readlink -f "$0")")/..")"
+
+if [[ ${1:-} != --inside ]]; then
+  [[ -f ${SXN_SKEL:-}/.tmux.conf ]] || { echo "tools/termshots: set SXN_SKEL to the ISO profile's /etc/skel" >&2; exit 2; }
+  (( $# )) || set -- terminal:scionux terminal-gruvbox:gruvbox terminal-tokyo-night:tokyo-night terminal-latte:catppuccin-latte
+  work=$(mktemp -d "${TMPDIR:-/tmp}/sxn-term.XXXXXX")
+  trap 'rm -rf "$work"' EXIT
+  cp -r "$SXN_SKEL" "$work/home"
+  mkdir -p "$work/out" "$work/home/Projects"
+  git clone -q "$root" "$work/home/Projects/scionux"
+  git -C "$work/home/Projects/scionux" remote remove origin
+  git -C "$work/home/Projects/scionux" branch -q -M main
+  echo "ada:x:$(id -u):$(id -g):Ada:/home/ada:/usr/bin/zsh" >"$work/passwd"
+  bwrap --unshare-all --die-with-parent --new-session --hostname macbook --clearenv \
+    --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
+    --ro-bind /etc/fonts /etc/fonts --ro-bind /etc/ld.so.cache /etc/ld.so.cache \
+    --ro-bind "$work/passwd" /etc/passwd --dev /dev --proc /proc --tmpfs /tmp --dir /tmp/.X11-unix \
+    --dir /run/user --perms 0700 --dir /run/user/ada --bind "$work/home" /home/ada --bind "$work/out" /out \
+    --ro-bind "$root" /srv/scionux \
+    --setenv HOME /home/ada --setenv USER ada --setenv LOGNAME ada --setenv SHELL /usr/bin/zsh \
+    --setenv PATH /srv/scionux/session:/usr/bin --setenv LANG C.UTF-8 --setenv TZ Europe/Lisbon \
+    --setenv XDG_RUNTIME_DIR /run/user/ada --setenv LIBGL_ALWAYS_SOFTWARE 1 \
+    --chdir /home/ada/Projects/scionux /srv/scionux/tools/termshots --inside "$@" || exit
+  for png in "$work"/out/*.png; do
+    name=$(basename "$png" .png)
+    magick "$png" -quality 90 -define webp:method=6 "$root/site/media/$name.webp"
+    identify -format '%f %wx%h %b\n' "$root/site/media/$name.webp"
+  done
+  exit
+fi
+shift
+
+export DISPLAY=:9
+Xvfb :9 -screen 0 1600x1000x24 -nolisten tcp -nolisten local -noreset >/tmp/xvfb.log 2>&1 &
+for _ in {1..50}; do [[ -S /tmp/.X11-unix/X9 ]] && break; sleep 0.1; done
+xrdb -merge <<<"Xft.dpi: 144"
+rm -f ~/.local/state/scionux/alacritty.toml
+
+for shot; do
+  name=${shot%%:*} theme=${shot#*:}
+  sxn-theme set "$theme" >/dev/null 2>&1
+  [[ $(sxn-theme current) == "$theme" ]] || { echo "termshots: no theme $theme" >&2; exit 1; }
+  # As sxn-ui term opens it, filling the screen: no window manager is here
+  alacritty --config-file ~/.local/state/scionux/alacritty.toml \
+    -o 'window.position={x=0,y=0}' -o 'cursor.style.blinking="Never"' >/tmp/alacritty.log 2>&1 &
+  term=$!
+  for _ in {1..60}; do
+    win=$(xdotool search --class Alacritty 2>/dev/null | head -1)
+    [[ -n $win ]] && tmux list-sessions >/dev/null 2>&1 && break
+    sleep 0.1
+  done
+  [[ -n $win ]] || { cat /tmp/alacritty.log >&2; exit 1; }
+  xdotool windowsize "$win" 1600 1000 windowfocus "$win"
+  sleep 2.5
+  # Code on the left; the project's files and its log on the right
+  tmux rename-window code
+  tmux split-window -h -l 46%
+  tmux split-window -v -l 48%
+  sleep 2
+  tmux send-keys -t 1 'nvim -u NONE -c "set notermguicolors nu noshowmode laststatus=0 | syntax on | colorscheme vim" lib/draw.c' Enter
+  tmux send-keys -t 2 'clear; ll --no-user --no-time --no-permissions --no-git lib' Enter
+  tmux send-keys -t 3 'clear; git log --oneline --color | cut -c1-58 | head -9' Enter
+  tmux new-window -d -n logs
+  tmux new-window -d -n notes
+  tmux select-pane -t 3
+  sleep 3
+  import -window root "/out/$name.png"
+  tmux kill-server
+  wait "$term" 2>/dev/null
+done

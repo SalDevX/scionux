@@ -208,6 +208,47 @@
   </div>
 </section>
 
+<!-- ================================================================ terminal -->
+<section class="chapter" id="terminal">
+  <div class="chapter-head">
+    <p class="eyebrow">The terminal</p>
+    <h2>Open a terminal. It's already set up.</h2>
+    <p>Alacritty opens straight into a tmux session: panes and tabs along a bar that shows the session, the time and the machine. Nothing to install, no dotfiles to copy first.</p>
+  </div>
+  <figure class="screen">
+    <img src="media/terminal.webp" alt="Alacritty with tmux in the Scionux theme: C code in Neovim on the left, a list of files with icons and the project's git log on the right, and tmux's coloured bar along the bottom." width="1600" height="1000" loading="lazy">
+  </figure>
+  <div class="features">
+    <div class="feature">
+      <h3>Split it, keep it</h3>
+      <p><kbd>Ctrl</kbd> <kbd>A</kbd>, then <kbd>-</kbd> or <kbd>_</kbd>, splits a pane below or beside. Close the window by mistake and the session is still there: open another, and <kbd>Ctrl</kbd> <kbd>A</kbd>, then <kbd>S</kbd>, lists them to pick from.</p>
+    </div>
+    <div class="feature">
+      <h3>Back after a restart</h3>
+      <p><kbd>Ctrl</kbd> <kbd>A</kbd>, then <kbd>Shift</kbd> <kbd>S</kbd>, saves your sessions, with their tabs, panes and folders. <kbd>Shift</kbd> <kbd>R</kbd> in its place puts them back.</p>
+    </div>
+    <div class="feature">
+      <h3>A shell that helps</h3>
+      <p>zsh suggests as you type and colours what you wrote. The up arrow finds earlier commands with what you've typed in them, <kbd>Ctrl</kbd> <kbd>R</kbd> searches them all, and <kbd>Esc</kbd> twice puts <code>sudo</code> in front.</p>
+    </div>
+  </div>
+  <div class="term-themes">
+    <figure>
+      <div class="screen"><img src="media/terminal-tokyo-night.webp" alt="The same terminal in Tokyo Night: the code, the files and the tmux bar in its colours." width="1600" height="1000" loading="lazy"></div>
+      <figcaption>Tokyo Night</figcaption>
+    </figure>
+    <figure>
+      <div class="screen"><img src="media/terminal-gruvbox.webp" alt="The same terminal in Gruvbox: the code, the files and the tmux bar in its colours." width="1600" height="1000" loading="lazy"></div>
+      <figcaption>Gruvbox</figcaption>
+    </figure>
+    <figure>
+      <div class="screen"><img src="media/terminal-latte.webp" alt="The same terminal in Catppuccin Latte: the code, the files and the tmux bar in its colours." width="1600" height="1000" loading="lazy"></div>
+      <figcaption>Catppuccin Latte</figcaption>
+    </figure>
+  </div>
+  <p class="after">In DWM, pick a theme and the terminals already open change with it, tmux's bar too. In Xfce, 44 colour schemes come with Alacritty, one line apart in its settings. DWL has a terminal of its own, foot, in the same themes, without tmux.</p>
+</section>
+
 <!-- ================================================================ software -->
 <section class="chapter" id="software">
   <div class="chapter-head">
