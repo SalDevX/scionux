@@ -1166,7 +1166,19 @@ LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT
 LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE
 */
 static const enum libinput_config_accel_profile accel_profile = LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE;
-static const double accel_speed = 0.0;
+/* The trackpad's speed is Xfce's for it (Acceleration 3.1, which
+ * xfsettingsd makes libinput's 3.1 / 5 - 1), as in the dwm session; mice
+ * keep libinput's own. dwl.c gives every pointer accel_speed, in
+ * createpointer() where the device is `device`, so the name stands for a
+ * call that tells a trackpad (it can tap) from the rest. */
+static const double trackpad_speed = -0.38;
+static const double mouse_speed = 0.0;
+static double
+pointerspeed(struct libinput_device *device)
+{
+	return libinput_device_config_tap_get_finger_count(device) ? trackpad_speed : mouse_speed;
+}
+#define accel_speed pointerspeed(device)
 
 /* You can choose between:
 LIBINPUT_CONFIG_TAP_MAP_LRM -- 1/2/3 finger tap maps to left/right/middle

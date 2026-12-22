@@ -38,8 +38,8 @@ trigger.toggle.idle-lock-on|\U0000ef59|Stay Awake|sxn-dwm-toggle idle|pgrep -u "
 trigger.toggle.idle-lock-off|\U0000ef59|Allow Sleep|sxn-dwm-toggle idle|! pgrep -u "$USER" -x xss-lock
 trigger.toggle.notifications-off|\U000f009b|Silence Notifications|sxn-dwm-toggle silence|[[ $(sxn-notify quiet) != on ]]
 trigger.toggle.notifications-on|\U000f009b|Notifications On|sxn-dwm-toggle silence|[[ $(sxn-notify quiet) == on ]]
-trigger.toggle.nightlight-on|\U000f050e|Nightlight On|sxn-dwm-toggle nightlight|! pgrep -u "$USER" -x gammastep
-trigger.toggle.nightlight-off|\U000f050e|Nightlight Off|sxn-dwm-toggle nightlight|pgrep -u "$USER" -x gammastep
+trigger.toggle.nightlight-on|\U000f050e|Nightlight On|sxn-dwm-toggle nightlight|[[ $(sxn-nightlight state) == off ]]
+trigger.toggle.nightlight-off|\U000f050e|Nightlight Off|sxn-dwm-toggle nightlight|[[ $(sxn-nightlight state) == on ]]
 trigger.emoji|\U0000f118|Emoji|sxn-emoji|
 trigger.clipboard-history|\U000f0147|Clipboard History|sxn-dwm-clipboard history|
 

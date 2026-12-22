@@ -175,9 +175,10 @@ battery() {
   fi
 }
 
-# sxn-dwm-toggle's toggles, shown beside the clock while on.
+# sxn-dwm-toggle's toggles, shown beside the clock while on; the night light
+# while it warms the screen (sxn-nightlight refreshes these as that changes).
 toggles() {
-  if pgrep -u "$USER" -x gammastep >/dev/null; then
+  if sxn-nightlight warm; then
     emit nightlight $'\U000f050e'
   else
     emit nightlight ""

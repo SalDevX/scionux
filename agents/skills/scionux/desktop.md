@@ -99,6 +99,16 @@ and back to 5 minutes, counted from then, when it stops. Anything new that holds
 added to the list `sxn-dwm-lock` closes before locking, or the lock can't
 start.
 
+## Night light
+
+`session/sxn-nightlight`, started by both sessions: gammastep from sunset to
+sunrise, as Xfce's redshift. Its settings (place, day and night temperatures,
+fade) are gammastep's `~/.config/gammastep/config.ini` if there is one, else
+redshift's `~/.config/redshift.conf`; a change there applies once it is turned
+off and on (`sxn-nightlight toggle`, twice). `sxn-nightlight toggle` keeps the
+choice for the next login (`~/.local/state/scionux/nightlight`); the bar shows
+its glyph while the screen is warmer than by day (`sxn-nightlight warm`).
+
 ## Mission Control
 
 `mission/config.h`. It starts when asked and ends when it closes; workspaces

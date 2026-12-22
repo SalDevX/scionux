@@ -1,0 +1,148 @@
+#!/bin/bash
+# The night light: gammastep warming the screen from sunset to sunrise, as
+# Xfce's redshift does, on X (RandR) and under dwl (wlr-gamma-control). Both
+# sessions start it at login; the toggles (sxn-dwm-toggle, sxn-dwl-toggle, the
+# bar's glyph, the system menu) turn it off and on, and that choice is kept for
+# the next login.
+#   sxn-nightlight start|stop|toggle|state|warm
+# start: at login, unless it was turned off. stop: at logout, keeping the
+# choice. state: on while it runs, else off. warm: true while the screen is
+# warmer than by day (night or the twilight between), when the bar shows it.
+#
+# Its settings are gammastep's config.ini when there is one, else redshift's
+# (Xfce's: the same format), else gammastep's defaults. While it runs, this
+# display's runtime file holds gammastep's pid and the period (day, night or
+# transition), which gammastep prints as it changes; nothing is polled.
+
+saved="${XDG_STATE_HOME:-$HOME/.local/state}/scionux/nightlight"
+# One a display, so a test's never takes the session's.
+if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+  run="$XDG_RUNTIME_DIR/sxn-nightlight-${WAYLAND_DISPLAY##*/}"
+  method=wayland
+else
+  run="$XDG_RUNTIME_DIR/sxn-nightlight-x${DISPLAY#:}"
+  method=randr
+fi
+
+# This display's gammastep, if it runs: sets pid and period.
+running() {
+  read -r pid period 2>/dev/null <"$run" || return 1
+  [[ $pid =~ ^[0-9]+$ && $(cat "/proc/$pid/comm" 2>/dev/null) == gammastep ]]
+}
+
+put() { printf '%s\n' "$1" >"$run.new" && mv -f "$run.new" "$run"; }
+
+# Off at once, while gammastep fades back for a few seconds.
+end() {
+  rm -f "$run"
+  kill "$pid"
+}
+
+# A config file for -c when gammastep has none of its own.
+config() {
+  local home=${XDG_CONFIG_HOME:-$HOME/.config} file
+  [[ -f $home/gammastep/config.ini || -f /etc/gammastep/config.ini ]] && return
+  for file in "$home/redshift/redshift.conf" "$home/redshift.conf"; do
+    [[ -f $file ]] && { printf '%s' "$file"; return; }
+  done
+}
+
+# gammastep itself, followed until it ends. Its notices (-v) are on stderr,
+# unbuffered: the period comes there when it changes, and with every step of
+# a twilight. It keeps the lock, so a second one can't start beside it; one
+# turned on again waits for the last to fade out.
+daemon() {
+  local conf line period last="" err="" began=$SECONDS stopping=0 status lock from p watcher
+  exec {lock}>"$run.lock"
+  flock -w 10 "$lock" || exit 0
+  conf=$(config)
+  exec {from}< <(exec gammastep -m "$method" -v ${conf:+-c "$conf"} 2>&1 >/dev/null)
+  pid=$!
+  put "$pid -"
+  # Ended with the session, or its display: gammastep fades back and then
+  # ends too.
+  trap 'stopping=1; kill "$pid" 2>/dev/null' TERM INT HUP
+  # gammastep finds its display gone only at its next change, hours later,
+  # and the next login's would take it for its own: it ends with the
+  # display, when the compositor lets go of its socket's lock or X's
+  # connection closes under xprop.
+  (
+    exec {lock}>&- {from}<&-
+    trap 'kill "$w" 2>/dev/null; exit' TERM
+    if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+      socket=$WAYLAND_DISPLAY
+      [[ $socket == /* ]] || socket=$XDG_RUNTIME_DIR/$socket
+      [[ -e $socket.lock ]] || exit
+      flock "$socket.lock" true &
+    else
+      command -v xprop >/dev/null || exit
+      xprop -root -spy _SXN_NIGHTLIGHT >/dev/null 2>&1 &
+    fi
+    w=$!
+    wait "$w"
+    kill "$$"
+  ) </dev/null &
+  watcher=$!
+  while :; do
+    if ! IFS= read -r line <&"$from"; then
+      (( $? > 128 )) && continue # a signal: the end comes once it has faded
+      break
+    fi
+    case $line in
+      *'Period: Night'*) period=night ;;
+      *'Period: Daytime'*) period=day ;;
+      *'Period: Transition'*) period=transition ;;
+      Notice:* | WARNING:*) continue ;;
+      *) err=$line; continue ;;
+    esac
+    [[ $period == "$last" ]] && continue
+    last=$period
+    put "$pid $period"
+    sxn-bar-status refresh
+  done
+  wait "$pid"
+  status=$?
+  kill "$watcher" 2>/dev/null
+  read -r p _ 2>/dev/null <"$run" && [[ $p == "$pid" ]] && rm -f "$run"
+  sxn-bar-status refresh
+  # Turned off, or the display gone at logout, ends it with 0 or long after
+  # it started; a failure to start (no gamma, no location) is said.
+  if (( status != 0 && !stopping && SECONDS - began < 10 )); then
+    notify-send "Nightlight didn't start" "${err:-gammastep ended}"
+  fi
+}
+
+case $1 in
+  start)
+    [[ $(cat "$saved" 2>/dev/null) == off ]] && exit 0
+    running || setsid -f "$0" daemon </dev/null >/dev/null 2>&1
+    ;;
+  stop)
+    running && end
+    ;;
+  toggle)
+    mkdir -p "${saved%/*}"
+    if running; then
+      echo off >"$saved"
+      end
+      notify-send "Nightlight off"
+    else
+      echo on >"$saved"
+      setsid -f "$0" daemon </dev/null >/dev/null 2>&1
+      notify-send "Nightlight on" "The screen warms from sunset to sunrise"
+    fi
+    ;;
+  state)
+    running && echo on || echo off
+    ;;
+  warm)
+    running && [[ $period == night || $period == transition ]]
+    ;;
+  daemon)
+    daemon
+    ;;
+  *)
+    echo "usage: sxn-nightlight start|stop|toggle|state|warm" >&2
+    exit 2
+    ;;
+esac

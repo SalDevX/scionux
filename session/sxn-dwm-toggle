@@ -4,14 +4,8 @@
 
 state() { pgrep -u "$USER" -x "$1" >/dev/null && echo on || echo off; }
 
-nightlight() {
-  if pkill -u "$USER" -x gammastep; then
-    notify-send "Nightlight off"
-  else
-    setsid -f gammastep -O 4000 >/dev/null 2>&1
-    notify-send "Nightlight on"
-  fi
-}
+# From sunset to sunrise, or off until turned on again (sxn-nightlight).
+nightlight() { sxn-nightlight toggle; }
 
 # Locking on idle and before sleep, which xss-lock does.
 idle() {
@@ -43,7 +37,7 @@ case ${1:-menu} in
   idle) idle ;;
   silence) silence ;;
   menu)
-    choice="$(printf '%s\n' "Nightlight ($(state gammastep))" "Locking on idle ($(state xss-lock))" \
+    choice="$(printf '%s\n' "Nightlight ($(sxn-nightlight state))" "Locking on idle ($(state xss-lock))" \
       "Silence notifications ($(sxn-notify quiet))" | sxn-ui menu "Toggle:")"
     case $choice in
       Nightlight*) nightlight ;;

@@ -125,6 +125,7 @@ sxn-theme [menu|set <name>|list|current]       themes
 sxn-background [menu|list|current|set <file>]  wallpapers
 sxn-dwm-menu [id]                              the system menu (Super + Escape at system)
 sxn-dwm-toggle [menu|nightlight|idle|silence]  the toggles beside the clock
+sxn-nightlight [toggle|state|warm]             the night light (gammastep, sunset to sunrise)
 sxn-dwm-capture [menu|screenshot|record|…]     screenshots, recordings, the colour picker
 sxn-panel <audio|network|bluetooth|power|calendar|agents>
 sxn-notify [dismiss|history|quiet …]           notifications

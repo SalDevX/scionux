@@ -38,6 +38,7 @@ setsid -f sxn-osd daemon >/dev/null 2>&1     # the OSD, a layer surface (osd/)
 # keys: the runtime folder's media (media/)
 [[ -x $root/media/sxn-media ]] && setsid -f "$root/media/sxn-media" daemon >/dev/null 2>&1
 setsid -f sxn-dwl-idle >/dev/null 2>&1
+sxn-nightlight start   # warmer from sunset to sunrise, unless turned off
 # Trackpad gestures: libinput-gestures with session/gestures-dwl.conf
 setsid -f sxn-dwm-gestures >/dev/null 2>&1
 # The lock's blurred wallpaper, ahead of the first lock.

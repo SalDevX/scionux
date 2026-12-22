@@ -93,13 +93,21 @@ xsetroot -cursor_name left_ptr
 [[ -x $root/intro/sxn-intro ]] && "$root/intro/sxn-intro" --first dwm &
 
 # Keyboard repeat and the trackpad, as in the dwl session. Xfce sets these
-# from its own settings, which don't apply here.
+# from its own settings, which don't apply here. A trackpad is a device that
+# can tap: its name is its driver's (bcm5974 on the MacBookPro11,2), not
+# "touchpad". Its speed is Xfce's for it (Acceleration 3.1, which xfsettingsd
+# makes libinput's 3.1 / 5 - 1); mice keep libinput's own. Palm rejection is
+# libinput's, the same in every session: the palm's size and which keyboard
+# disables the trackpad while typing are the system's quirks
+# (/etc/libinput/local-overrides.quirks).
 xset r rate 250 40
-xinput list --name-only | grep -i touchpad | while IFS= read -r pad; do
-  xinput set-prop "$pad" "libinput Natural Scrolling Enabled" 1
-  xinput set-prop "$pad" "libinput Tapping Enabled" 1
-  xinput set-prop "$pad" "libinput Click Method Enabled" 0 1
-  xinput set-prop "$pad" "libinput Disable While Typing Enabled" 1
+for id in $(xinput list --id-only); do
+  xinput list-props "$id" | grep -q 'libinput Tapping Enabled (' || continue
+  xinput set-prop "$id" "libinput Natural Scrolling Enabled" 1
+  xinput set-prop "$id" "libinput Tapping Enabled" 1
+  xinput set-prop "$id" "libinput Click Method Enabled" 0 1
+  xinput set-prop "$id" "libinput Disable While Typing Enabled" 1
+  xinput set-prop "$id" "libinput Accel Speed" -0.38
 done 2>/dev/null
 
 # Let D-Bus and systemd user services (portals, notifications) find the
@@ -152,6 +160,7 @@ fi
 xset s 300 300                 # idle for 5 minutes: lock
 start xss-lock --transfer-sleep-lock -- sxn-dwm-lock
 start sxn-dwm-idle           # no idle lock while a video or music plays
+sxn-nightlight start         # warmer from sunset to sunrise, unless turned off
 # A clipmenud left by a session that ended without the clean-up below (killed
 # from a console) keeps clipmenu's lock, and then no new one starts.
 pkill -u "$USER" -f '^bash /usr/bin/clipmenud$'
@@ -196,5 +205,6 @@ printf '%s off\n' "$(date +%s)" >>"$screenlog"
 
 kill "${pids[@]}" 2>/dev/null
 pkill -u "$USER" -x xss-lock   # sxn-dwm-toggle may have restarted it
+sxn-nightlight stop
 systemctl --user unset-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XCURSOR_THEME XCURSOR_SIZE
 exit $status
