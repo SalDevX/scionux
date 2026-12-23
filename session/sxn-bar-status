@@ -175,14 +175,9 @@ battery() {
   fi
 }
 
-# sxn-dwm-toggle's toggles, shown beside the clock while on; the night light
-# while it warms the screen (sxn-nightlight refreshes these as that changes).
+# sxn-dwm-toggle's toggles, shown beside the clock while on; not the night
+# light, whose switch is in the display panel.
 toggles() {
-  if sxn-nightlight warm; then
-    emit nightlight $'\U000f050e'
-  else
-    emit nightlight ""
-  fi
   if [[ $(sxn-notify quiet 2>/dev/null) == on ]]; then
     emit silence $'\U000f009b'
   else

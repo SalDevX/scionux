@@ -11,7 +11,7 @@ button=$2
 # A plugin of the user's (~/.config/scionux/bar/plugins/<name>/click), given the
 # button; the bar never names one after a module of its own.
 case $module in
-  menu | clock | media | elsewhen | audio | agents | network | bluetooth | display | battery | nightlight | silence | awake | bar) ;;
+  menu | clock | media | elsewhen | audio | agents | network | bluetooth | display | battery | silence | awake | bar) ;;
   *)
     plugin="${XDG_CONFIG_HOME:-$HOME/.config}/scionux/bar/plugins/$module"
     [[ $module =~ ^[A-Za-z0-9._-]+$ && -x $plugin/click ]] && cd "$plugin" && exec ./click "$button"
@@ -86,7 +86,6 @@ case $module:$button in
     exec sxn-bar-status refresh
     ;;
 
-  nightlight:1) exec sxn-dwm-toggle nightlight ;;
   silence:1) exec sxn-dwm-toggle silence ;;
   awake:1) exec sxn-dwm-toggle idle ;;
 esac

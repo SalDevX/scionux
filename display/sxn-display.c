@@ -13,7 +13,7 @@
  * sxn-dwm-session does it, at login).
  *
  * The display shown (a picker beside it when there are several), its
- * brightness, the text size, its resolution and refresh rate, and the
+ * brightness, the night light, the text size, its resolution and refresh rate, and the
  * layout: mirror or extend, the displays drawn to scale, dragged to arrange
  * them, right-clicked or r to rotate one. Keys: j/k between
  * sections, h/l within one (a slider moves by 5), Enter picks, ctrl with
@@ -73,7 +73,7 @@ static Cursor arrow, hand, grabbing;
 static char selname[32];
 
 /* the cursor: a section, and where in it */
-enum { S_DISPLAYS, S_BRIGHTNESS, S_TEXT, S_SCALE, S_RESOLUTION, S_REFRESH, S_MIRROR, S_LAYOUT, S_COUNT };
+enum { S_DISPLAYS, S_BRIGHTNESS, S_NIGHT, S_TEXT, S_SCALE, S_RESOLUTION, S_REFRESH, S_MIRROR, S_LAYOUT, S_COUNT };
 static int cursoron, section = -1, selected;
 
 /* changes under way */
@@ -84,6 +84,8 @@ static int npending;
 static int textpreview = -1;        /* the text size's stop asked for */
 static int brightwant = -1;         /* a brightness waiting to be set */
 static guint brightid;
+static int nightwant = -1;          /* 0 or 1 until the night light is so */
+static guint nightid;
 
 /* dragging */
 enum { D_NONE, D_BRIGHT, D_TEXT, D_MAP };
@@ -96,7 +98,7 @@ static int rotidx;
 static double rotx, roty;
 
 /* what can be pointed at */
-enum { H_PICK, H_BRIGHT, H_TEXT, H_SCALE, H_RES, H_REFRESH, H_MIRROR, H_MAPRECT, H_MAP, H_ROT, H_MENU };
+enum { H_PICK, H_BRIGHT, H_NIGHT, H_TEXT, H_SCALE, H_RES, H_REFRESH, H_MIRROR, H_MAPRECT, H_MAP, H_ROT, H_MENU };
 typedef struct {
 	DvRect r;
 	int kind, index;
@@ -241,6 +243,7 @@ counts(int s)
 	switch (s) {
 	case S_DISPLAYS: return segments(seg) > 1 ? segments(seg) : 0;
 	case S_BRIGHTNESS: return d && d->brightness >= 0;
+	case S_NIGHT: return ds.night != NIGHT_NONE;
 	case S_TEXT: return ds.textpx > 0;
 	case S_SCALE: return d ? scales(d, sc) : 0;
 	case S_RESOLUTION: return d && !(ds.onescale && d->scale > 0) ? resolutions(d, sz) : 0;
@@ -256,6 +259,8 @@ visible(int s)
 {
 	return counts(s) > 0;
 }
+
+static void redraw(void);
 
 static int
 isslider(int s)
@@ -340,6 +345,34 @@ setbright(int percent, int ms)
 	if (brightid)
 		g_source_remove(brightid);
 	brightid = g_timeout_add(ms, brightnow, NULL);
+}
+
+static int
+nighton(void)
+{
+	return nightwant >= 0 ? nightwant : ds.night > NIGHT_OFF;
+}
+
+static gboolean
+nightover(gpointer data)
+{
+	nightid = 0;
+	nightwant = -1;
+	redraw();
+	return G_SOURCE_REMOVE;
+}
+
+/* the switch moves at once, and back if the night light doesn't follow */
+static void
+switchnight(int on)
+{
+	if (on == nighton())
+		return;
+	nightwant = on;
+	if (nightid)
+		g_source_remove(nightid);
+	nightid = g_timeout_add(nightms, nightover, NULL);
+	backend->setnight(on);
 }
 
 static int
@@ -481,6 +514,7 @@ activate(void)
 		if (selected >= 0 && selected < segments(seg))
 			snprintf(selname, sizeof selname, "%s", seg[selected]->name);
 		break;
+	case S_NIGHT: switchnight(!nighton()); break;
 	case S_SCALE: setscale(selected); break;
 	case S_RESOLUTION: setresolution(selected); break;
 	case S_REFRESH: setrefresh(selected); break;
@@ -512,6 +546,9 @@ movecursorh(int delta)
 	case S_BRIGHTNESS:
 		if (current())
 			setbright(current()->brightness + delta * 5, 60);
+		break;
+	case S_NIGHT:
+		switchnight(delta > 0);
 		break;
 	case S_TEXT:
 		settext(textindex() + delta);
@@ -647,6 +684,31 @@ brightness(cairo_t *cr, double y, int draw)
 	snprintf(v, sizeof v, "%d%%", d ? d->brightness : 0);
 	return sliderrow(cr, y, "BRIGHTNESS", v, S_BRIGHTNESS, H_BRIGHT, d ? (d->brightness - 1) / 99.0 : 0, 0,
 	                 &brightrow, draw);
+}
+
+/* The night light: what it's doing, and its switch. The whole row is clicked. */
+static double
+night(cairo_t *cr, double y, int draw)
+{
+	double headh = dv_header(cr, &theme, font, NULL, 0, 0), lh = dv_textheight(cr, font, DV_CAPTION);
+	double sw, sh, h, trackh = round(DV_CAPTION * 1.2);
+	int on = nighton();
+	const char *state = !on ? "Off" : ds.night == NIGHT_WARM ? "Warm now"
+	                  : ds.night == NIGHT_DAY ? "On, warms at sunset" : "On";
+
+	dv_switchsize(trackh, 3, &sw, &sh);
+	h = fmax(fmax(headh, lh), sh) + DV_GAP;
+	if (draw) {
+		DvRect r = { ox - 8, y, cw + 10, h }; /* 8 past the title and the switch */
+
+		dv_surface(cr, r, theme.fg, dv_in(r, px, py) || hascursor(S_NIGHT, 0) ? DV_HOT : 0);
+		dv_header(cr, &theme, font, "NIGHT LIGHT", ox, y + (h - headh) / 2);
+		dv_darker(cr, theme.fg, 1.4, 1);
+		dv_label(cr, font, state, DV_CAPTION, PANGO_WEIGHT_BOLD, ox + cw - 6 - sw - 6, y + (h - lh) / 2, 0, DV_RIGHT);
+		dv_switch(cr, &theme, ox + cw - 6 - sw + 3, y + (h - sh) / 2, trackh, 3, on, 0);
+		addhit(r, H_NIGHT, 0, NULL);
+	}
+	return h;
 }
 
 static double
@@ -885,6 +947,10 @@ layout(cairo_t *cr, int draw)
 		SEP();
 		NEXT(brightness(cr, y, draw));
 	}
+	if (visible(S_NIGHT)) {
+		SEP();
+		NEXT(night(cr, y, draw));
+	}
 	if (visible(S_TEXT)) {
 		SEP();
 		NEXT(textsize(cr, y, draw));
@@ -1042,6 +1108,11 @@ redraw(void)
 void
 dschanged(void)
 {
+	if (nightwant >= 0 && nightwant == (ds.night > NIGHT_OFF)) {
+		nightwant = -1;
+		g_source_remove(nightid);
+		nightid = 0;
+	}
 	clampcursor();
 	redraw();
 }
@@ -1213,6 +1284,7 @@ motion(double x, double y)
 		switch (hits[i].kind) {
 		case H_PICK: pointat(S_DISPLAYS, hits[i].index); break;
 		case H_BRIGHT: pointat(S_BRIGHTNESS, -1); break;
+		case H_NIGHT: pointat(S_NIGHT, 0); break;
 		case H_TEXT: pointat(S_TEXT, -1); break;
 		case H_SCALE: pointat(S_SCALE, hits[i].index); break;
 		case H_RES: pointat(S_RESOLUTION, hits[i].index); break;
@@ -1280,6 +1352,7 @@ press(int x, int y, int button)
 			dragtext = dv_sliderat(textrow, x) * (LENGTH(textstops) - 1);
 		}
 		break;
+	case H_NIGHT: if (button == Button1) switchnight(!nighton()); break;
 	case H_SCALE: if (button == Button1) setscale(hits[i].index); break;
 	case H_RES: if (button == Button1) setresolution(hits[i].index); break;
 	case H_REFRESH: if (button == Button1) setrefresh(hits[i].index); break;
@@ -1445,8 +1518,11 @@ list(void)
 			printf("\n");
 		}
 	}
+	if (ds.night != NIGHT_NONE)
+		printf("%snight light %s\n", ds.n ? "\n" : "", ds.night == NIGHT_OFF ? "off"
+		       : ds.night == NIGHT_WARM ? "on, warming the screen" : "on");
 	if (ds.textpx > 0)
-		printf("%stext size %dpx\n", ds.n ? "\n" : "", ds.textpx);
+		printf("%stext size %dpx\n", ds.n && ds.night == NIGHT_NONE ? "\n" : "", ds.textpx);
 	return 0;
 }
 
@@ -1573,6 +1649,8 @@ main(int argc, char *argv[])
 		dv_themeload(&theme);
 		if (!backend->start(wl))
 			fputs("sxn-display: the compositor doesn't let displays be set\n", stderr);
+		if (backend != &demo)
+			nightstart();
 		if (listing)
 			return list();
 		anchorset = xarg >= 0 || barx;
@@ -1597,6 +1675,8 @@ main(int argc, char *argv[])
 	dv_themeload(&theme);
 	if (!backend->start(dpy))
 		fputs("sxn-display: no RandR on this display\n", stderr);
+	if (backend != &demo)
+		nightstart();
 	if (listing)
 		return list();
 

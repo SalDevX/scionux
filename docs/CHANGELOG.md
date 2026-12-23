@@ -2,6 +2,11 @@
 
 Decisions and milestones, newest first, with the reason when it isn't obvious. Add an entry when something lands or a direction changes.
 
+## 2026-12-23
+
+- **The night light has a switch in the display panel** (the user: "where is the toggle on and off?", then "would it make more sence to add the toggle inside the monitor panel app?"). A click on the bar's glyph turned it off, and the glyph, shown only while the screen is warmed, went with it, leaving nothing to turn it on again with but the menus. The panel has a row under the brightness, in both sessions, with what it's doing (Warm now; On, warms at sunset; Off) and its switch. The bar's glyph is gone (the user: "now remove the toogle from the panel bar next to the world clock"), and with it `sxn-nightlight warm`, which only the bar asked. The row follows `sxn-nightlight`'s runtime file, so a change from a menu shows there too. `sxn-nightlight` has `on` and `off`, without `toggle`'s notification, and one turned off again while it waited for the last to fade no longer starts.
+  - Checked with gammastep's dummy method and scratch settings, on an Xvfb screen and in a headless dwl: on, off, on and off at once, and a change made outside the open panel.
+
 ## 2026-12-22
 
 - **The site has a terminal chapter** (the user: "our terminal Alacritty starting a tmux session and the nice work we did on the theming too. all out of the box"). Its pictures are `tools/termshots`: Alacritty, tmux and zsh with the ISO's own settings (`SXN_SKEL`), in a sandbox with an invented user and no network, on an Xvfb screen. What it says was tried there: an open window takes a new theme's colours, a session outlives its window, and tmux-resurrect saves and restores. foot, dwl's terminal, doesn't start tmux, and the chapter says so.

@@ -1,7 +1,8 @@
 /* The display panel's demo: a built-in display and, unless SXN_DISPDEMO
  * says otherwise, an outside one, acting out every change a moment later
  * and touching nothing real. SXN_DISPDEMO picks a start: dual (the
- * default), single, mirror, rotated, highrate (the built-in one at 120 Hz).
+ * default), single, mirror, rotated, highrate (the built-in one at 120 Hz),
+ * and SXN_NIGHTDEMO the night light: warm (the default), day, off, none.
  * Under Wayland the built-in one is at its own mode and scale 2, as dwl has
  * it, and there's a scale in place of the text size and mirroring. */
 #include <glib.h>
@@ -55,9 +56,10 @@ start(void *dpy)
 	                              { 1440, 900 }, { 1280, 800 }, { 1920, 1080 }, { 1024, 768 } };
 	static const int lg[][2] = { { 3840, 2160 }, { 2560, 1440 }, { 1920, 1080 }, { 1280, 720 } };
 	static const double mac60[] = { 59.95 }, mac120[] = { 59.95, 120.0 }, lgrates[] = { 60.0, 119.88, 143.97, 50.0 };
-	const char *what = getenv("SXN_DISPDEMO");
+	const char *what = getenv("SXN_DISPDEMO"), *night = getenv("SXN_NIGHTDEMO");
 	Disp *b = &ds.d[0], *e = &ds.d[1];
 
+	night = night ? night : "warm";
 	what = what ? what : "dual";
 	ds.n = 1;
 	*b = (Disp){ .name = "eDP-1", .builtin = 1, .enabled = 1, .primary = 1, .w = 2880, .h = 1800, .rate = 59.95,
@@ -65,6 +67,8 @@ start(void *dpy)
 	modes(b, mac, G_N_ELEMENTS(mac), !strcmp(what, "highrate") ? mac120 : mac60,
 	      !strcmp(what, "highrate") ? 2 : 1);
 	ds.textpx = 12;
+	ds.night = !strcmp(night, "none") ? NIGHT_NONE : !strcmp(night, "off") ? NIGHT_OFF
+	         : !strcmp(night, "day") ? NIGHT_DAY : NIGHT_WARM;
 	if (getenv("WAYLAND_DISPLAY")) {
 		ds.textpx = 0;
 		ds.nomirror = 1;
@@ -206,4 +210,19 @@ setlayout(const Rect *rects, int n)
 	later();
 }
 
-const Backend demo = { start, event, setbrightness, settextsize, setmode, setrotation, setmirror, setlayout, setscale };
+static gboolean
+nightdone(gpointer data)
+{
+	ds.night = GPOINTER_TO_INT(data) ? NIGHT_WARM : NIGHT_OFF;
+	dschanged();
+	return G_SOURCE_REMOVE;
+}
+
+static void
+demonight(int on)
+{
+	g_timeout_add(300, nightdone, GINT_TO_POINTER(on));
+}
+
+const Backend demo = { start, event, setbrightness, settextsize, setmode, setrotation, setmirror, setlayout, setscale,
+                       demonight };

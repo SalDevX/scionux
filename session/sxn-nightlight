@@ -1,18 +1,19 @@
 #!/bin/bash
 # The night light: gammastep warming the screen from sunset to sunrise, as
 # Xfce's redshift does, on X (RandR) and under dwl (wlr-gamma-control). Both
-# sessions start it at login; the toggles (sxn-dwm-toggle, sxn-dwl-toggle, the
-# bar's glyph, the system menu) turn it off and on, and that choice is kept for
-# the next login.
-#   sxn-nightlight start|stop|toggle|state|warm
+# sessions start it at login; the display panel's switch and the toggles
+# (sxn-dwm-toggle, sxn-dwl-toggle, the system menu) turn it off and on, and that
+# choice is kept for the next login.
+#   sxn-nightlight start|stop|on|off|toggle|state
 # start: at login, unless it was turned off. stop: at logout, keeping the
-# choice. state: on while it runs, else off. warm: true while the screen is
-# warmer than by day (night or the twilight between), when the bar shows it.
+# choice. on, off: as toggle, with no notification. state: on while it runs,
+# else off.
 #
 # Its settings are gammastep's config.ini when there is one, else redshift's
 # (Xfce's: the same format), else gammastep's defaults. While it runs, this
 # display's runtime file holds gammastep's pid and the period (day, night or
-# transition), which gammastep prints as it changes; nothing is polled.
+# transition), which gammastep prints as it changes, for the display panel;
+# nothing is polled.
 
 saved="${XDG_STATE_HOME:-$HOME/.local/state}/scionux/nightlight"
 # One a display, so a test's never takes the session's.
@@ -38,6 +39,19 @@ end() {
   kill "$pid"
 }
 
+# Turned on or off by hand, which the next login keeps.
+turnon() {
+  mkdir -p "${saved%/*}"
+  echo on >"$saved"
+  running || setsid -f "$0" daemon </dev/null >/dev/null 2>&1
+}
+
+turnoff() {
+  mkdir -p "${saved%/*}"
+  echo off >"$saved"
+  running && end
+}
+
 # A config file for -c when gammastep has none of its own.
 config() {
   local home=${XDG_CONFIG_HOME:-$HOME/.config} file
@@ -55,6 +69,7 @@ daemon() {
   local conf line period last="" err="" began=$SECONDS stopping=0 status lock from p watcher
   exec {lock}>"$run.lock"
   flock -w 10 "$lock" || exit 0
+  [[ $(cat "$saved" 2>/dev/null) == off ]] && exit 0 # turned off again meanwhile
   conf=$(config)
   exec {from}< <(exec gammastep -m "$method" -v ${conf:+-c "$conf"} 2>&1 >/dev/null)
   pid=$!
@@ -98,13 +113,11 @@ daemon() {
     [[ $period == "$last" ]] && continue
     last=$period
     put "$pid $period"
-    sxn-bar-status refresh
   done
   wait "$pid"
   status=$?
   kill "$watcher" 2>/dev/null
   read -r p _ 2>/dev/null <"$run" && [[ $p == "$pid" ]] && rm -f "$run"
-  sxn-bar-status refresh
   # Turned off, or the display gone at logout, ends it with 0 or long after
   # it started; a failure to start (no gamma, no location) is said.
   if (( status != 0 && !stopping && SECONDS - began < 10 )); then
@@ -120,29 +133,29 @@ case $1 in
   stop)
     running && end
     ;;
+  on)
+    turnon
+    ;;
+  off)
+    turnoff
+    ;;
   toggle)
-    mkdir -p "${saved%/*}"
     if running; then
-      echo off >"$saved"
-      end
+      turnoff
       notify-send "Nightlight off"
     else
-      echo on >"$saved"
-      setsid -f "$0" daemon </dev/null >/dev/null 2>&1
+      turnon
       notify-send "Nightlight on" "The screen warms from sunset to sunrise"
     fi
     ;;
   state)
     running && echo on || echo off
     ;;
-  warm)
-    running && [[ $period == night || $period == transition ]]
-    ;;
   daemon)
     daemon
     ;;
   *)
-    echo "usage: sxn-nightlight start|stop|toggle|state|warm" >&2
+    echo "usage: sxn-nightlight start|stop|on|off|toggle|state" >&2
     exit 2
     ;;
 esac

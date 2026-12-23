@@ -25,7 +25,7 @@ battery), in the order of their names. A plugin is a folder:
 
 The name is lowercase letters, digits, `.`, `_` and `-`, and can't be one of the
 bar's own (`menu`, `clock`, `agents`, `bluetooth`, `audio`, `network`, `battery`,
-`nightlight`, `silence`, `awake`). At most eight plugins show. Both files are
+`silence`, `awake`). At most eight plugins show. Both files are
 executables in any language; bash with `[[ ]]` and two-space indents, as Scionux's
 own scripts are, unless the job needs more.
 

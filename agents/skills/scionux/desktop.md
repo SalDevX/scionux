@@ -105,9 +105,9 @@ start.
 sunrise, as Xfce's redshift. Its settings (place, day and night temperatures,
 fade) are gammastep's `~/.config/gammastep/config.ini` if there is one, else
 redshift's `~/.config/redshift.conf`; a change there applies once it is turned
-off and on (`sxn-nightlight toggle`, twice). `sxn-nightlight toggle` keeps the
-choice for the next login (`~/.local/state/scionux/nightlight`); the bar shows
-its glyph while the screen is warmer than by day (`sxn-nightlight warm`).
+off and on (`sxn-nightlight off`, then `on`). The display panel has its switch;
+that, `on`, `off` and `toggle` (which also notifies) keep the choice for the
+next login (`~/.local/state/scionux/nightlight`).
 
 ## Mission Control
 

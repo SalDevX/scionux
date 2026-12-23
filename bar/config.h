@@ -55,7 +55,7 @@ static const char *clockaltformat = "%-d %B W%V %Y";
  * just before the clock and show only while on (the world clock always is,
  * right beside it); right ones go after the tray. Clicks on them, and on
  * the menu button and clock, run sxn-bar-action <module> <button>. */
-static const char *centermodules[] = { "nightlight", "silence", "awake", "elsewhen" };
+static const char *centermodules[] = { "silence", "awake", "elsewhen" };
 static const char *rightmodules[]  = { "agents", "bluetooth", "audio", "network", "display", "battery" };
 
 /* What's playing (from sxn-media's daemon):

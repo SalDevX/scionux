@@ -6,7 +6,7 @@ CFLAGS  += -std=c99 -D_DEFAULT_SOURCE -D_GNU_SOURCE -Wall -Wextra -Wno-unused-pa
 LDLIBS  = $(shell pkg-config --libs $(PKGS)) -lm
 include ../lib/lib.mk
 
-SRC = sxn-display.c model.c backlight.c xrr.c wlr.c demo.c wallpaper.c
+SRC = sxn-display.c model.c backlight.c xrr.c wlr.c demo.c wallpaper.c night.c
 
 sxn-display: $(SRC) disp.h config.h $(SXN)
 	$(CC) $(CFLAGS) -o $@ $(SRC) $(LDLIBS)

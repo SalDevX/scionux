@@ -1,5 +1,5 @@
 /* What the display panel draws: the displays connected, the built-in one's
- * backlight, the text size and the session's scale on X, or each display's
+ * backlight, the night light, the text size and the session's scale on X, or each display's
  * scale under Wayland. A
  * backend fills it (xrr.c from XRandR on the real X server, wlr.c from the
  * Wayland compositor, demo.c invented) and calls dschanged() when it
@@ -30,6 +30,10 @@ typedef struct {
 	int nmodes;
 } Disp;
 
+/* the night light: no gammastep to run it; off; on, the period not known yet;
+ * on, by day; on and warming the screen */
+enum { NIGHT_NONE, NIGHT_OFF, NIGHT_ON, NIGHT_DAY, NIGHT_WARM };
+
 typedef struct {
 	Disp d[MAXDISP];
 	int n;
@@ -39,6 +43,7 @@ typedef struct {
 	int onescale;       /* X: one scale for the whole screen, whose places are
 	                       in pixels; a display with one runs at its own
 	                       resolution */
+	int night;          /* NIGHT_* */
 } Displays;
 
 /* A display's place and size on the screen, as the layout arranges it. */
@@ -57,6 +62,7 @@ typedef struct {
 	void (*setmirror)(int on);
 	void (*setlayout)(const Rect *rects, int n);
 	void (*setscale)(const char *name, double scale);
+	void (*setnight)(int on);
 } Backend;
 
 extern Displays ds;
@@ -69,6 +75,10 @@ int keepdisplays(void *wl);
 
 /* wallpaper.c: the wallpaper at each display's size, for dwl (--wallpaper) */
 int wallpapers(const char *file);
+
+/* night.c: the night light, for both real backends */
+void nightstart(void);
+void setnight(int on);
 
 /* backlight.c */
 int readint(const char *path);

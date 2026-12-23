@@ -4,7 +4,7 @@
  * more once they have windows. The one in view shows the layout's glyph;
  * empty ones are dimmed, urgent ones take the accent colour. Clicking one
  * goes there, clicking the one in view changes the layout, and scrolling
- * steps through them. Middle: the toggles that are on (nightlight, silenced
+ * steps through them. Middle: the toggles that are on (silenced
  * notifications, staying awake), then the clock; its right button shows the
  * date, and after it the plugins that asked for the middle. Right: the tray,
  * behind a chevron until the pointer comes to it, then Bluetooth, audio,

@@ -636,4 +636,4 @@ setlayout(const Rect *rects, int n)
 
 const Backend wlr = { .start = start, .event = event, .setbrightness = setbrightness, .settextsize = settextsize,
 	.setmode = setmode, .setrotation = setrotation, .setmirror = setmirror, .setlayout = setlayout,
-	.setscale = setscale };
+	.setscale = setscale, .setnight = setnight };
