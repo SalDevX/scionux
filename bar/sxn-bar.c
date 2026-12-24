@@ -662,8 +662,10 @@ makefrost(void)
 			sigma < 2 ? 1 : 2);
 	cairo_surface_mark_dirty(small);
 
-	frost = wl ? dv_scaledimage(CAIRO_FORMAT_RGB24, sw, barheight, dv_wscale(wsurf))
-	           : cairo_surface_create_similar(surface, CAIRO_CONTENT_COLOR, sw, barheight);
+	/* a unit more each way: cairo drops a part of a pixel, and at a scale of
+	 * 1.5 that left the bar's last row without it, a dark line */
+	frost = wl ? dv_scaledimage(CAIRO_FORMAT_RGB24, sw + 1, barheight + 1, dv_wscale(wsurf))
+	           : cairo_surface_create_similar(surface, CAIRO_CONTENT_COLOR, sw + 1, barheight + 1);
 	few = cairo_image_surface_create(CAIRO_FORMAT_RGB24, (sw + 3) / 4, MAX(1, barheight / 4));
 	for (i = 0; i < 2; i++) {   /* the bar's, and a few pixels of it to read */
 		cr = cairo_create(i ? few : frost);
