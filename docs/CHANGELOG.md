@@ -4,6 +4,9 @@ Decisions and milestones, newest first, with the reason when it isn't obvious. A
 
 ## 2026-12-24
 
+- **No console text at shutdown** (the user: "I get terminal txt still happening before the machine shutdown"), in the ISO's profile and on this machine. Plymouth puts a frame on the screen only when a picture has changed, so the theme's dark background alone never covered the console: `cover.png` moves by a pixel. systemd ended the splash before the power was off: `SurviveFinalKillSignal=yes` for Plymouth's poweroff, reboot and halt units. And the boot's last messages waited on tty1 under the desktop: SDDM's unit clears it as it stops.
+  - Checked in the test VM, filmed from the login screen to the end with text put on tty1: off and restart go black for up to half a second, then the cover; without the fix the text stays until the power is off. Not yet in an ISO.
+
 - **`Super + Shift + T` copies the text in a region** (the user: "add a [...] dedicated hot keys for copy text from region"), in both sessions: its other key, Print, isn't on a MacBook. `Super + Ctrl + T` stays the theme picker's.
 
 - **The capture menu no longer stays in the picture** (the user: "when I pick copy from region the Super+Ctrl+C window stuck"). `sxn-shot` holds the screen still while the box is drawn, and took it before picom had drawn it without the menu: the menu was in the box, the screenshot and the text read. It now waits 200 ms when a compositor runs; picom doesn't say when it has drawn.
