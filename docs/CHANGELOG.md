@@ -4,6 +4,9 @@ Decisions and milestones, newest first, with the reason when it isn't obvious. A
 
 ## 2026-12-24
 
+- **The smoother boot splash is in the ISO's profile too** (the user's ask; it was for this machine alone at first). On a Retina screen it drew more than a core can while the machine starts: the burst is smaller and changes every other refresh, the light behind the mark brightens in fewer steps, the bar is drawn only when it moves, and the session package writes the opening's frames lightly compressed (3.3 ms to unpack one at 2x, 7.4 before; the same pixels, 2 MB more).
+  - Checked in the test VM at 1x: restart, opening, power-off. Not yet in an ISO.
+
 - **No console text at shutdown** (the user: "I get terminal txt still happening before the machine shutdown"), in the ISO's profile and on this machine. Plymouth puts a frame on the screen only when a picture has changed, so the theme's dark background alone never covered the console: `cover.png` moves by a pixel. systemd ended the splash before the power was off: `SurviveFinalKillSignal=yes` for Plymouth's poweroff, reboot and halt units. And the boot's last messages waited on tty1 under the desktop: SDDM's unit clears it as it stops.
   - Checked in the test VM, filmed from the login screen to the end with text put on tty1: off and restart go black for up to half a second, then the cover; without the fix the text stays until the power is off. Not yet in an ISO.
 
