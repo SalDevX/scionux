@@ -5,6 +5,7 @@
 #include <poll.h>
 #include <time.h>
 #include <X11/XF86keysym.h>
+#include <X11/XKBlib.h>
 
 /* appearance */
 /* Sizes in px, as they are at scale 1 and text size 12: setsizes() makes them
@@ -1135,6 +1136,9 @@ scalechanged(void)
 }
 
 static void runkey(Atom a);   /* below the keys */
+static void keydown(XEvent *e);
+static void keyup(XEvent *e);
+static void sendkeys(const Arg *arg);
 
 static void
 themepropertynotify(XEvent *e)
@@ -2626,6 +2630,8 @@ setuphooks(void)
 	loadtheme();
 	titlestate(0);
 	handler[PropertyNotify] = themepropertynotify;
+	handler[KeyPress] = keydown;
+	handler[KeyRelease] = keyup;
 	handler[MapRequest] = consolemaprequest;
 	handler[ConfigureRequest] = overviewconfigurerequest;
 	handler[ClientMessage] = dockclientmessage;
@@ -4429,11 +4435,12 @@ static const Key keys[] = {
 	{ ALT,                       XK_space,                 spawn,            SHCMD("sxn-dictate toggle") },
 	{ 0,                         XF86XK_Calculator,        spawn,            {.v = calccmd} },
 
-	/* Universal clipboard on the Command key, and its history */
-	{ MODKEY,                    XK_c,                     spawn,            SHCMD("sxn-dwm-clipboard copy") },
-	{ MODKEY,                    XK_v,                     spawn,            SHCMD("sxn-dwm-clipboard paste") },
-	{ MODKEY,                    XK_x,                     spawn,            SHCMD("sxn-dwm-clipboard cut") },
-	{ MODKEY,                    XK_a,                     spawn,            SHCMD("sxn-dwm-clipboard all") },
+	/* Universal clipboard on the Command key, sent as the key comes up, and
+	 * its history */
+	{ MODKEY,                    XK_c,                     sendkeys,         SHCMD("sxn-dwm-clipboard copy") },
+	{ MODKEY,                    XK_v,                     sendkeys,         SHCMD("sxn-dwm-clipboard paste") },
+	{ MODKEY,                    XK_x,                     sendkeys,         SHCMD("sxn-dwm-clipboard cut") },
+	{ MODKEY,                    XK_a,                     sendkeys,         SHCMD("sxn-dwm-clipboard all") },
 	{ MODKEY|CTRL,               XK_v,                     spawn,            SHCMD("sxn-dwm-clipboard history") },
 
 	/* Panels and system menus */
@@ -4579,6 +4586,77 @@ static const Key keys[] = {
 /* The list of shortcuts (sxn-keys search) asks for one by the root's
  * _SXN_KEY, "<modifiers> <key>", X's modifier mask and the keysym's name: it
  * does what pressing it does. Read once, and deleted. */
+/* Held keys. From a shortcut's press until its key is up again, X gives dwm
+ * every key, those a script sends for an app among them: copy, paste, cut
+ * and select all wait for the release (sendkeys()). And a key held repeats:
+ * what starts a program does it once, or a menu's key held a little long
+ * opened it over and over, each copy failing to take the keyboard. The volume
+ * and brightness keys (XF86's) go on repeating, as do moving and resizing. */
+static unsigned int pressed;         /* the key being handled now, else 0 */
+static unsigned int waitingkey;      /* the one whose release waiting is for */
+static const Arg *waiting;
+
+static void
+sendkeys(const Arg *arg)
+{
+	if (pressed) {
+		waitingkey = pressed;
+		waiting = arg;
+	} else {
+		spawn(arg);   /* picked from the shortcuts' list: no key is down */
+	}
+}
+
+static int
+startsprogram(const XKeyEvent *ev)
+{
+	KeySym sym = XkbKeycodeToKeysym(dpy, ev->keycode, 0, 0);
+	unsigned int i;
+
+	for (i = 0; i < LENGTH(keys); i++)
+		if (keys[i].keysym == sym && CLEANMASK(keys[i].mod) == CLEANMASK(ev->state))
+			return keys[i].func == spawn && (sym & 0xffff0000) != 0x10080000;
+	return 0;
+}
+
+static unsigned int downkey;         /* the last one pressed and not let go */
+static Time downtime;
+
+static void
+keydown(XEvent *e)
+{
+	static int asked;
+	XKeyEvent *ev = &e->xkey;
+	int repeat;
+
+	if (!asked) {   /* a held key then sends presses alone, no releases between */
+		asked = 1;
+		XkbSetDetectableAutoRepeat(dpy, True, NULL);
+	}
+	/* the time too, in case a release went elsewhere */
+	repeat = ev->keycode == downkey && ev->time - downtime < 1000;
+	downkey = ev->keycode;
+	downtime = ev->time;
+	if (repeat && startsprogram(ev))
+		return;
+	pressed = ev->keycode;
+	keypress(e);
+	pressed = 0;
+}
+
+static void
+keyup(XEvent *e)
+{
+	const Arg *arg = waiting;
+
+	if (e->xkey.keycode == downkey)
+		downkey = 0;
+	if (!arg || e->xkey.keycode != waitingkey)
+		return;
+	waiting = NULL;
+	spawn(arg);
+}
+
 static void
 runkey(Atom a)
 {

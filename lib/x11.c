@@ -192,12 +192,25 @@ dv_xmonitor(Display *dpy, int screen, double k, int *mx, int *my, int *mw, int *
 	*mh = dv_pixels(*mh, 1 / k);
 }
 
+static int
+keyheld(Display *dpy)
+{
+	char keys[32];
+	size_t i;
+
+	XQueryKeymap(dpy, keys);
+	for (i = 0; i < sizeof keys && !keys[i]; i++);
+	return i < sizeof keys;
+}
+
 int
 dv_xgrab(Display *dpy, Window win, unsigned int pointermask, Cursor cursor)
 {
 	int i, keyboard = 0, pointer = !pointermask;
 
-	for (i = 0; i < 100 && !(keyboard && pointer); i++) {
+	/* the shortcut that ran this keeps the keyboard until its key is up:
+	 * a second, and up to ten while one is still held */
+	for (i = 0; !(keyboard && pointer) && (i < 100 || (i < 1000 && keyheld(dpy))); i++) {
 		if (!pointer)
 			pointer = XGrabPointer(dpy, win, False, pointermask, GrabModeAsync, GrabModeAsync,
 			                       None, cursor, CurrentTime) == GrabSuccess;

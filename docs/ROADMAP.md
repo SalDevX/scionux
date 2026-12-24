@@ -113,6 +113,28 @@ The real risk is not X11 alone. An agent running as you, unsandboxed, can read e
 
 This gives most of what Wayland's isolation would, without leaving X11.
 
+## Shortcuts still to fix
+
+From the audit of 2026-12-24 (`docs/CHANGELOG.md`), which pressed the shortcuts in both sessions on hidden screens. Take a line out when it's done.
+
+Not working on the test machine:
+
+- [ ] **Dictation (Alt + Space):** the speech model was never downloaded. `sxn-models get whisper-base.en`, then try it with a real microphone.
+- [ ] **Key map (Super + /):** it opens in whatever program PDFs open in, here a vector drawing app. Either set the PDF default to a reader, or have `sxn-keys` pick one itself.
+- [ ] **Super + C inside Claude Code or tmux:** it copies only what the terminal itself has selected, and there the program inside makes the selection. Sending Ctrl + C instead isn't safe: with nothing selected it interrupts what's running.
+- [ ] **Print, Calculator, Pause, Mic mute and Eject:** a MacBook has none of these keys (Eject has no drive either). Recording with a choice of sound, the colour picker and copying text from the screen have no other shortcut, only the capture menu (Super + Ctrl + C): give them one.
+
+To decide:
+
+- [ ] **Doubles:** 12 actions have two shortcuts or more (close window, browser, wallpaper, theme, next and previous window, app grid, screenshot, keyboard light up and down, calculator, play/pause). Keep them, or free some keys.
+- [ ] **Only in dwm:** emoji, the display and power panels, the bar's on/off and the title bars have no shortcut in dwl.
+
+Not tried yet:
+
+- [ ] The new Super + C, V, X and A on the real keyboard, after logging in again.
+- [ ] The AI agent, Ask local AI, and sound, brightness and keyboard light really changing.
+- [ ] The shortcuts' window with two monitors.
+
 ## Later, and only on evidence
 
 - **Wayland.** Moved up to phase 2b on 2026-12-09, at the user's call. Benchmark both sessions on the same hardware as the port goes, as phase 0's baseline does.

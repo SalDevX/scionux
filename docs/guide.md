@@ -102,7 +102,7 @@ If `mission/` isn't built, `session/sxn-dashboard` falls back to an xfdashboard 
 
 ## Finding a shortcut
 
-`Super + K` lists every shortcut of the session you're in. Type what you want to do ("workspace", "record") or some of the keys ("super shift"), and Enter runs the one picked. `Super + /` opens the same keys drawn on a keyboard, as a PDF. The list is written by `tools/hotkeys-pdf` from the window manager's `config.h`: run it after changing a key.
+`Super + K` lists every shortcut of the session you're in. They are in categories down the side: the left and right arrows (or Tab, or a click) go from one to the next, up and down choose a shortcut, and Enter or a click runs it. Or type what you want to do ("workspace", "record") or some of the keys ("super shift"; "cmd" and "option" work too). A set such as workspaces 1 to 9 is one line, which Enter opens. `Ctrl` with `+` and `-`, or the two A buttons at the top, make everything larger or smaller, `Ctrl + 0` puts it back, and the size is kept. Escape clears what you typed, then closes. `Super + /` opens the same keys drawn on a keyboard, as a PDF. The list is written by `tools/hotkeys-pdf` from the window manager's `config.h`: run it after changing a key.
 
 ## Trackpad gestures
 

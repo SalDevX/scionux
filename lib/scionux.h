@@ -682,9 +682,9 @@ void dv_xresize(cairo_surface_t *s, int w, int h);
  * window over all of it leaves no edge. */
 void dv_xmonitor(Display *dpy, int screen, double k, int *x, int *y, int *w, int *h);
 
-/* Grabs the keyboard and pointer for win, retrying for a second: another
- * client may hold them a moment (a menu closing, the key that ran us still
- * down). pointermask 0 leaves the pointer alone. Returns which it got. */
+/* Grabs the keyboard and pointer for win, retrying for a second (ten
+ * while a key is held): another client may hold them a moment (a menu
+ * closing, the key that ran us still down). pointermask 0 leaves the pointer alone. Returns which it got. */
 enum { DV_GRABKEYBOARD = 1, DV_GRABPOINTER = 2 };
 int dv_xgrab(Display *dpy, Window win, unsigned int pointermask, Cursor cursor);
 

@@ -22,7 +22,7 @@ are.
   `dv_slider`, `dv_field`, `dv_tooltip`), X and Wayland windows, the moon.
   Look there before writing a helper; something two programs need goes
   there, not into both.
-- One folder a program: `bar/`, `dock/`, `menu/`, `notify/`, `lock/`,
+- One folder a program: `bar/`, `dock/`, `menu/`, `keys/`, `notify/`, `lock/`,
   `osd/`, `mission/`, `media/`, and the panels `audio/`, `network/`,
   `bluetooth/`, `power/`, `display/`, `calendar/`, `elsewhen/`, `agents/`,
   `colab/`; `shot/` takes screenshots, `clip/` puts a file on X's clipboard.

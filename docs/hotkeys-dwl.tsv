@@ -1,167 +1,167 @@
-App launcher	Super + Space	64 space
-App grid	Super + Alt + Space	72 space
-Mission Control	F3	0 XF86LaunchA
-App grid	F4	0 XF86LaunchB
-System menu	Super + Esc	64 Escape
-Terminal	Super + Return	64 Return
-Browser	Super + Shift + Return	65 Return
-Browser	Super + Shift + B	65 b
-Browser, private	Super + Shift + Alt + B	73 b
-Files	Super + Shift + F	65 f
-Editor	Super + Shift + N	65 n
-Calculator	Super + Shift + Q	65 q
-AI agent	Super + Shift + Ctrl + A	69 a
-Console	Super + `	64 grave
-Send to console	Super + Shift + `	65 grave
-Ask local AI	Super + Ctrl + Alt + A	76 a
-Dictate	Alt + Space	8 space
-Calculator	Calculator	0 XF86Calculator
-Copy	Super + C	64 c
-Paste	Super + V	64 v
-Cut	Super + X	64 x
-Select all	Super + A	64 a
-Clipboard history	Super + Ctrl + V	68 v
-Capture menu	Super + Ctrl + C	68 c
-Toggle menu	Super + Ctrl + O	68 o
-Key map (PDF)	Super + /	64 slash
-Find a shortcut	Super + K	64 k
-World clock	Super + Ctrl + Alt + E	76 e
-Reminder	Super + Ctrl + R	68 r
-Convert a file	Super + Ctrl + period	68 period
-Idle lock on/off	Super + Ctrl + I	68 i
-Wallpaper	Super + Ctrl + Space	68 space
-Theme	Super + Ctrl + T	68 t
-Theme	Super + Shift + Ctrl + Space	69 space
-Wallpaper	Super + Ctrl + W	68 w
-Screenshot	Print	0 Print
-Screenshot	Super + Ctrl + Alt + C	76 c
-Record screen, with audio	Alt + Print	8 Print
-Record screen, no audio	Super + Shift + Ctrl + Alt + C	77 c
-Colour picker	Super + Print	64 Print
-Copy text (OCR)	Super + Ctrl + Print	68 Print
-Act on notification	Super + ,	64 comma
-Dismiss notification	Super + Alt + ,	72 comma
-Dismiss all notifications	Super + Shift + ,	65 comma
-Notification history	Super + Shift + Alt + ,	73 comma
-Notifications by keyboard	Super + Ctrl + ,	68 comma
-Silence notifications	Super + Ctrl + Alt + ,	76 comma
-Close window	Super + W	64 w
-Close window	Super + Q	64 q
-Float or tile window	Super + T	64 t
-Pop out window	Super + O	64 o
-Full screen	Super + F	64 f
-Swap with main window	Super + J	64 j
-Previous window	Super + Left	64 Left
-Previous window	Super + Up	64 Up
-Next window	Super + Right	64 Right
-Next window	Super + Down	64 Down
-Next window	Alt + Tab	8 Tab
-Previous window	Shift + Alt + Tab	9 Tab
-Move window left	Super + Shift + Left	65 Left
-Move window right	Super + Shift + Right	65 Right
-Move window up	Super + Shift + Up	65 Up
-Move window down	Super + Shift + Down	65 Down
-First column	Super + Home	64 Home
-Last column	Super + End	64 End
-Into or out of column, left	Super + [	64 bracketleft
-Into or out of column, right	Super + ]	64 bracketright
-Column width	Super + R	64 r
-Column width back	Super + Alt + R	72 r
-Column fills the screen's width	Super + Alt + F	72 f
-Main area or column narrower	Super + -	64 minus
-Main area or column wider	Super + =	64 equal
-Main area or column narrower, a bit	Super + Alt + -	72 minus
-Main area or column wider, a bit	Super + Alt + =	72 equal
-Fewer main windows	Super + Shift + -	65 minus
-More main windows	Super + Shift + =	65 equal
-Next layout	Super + L	64 l
-Previous layout	Super + Alt + L	72 l
-Gaps on/off	Super + Shift + Delete	65 BackSpace
-Next workspace	Super + Tab	64 Tab
-Previous workspace	Super + Shift + Tab	65 Tab
-Last workspace	Super + Ctrl + Tab	68 Tab
-Show all workspaces	Super + 0	64 0
-Window on all workspaces	Super + Shift + 0	65 0
-Focus the other monitor	Ctrl + Alt + Tab	12 Tab
-Focus the other monitor	Shift + Ctrl + Alt + Tab	13 Tab
-Window to monitor	Super + Shift + Ctrl + Left	69 Left
-Window to monitor	Super + Shift + Ctrl + Right	69 Right
-Volume up	Volume up	0 XF86AudioRaiseVolume
-Volume down	Volume down	0 XF86AudioLowerVolume
-Volume up a bit	Alt + Volume up	8 XF86AudioRaiseVolume
-Volume down a bit	Alt + Volume down	8 XF86AudioLowerVolume
-Mute	Mute	0 XF86AudioMute
-Mic mute	Mic mute	0 XF86AudioMicMute
-Screen brighter	Brightness up	0 XF86MonBrightnessUp
-Screen dimmer	Brightness down	0 XF86MonBrightnessDown
-Screen brightest	Shift + Brightness up	1 XF86MonBrightnessUp
-Screen dimmest	Shift + Brightness down	1 XF86MonBrightnessDown
-Screen brighter a bit	Alt + Brightness up	8 XF86MonBrightnessUp
-Screen dimmer a bit	Alt + Brightness down	8 XF86MonBrightnessDown
-Keyboard light up	Keyboard light up	0 XF86KbdBrightnessUp
-Keyboard light down	Keyboard light down	0 XF86KbdBrightnessDown
-Keyboard light up	Ctrl + Brightness up	4 XF86MonBrightnessUp
-Keyboard light down	Ctrl + Brightness down	4 XF86MonBrightnessDown
-Play / pause	Play	0 XF86AudioPlay
-Play / pause	Pause	0 XF86AudioPause
-Next track	Next	0 XF86AudioNext
-Previous track	Previous	0 XF86AudioPrev
-Eject	Eject	0 XF86Eject
-Quit dwl	Ctrl + Alt + Delete	64 Escape
-Workspace 1	Super + 1	64 1
-Move window to workspace 1 and follow	Super + Shift + 1	65 1
-Send window to workspace 1	Super + Shift + Alt + 1	73 1
-Show workspace 1 too	Super + Ctrl + 1	68 1
-Window also on workspace 1	Super + Shift + Ctrl + 1	69 1
-Workspace 2	Super + 2	64 2
-Move window to workspace 2 and follow	Super + Shift + 2	65 2
-Send window to workspace 2	Super + Shift + Alt + 2	73 2
-Show workspace 2 too	Super + Ctrl + 2	68 2
-Window also on workspace 2	Super + Shift + Ctrl + 2	69 2
-Workspace 3	Super + 3	64 3
-Move window to workspace 3 and follow	Super + Shift + 3	65 3
-Send window to workspace 3	Super + Shift + Alt + 3	73 3
-Show workspace 3 too	Super + Ctrl + 3	68 3
-Window also on workspace 3	Super + Shift + Ctrl + 3	69 3
-Workspace 4	Super + 4	64 4
-Move window to workspace 4 and follow	Super + Shift + 4	65 4
-Send window to workspace 4	Super + Shift + Alt + 4	73 4
-Show workspace 4 too	Super + Ctrl + 4	68 4
-Window also on workspace 4	Super + Shift + Ctrl + 4	69 4
-Workspace 5	Super + 5	64 5
-Move window to workspace 5 and follow	Super + Shift + 5	65 5
-Send window to workspace 5	Super + Shift + Alt + 5	73 5
-Show workspace 5 too	Super + Ctrl + 5	68 5
-Window also on workspace 5	Super + Shift + Ctrl + 5	69 5
-Workspace 6	Super + 6	64 6
-Move window to workspace 6 and follow	Super + Shift + 6	65 6
-Send window to workspace 6	Super + Shift + Alt + 6	73 6
-Show workspace 6 too	Super + Ctrl + 6	68 6
-Window also on workspace 6	Super + Shift + Ctrl + 6	69 6
-Workspace 7	Super + 7	64 7
-Move window to workspace 7 and follow	Super + Shift + 7	65 7
-Send window to workspace 7	Super + Shift + Alt + 7	73 7
-Show workspace 7 too	Super + Ctrl + 7	68 7
-Window also on workspace 7	Super + Shift + Ctrl + 7	69 7
-Workspace 8	Super + 8	64 8
-Move window to workspace 8 and follow	Super + Shift + 8	65 8
-Send window to workspace 8	Super + Shift + Alt + 8	73 8
-Show workspace 8 too	Super + Ctrl + 8	68 8
-Window also on workspace 8	Super + Shift + Ctrl + 8	69 8
-Workspace 9	Super + 9	64 9
-Move window to workspace 9 and follow	Super + Shift + 9	65 9
-Send window to workspace 9	Super + Shift + Alt + 9	73 9
-Show workspace 9 too	Super + Ctrl + 9	68 9
-Window also on workspace 9	Super + Shift + Ctrl + 9	69 9
-Text console 1	Ctrl + Alt + F1	12 F1
-Text console 2	Ctrl + Alt + F2	12 F2
-Text console 3	Ctrl + Alt + F3	12 F3
-Text console 4	Ctrl + Alt + F4	12 F4
-Text console 5	Ctrl + Alt + F5	12 F5
-Text console 6	Ctrl + Alt + F6	12 F6
-Text console 7	Ctrl + Alt + F7	12 F7
-Text console 8	Ctrl + Alt + F8	12 F8
-Text console 9	Ctrl + Alt + F9	12 F9
-Text console 10	Ctrl + Alt + F10	12 F10
-Text console 11	Ctrl + Alt + F11	12 F11
-Text console 12	Ctrl + Alt + F12	12 F12
+App launcher	Super + Space	64 space	Apps and tools
+App grid	Super + Alt + Space	72 space	Apps and tools
+App grid	F4	0 XF86LaunchB	Apps and tools
+Terminal	Super + Return	64 Return	Apps and tools
+Browser	Super + Shift + Return	65 Return	Apps and tools
+Browser	Super + Shift + B	65 b	Apps and tools
+Browser, private	Super + Shift + Alt + B	73 b	Apps and tools
+Files	Super + Shift + F	65 f	Apps and tools
+Editor	Super + Shift + N	65 n	Apps and tools
+Calculator	Super + Shift + Q	65 q	Apps and tools
+AI agent	Super + Shift + Ctrl + A	69 a	Apps and tools
+Console	Super + `	64 grave	Apps and tools
+Send to console	Super + Shift + `	65 grave	Apps and tools
+Ask local AI	Super + Ctrl + Alt + A	76 a	Apps and tools
+Dictate	Alt + Space	8 space	Apps and tools
+Calculator	Calculator	0 XF86Calculator	Apps and tools
+World clock	Super + Ctrl + Alt + E	76 e	Apps and tools
+Reminder	Super + Ctrl + R	68 r	Apps and tools
+Convert a file	Super + Ctrl + .	68 period	Apps and tools
+Mission Control	F3	0 XF86LaunchA	Windows
+Close window	Super + W	64 w	Windows
+Close window	Super + Q	64 q	Windows
+Float or tile window	Super + T	64 t	Windows
+Pop out window	Super + O	64 o	Windows
+Full screen	Super + F	64 f	Windows
+Swap with main window	Super + J	64 j	Windows
+Previous window	Super + Left	64 Left	Windows
+Previous window	Super + Up	64 Up	Windows
+Next window	Super + Right	64 Right	Windows
+Next window	Super + Down	64 Down	Windows
+Next window	Alt + Tab	8 Tab	Windows
+Previous window	Shift + Alt + Tab	9 Tab	Windows
+Move window left	Super + Shift + Left	65 Left	Windows
+Move window right	Super + Shift + Right	65 Right	Windows
+Move window up	Super + Shift + Up	65 Up	Windows
+Move window down	Super + Shift + Down	65 Down	Windows
+Go to the next monitor	Ctrl + Alt + Tab	12 Tab	Windows
+Go to the previous monitor	Shift + Ctrl + Alt + Tab	13 Tab	Windows
+Window to previous monitor	Super + Shift + Ctrl + Left	69 Left	Windows
+Window to next monitor	Super + Shift + Ctrl + Right	69 Right	Windows
+Next workspace	Super + Tab	64 Tab	Workspaces
+Previous workspace	Super + Shift + Tab	65 Tab	Workspaces
+Back to the last workspace	Super + Ctrl + Tab	68 Tab	Workspaces
+Show all workspaces	Super + 0	64 0	Workspaces
+Window on all workspaces	Super + Shift + 0	65 0	Workspaces
+Move window to workspace 1 and follow	Super + Shift + 1	65 1	Workspaces	Move window to workspace 1 – 9 and follow	Super + Shift + 1 – 9
+Move window to workspace 2 and follow	Super + Shift + 2	65 2	Workspaces	Move window to workspace 1 – 9 and follow	Super + Shift + 1 – 9
+Move window to workspace 3 and follow	Super + Shift + 3	65 3	Workspaces	Move window to workspace 1 – 9 and follow	Super + Shift + 1 – 9
+Move window to workspace 4 and follow	Super + Shift + 4	65 4	Workspaces	Move window to workspace 1 – 9 and follow	Super + Shift + 1 – 9
+Move window to workspace 5 and follow	Super + Shift + 5	65 5	Workspaces	Move window to workspace 1 – 9 and follow	Super + Shift + 1 – 9
+Move window to workspace 6 and follow	Super + Shift + 6	65 6	Workspaces	Move window to workspace 1 – 9 and follow	Super + Shift + 1 – 9
+Move window to workspace 7 and follow	Super + Shift + 7	65 7	Workspaces	Move window to workspace 1 – 9 and follow	Super + Shift + 1 – 9
+Move window to workspace 8 and follow	Super + Shift + 8	65 8	Workspaces	Move window to workspace 1 – 9 and follow	Super + Shift + 1 – 9
+Move window to workspace 9 and follow	Super + Shift + 9	65 9	Workspaces	Move window to workspace 1 – 9 and follow	Super + Shift + 1 – 9
+Send window to workspace 1	Super + Shift + Alt + 1	73 1	Workspaces	Send window to workspace 1 – 9	Super + Shift + Alt + 1 – 9
+Send window to workspace 2	Super + Shift + Alt + 2	73 2	Workspaces	Send window to workspace 1 – 9	Super + Shift + Alt + 1 – 9
+Send window to workspace 3	Super + Shift + Alt + 3	73 3	Workspaces	Send window to workspace 1 – 9	Super + Shift + Alt + 1 – 9
+Send window to workspace 4	Super + Shift + Alt + 4	73 4	Workspaces	Send window to workspace 1 – 9	Super + Shift + Alt + 1 – 9
+Send window to workspace 5	Super + Shift + Alt + 5	73 5	Workspaces	Send window to workspace 1 – 9	Super + Shift + Alt + 1 – 9
+Send window to workspace 6	Super + Shift + Alt + 6	73 6	Workspaces	Send window to workspace 1 – 9	Super + Shift + Alt + 1 – 9
+Send window to workspace 7	Super + Shift + Alt + 7	73 7	Workspaces	Send window to workspace 1 – 9	Super + Shift + Alt + 1 – 9
+Send window to workspace 8	Super + Shift + Alt + 8	73 8	Workspaces	Send window to workspace 1 – 9	Super + Shift + Alt + 1 – 9
+Send window to workspace 9	Super + Shift + Alt + 9	73 9	Workspaces	Send window to workspace 1 – 9	Super + Shift + Alt + 1 – 9
+Show workspace 1 too	Super + Ctrl + 1	68 1	Workspaces	Show workspace 1 – 9 too	Super + Ctrl + 1 – 9
+Show workspace 2 too	Super + Ctrl + 2	68 2	Workspaces	Show workspace 1 – 9 too	Super + Ctrl + 1 – 9
+Show workspace 3 too	Super + Ctrl + 3	68 3	Workspaces	Show workspace 1 – 9 too	Super + Ctrl + 1 – 9
+Show workspace 4 too	Super + Ctrl + 4	68 4	Workspaces	Show workspace 1 – 9 too	Super + Ctrl + 1 – 9
+Show workspace 5 too	Super + Ctrl + 5	68 5	Workspaces	Show workspace 1 – 9 too	Super + Ctrl + 1 – 9
+Show workspace 6 too	Super + Ctrl + 6	68 6	Workspaces	Show workspace 1 – 9 too	Super + Ctrl + 1 – 9
+Show workspace 7 too	Super + Ctrl + 7	68 7	Workspaces	Show workspace 1 – 9 too	Super + Ctrl + 1 – 9
+Show workspace 8 too	Super + Ctrl + 8	68 8	Workspaces	Show workspace 1 – 9 too	Super + Ctrl + 1 – 9
+Show workspace 9 too	Super + Ctrl + 9	68 9	Workspaces	Show workspace 1 – 9 too	Super + Ctrl + 1 – 9
+Window also on workspace 1	Super + Shift + Ctrl + 1	69 1	Workspaces	Window also on workspace 1 – 9	Super + Shift + Ctrl + 1 – 9
+Window also on workspace 2	Super + Shift + Ctrl + 2	69 2	Workspaces	Window also on workspace 1 – 9	Super + Shift + Ctrl + 1 – 9
+Window also on workspace 3	Super + Shift + Ctrl + 3	69 3	Workspaces	Window also on workspace 1 – 9	Super + Shift + Ctrl + 1 – 9
+Window also on workspace 4	Super + Shift + Ctrl + 4	69 4	Workspaces	Window also on workspace 1 – 9	Super + Shift + Ctrl + 1 – 9
+Window also on workspace 5	Super + Shift + Ctrl + 5	69 5	Workspaces	Window also on workspace 1 – 9	Super + Shift + Ctrl + 1 – 9
+Window also on workspace 6	Super + Shift + Ctrl + 6	69 6	Workspaces	Window also on workspace 1 – 9	Super + Shift + Ctrl + 1 – 9
+Window also on workspace 7	Super + Shift + Ctrl + 7	69 7	Workspaces	Window also on workspace 1 – 9	Super + Shift + Ctrl + 1 – 9
+Window also on workspace 8	Super + Shift + Ctrl + 8	69 8	Workspaces	Window also on workspace 1 – 9	Super + Shift + Ctrl + 1 – 9
+Window also on workspace 9	Super + Shift + Ctrl + 9	69 9	Workspaces	Window also on workspace 1 – 9	Super + Shift + Ctrl + 1 – 9
+Workspace 1	Super + 1	64 1	Workspaces	Workspace 1 – 9	Super + 1 – 9
+Workspace 2	Super + 2	64 2	Workspaces	Workspace 1 – 9	Super + 1 – 9
+Workspace 3	Super + 3	64 3	Workspaces	Workspace 1 – 9	Super + 1 – 9
+Workspace 4	Super + 4	64 4	Workspaces	Workspace 1 – 9	Super + 1 – 9
+Workspace 5	Super + 5	64 5	Workspaces	Workspace 1 – 9	Super + 1 – 9
+Workspace 6	Super + 6	64 6	Workspaces	Workspace 1 – 9	Super + 1 – 9
+Workspace 7	Super + 7	64 7	Workspaces	Workspace 1 – 9	Super + 1 – 9
+Workspace 8	Super + 8	64 8	Workspaces	Workspace 1 – 9	Super + 1 – 9
+Workspace 9	Super + 9	64 9	Workspaces	Workspace 1 – 9	Super + 1 – 9
+First column (scrolling)	Super + Home	64 Home	Layout
+Last column (scrolling)	Super + End	64 End	Layout
+Into or out of column, left (scrolling)	Super + [	64 bracketleft	Layout
+Into or out of column, right (scrolling)	Super + ]	64 bracketright	Layout
+Column width (scrolling)	Super + R	64 r	Layout
+Column width back (scrolling)	Super + Alt + R	72 r	Layout
+Column fills the screen (scrolling)	Super + Alt + F	72 f	Layout
+Main area or column narrower	Super + -	64 minus	Layout
+Main area or column wider	Super + =	64 equal	Layout
+Main area or column narrower, a bit	Super + Alt + -	72 minus	Layout
+Main area or column wider, a bit	Super + Alt + =	72 equal	Layout
+Fewer main windows (tile layout)	Super + Shift + -	65 minus	Layout
+More main windows (tile layout)	Super + Shift + =	65 equal	Layout
+Next layout	Super + L	64 l	Layout
+Previous layout	Super + Alt + L	72 l	Layout
+Gaps on/off	Super + Shift + Delete	65 BackSpace	Layout
+Capture menu	Super + Ctrl + C	68 c	Capture
+Screenshot	Print	0 Print	Capture
+Screenshot	Super + Ctrl + Alt + C	76 c	Capture
+Record the screen, asking about sound	Alt + Print	8 Print	Capture
+Record the screen without sound	Super + Shift + Ctrl + Alt + C	77 c	Capture
+Colour picker	Super + Print	64 Print	Capture
+Copy text (OCR)	Super + Ctrl + Print	68 Print	Capture
+Copy	Super + C	64 c	Copy and paste
+Paste	Super + V	64 v	Copy and paste
+Cut	Super + X	64 x	Copy and paste
+Select all	Super + A	64 a	Copy and paste
+Clipboard history	Super + Ctrl + V	68 v	Copy and paste
+Volume up	F12	0 XF86AudioRaiseVolume	Sound and screen
+Volume down	F11	0 XF86AudioLowerVolume	Sound and screen
+Volume up a bit	Alt + F12	8 XF86AudioRaiseVolume	Sound and screen
+Volume down a bit	Alt + F11	8 XF86AudioLowerVolume	Sound and screen
+Mute	F10	0 XF86AudioMute	Sound and screen
+Mic mute	Mic mute	0 XF86AudioMicMute	Sound and screen
+Screen brighter	F2	0 XF86MonBrightnessUp	Sound and screen
+Screen dimmer	F1	0 XF86MonBrightnessDown	Sound and screen
+Screen brightest	Shift + F2	1 XF86MonBrightnessUp	Sound and screen
+Screen dimmest	Shift + F1	1 XF86MonBrightnessDown	Sound and screen
+Screen brighter a bit	Alt + F2	8 XF86MonBrightnessUp	Sound and screen
+Screen dimmer a bit	Alt + F1	8 XF86MonBrightnessDown	Sound and screen
+Keyboard light up	F6	0 XF86KbdBrightnessUp	Sound and screen
+Keyboard light down	F5	0 XF86KbdBrightnessDown	Sound and screen
+Keyboard light up	Ctrl + F2	4 XF86MonBrightnessUp	Sound and screen
+Keyboard light down	Ctrl + F1	4 XF86MonBrightnessDown	Sound and screen
+Play / pause	F8	0 XF86AudioPlay	Sound and screen
+Play / pause	Pause	0 XF86AudioPause	Sound and screen
+Next track	F9	0 XF86AudioNext	Sound and screen
+Previous track	F7	0 XF86AudioPrev	Sound and screen
+Eject	Eject	0 XF86Eject	Sound and screen
+Act on notification	Super + ,	64 comma	Notifications
+Dismiss notification	Super + Alt + ,	72 comma	Notifications
+Dismiss all notifications	Super + Shift + ,	65 comma	Notifications
+Notification history	Super + Shift + Alt + ,	73 comma	Notifications
+Notifications by keyboard	Super + Ctrl + ,	68 comma	Notifications
+Silence notifications	Super + Ctrl + Alt + ,	76 comma	Notifications
+System menu	Super + Esc	64 Escape	System and look
+Toggle menu	Super + Ctrl + O	68 o	System and look
+Key map (PDF)	Super + /	64 slash	System and look
+Find a shortcut	Super + K	64 k	System and look
+Idle lock on/off	Super + Ctrl + I	68 i	System and look
+Wallpaper	Super + Ctrl + Space	68 space	System and look
+Theme	Super + Ctrl + T	68 t	System and look
+Theme	Super + Shift + Ctrl + Space	69 space	System and look
+Wallpaper	Super + Ctrl + W	68 w	System and look
+Quit dwl	Ctrl + Alt + Delete	64 Escape	System and look
+Text console 1	Ctrl + Alt + F1	12 F1	System and look	Text console 1 – 12	Ctrl + Alt + F1 – F12
+Text console 2	Ctrl + Alt + F2	12 F2	System and look	Text console 1 – 12	Ctrl + Alt + F1 – F12
+Text console 3	Ctrl + Alt + F3	12 F3	System and look	Text console 1 – 12	Ctrl + Alt + F1 – F12
+Text console 4	Ctrl + Alt + F4	12 F4	System and look	Text console 1 – 12	Ctrl + Alt + F1 – F12
+Text console 5	Ctrl + Alt + F5	12 F5	System and look	Text console 1 – 12	Ctrl + Alt + F1 – F12
+Text console 6	Ctrl + Alt + F6	12 F6	System and look	Text console 1 – 12	Ctrl + Alt + F1 – F12
+Text console 7	Ctrl + Alt + F7	12 F7	System and look	Text console 1 – 12	Ctrl + Alt + F1 – F12
+Text console 8	Ctrl + Alt + F8	12 F8	System and look	Text console 1 – 12	Ctrl + Alt + F1 – F12
+Text console 9	Ctrl + Alt + F9	12 F9	System and look	Text console 1 – 12	Ctrl + Alt + F1 – F12
+Text console 10	Ctrl + Alt + F10	12 F10	System and look	Text console 1 – 12	Ctrl + Alt + F1 – F12
+Text console 11	Ctrl + Alt + F11	12 F11	System and look	Text console 1 – 12	Ctrl + Alt + F1 – F12
+Text console 12	Ctrl + Alt + F12	12 F12	System and look	Text console 1 – 12	Ctrl + Alt + F1 – F12

@@ -77,7 +77,8 @@ FUNCTIONS = {
     "setmfact+": "Main area wider", "setmfact-": "Main area narrower",
     "incnmaster+": "More main windows", "incnmaster-": "Fewer main windows",
     "shiftview+": "Next workspace", "shiftview-": "Previous workspace", "view0": "Last workspace",
-    "view~0": "All work- spaces", "tag~0": "Move to all", "focusmon": "Other monitor", "tagmon": "Window to monitor",
+    "view~0": "All work- spaces", "tag~0": "Move to all", "focusmon+": "Next monitor", "focusmon-": "Previous monitor",
+    "tagmon+": "Window to next monitor", "tagmon-": "Window to previous monitor",
     "quit": "Quit " + SESSION, "toggleconsole": "Console", "sendconsole": "Send to console", "popout": "Pop out window",
     "floatortile": "Float / tile", "togglebar": "Bar on/off",
     "toggletitles": "Title bars on/off",
@@ -98,12 +99,14 @@ FUNCTIONS = {
 
 
 def describe(func, arg):
-    if func == "spawn":
+    if func == "sendkeys" and (key := re.search(r"XKB_KEY_(\w)", arg)):
+        return {"c": "Copy", "v": "Paste", "x": "Cut", "a": "Select all"}[key[1]]
+    if func in ("spawn", "sendkeys"):
         for needle, label in COMMANDS:
             if needle in arg:
                 return label
         return "Run: " + arg
-    sign = "+" if re.search(r"=\s*\+", arg) else "-" if re.search(r"=\s*-", arg) else ""
+    sign = "+" if re.search(r"=\s*\+|DIRECTION_RIGHT", arg) else "-" if re.search(r"=\s*-|DIRECTION_LEFT", arg) else ""
     if func in ("view", "viewtag"):
         return FUNCTIONS["view~0" if "~0" in arg else "view0"]
     if func == "tag":
@@ -392,52 +395,89 @@ LONGER = {
     "Key light up": "Keyboard light up", "Key light down": "Keyboard light down",
     "Wider": "Main area or column wider", "Narrower": "Main area or column narrower",
     "All work- spaces": "Show all workspaces", "Move to all": "Window on all workspaces",
-    "Other monitor": "Focus the other monitor", "Act on notice": "Act on notification",
+    "Last workspace": "Back to the last workspace", "Next monitor": "Go to the next monitor", "Previous monitor": "Go to the previous monitor", "Act on notice": "Act on notification",
     "Dismiss all": "Dismiss all notifications", "Dismiss notice": "Dismiss notification",
     "Notice history": "Notification history", "Notices by key": "Notifications by keyboard",
     "Silence notices": "Silence notifications", "Swap with main": "Swap with main window",
-    "Record screen": "Record screen, with audio", "Record, no audio": "Record screen, no audio",
+    "Record screen": "Record the screen, asking about sound", "Record, no audio": "Record the screen without sound",
     "Float / tile": "Float or tile window", "This key map": "Key map (PDF)",
-    "Column fills width": "Column fills the screen's width",
+    # these do nothing in the other layouts, so the list says which
+    "Column fills width": "Column fills the screen (scrolling)",
+    "First column": "First column (scrolling)", "Last column": "Last column (scrolling)",
+    "Into or out of column, left": "Into or out of column, left (scrolling)",
+    "Into or out of column, right": "Into or out of column, right (scrolling)",
+    "Column width": "Column width (scrolling)", "Column width back": "Column width back (scrolling)",
+    "More main windows": "More main windows (tile layout)", "Fewer main windows": "Fewer main windows (tile layout)",
+    "Title bars on/off": "Title bars on/off (floating windows)",
 }
+# Super + K's categories, by the words in the list; the first that matches.
+CATEGORIES = (
+    ("Capture", r"Capture menu|Screenshot|Record the screen|Colour picker|Copy text"),
+    ("Copy and paste", r"Copy|Paste|Cut|Select all|Clipboard history|Emoji"),
+    ("Notifications", r".*[Nn]otification"),
+    ("Sound and screen", r"Volume|Mute|Mic mute|Screen |Keyboard light|Play|Next track|Previous track|Eject|Display panel"),
+    ("Workspaces", r".*[Ww]orkspace"),
+    ("Layout", r".*[Cc]olumn|Main area|Fewer main|More main|Next layout|Previous layout|Gaps"),
+    ("Windows", r".*[Ww]indow|.*monitor|Full screen|Title bars|Mission Control"),
+    ("Apps and tools", r"App |Terminal|Browser|Files|Editor|Calculator|AI agent|Ask local AI|Dictate|Console|"
+                       r"Send to console|World clock|Reminder|Convert"),
+    ("System and look", r"System menu|Toggle menu|Power panel|Wallpaper|Theme|Bar on|Idle lock|Key map|Find a shortcut|"
+                        r"Quit|Text console"),
+)
+CATEGORYORDER = ("Apps and tools", "Windows", "Workspaces", "Layout", "Capture", "Copy and paste", "Sound and screen",
+                 "Notifications", "System and look")
 NUMBERED = (  # the workspace keys, which come after the rest
     (r"Workspace (\d)", r"Workspace \1"), (r"Move to (\d)", r"Move window to workspace \1 and follow"),
     (r"Send to (\d)", r"Send window to workspace \1"), (r"Show (\d) too", r"Show workspace \1 too"),
     (r"Also on (\d)", r"Window also on workspace \1"), (r"Console (\d+)", r"Text console \1"))
-KEYNAMES = {"space": "Space", "Escape": "Esc", "BackSpace": "Delete", "Print": "Print", "grave": "`", "comma": ",",
+# The Mac's media keys by the F number on them, which is what one looks for.
+KEYNAMES = {"period": ".", "space": "Space", "Escape": "Esc", "BackSpace": "Delete", "Print": "Print", "grave": "`", "comma": ",",
             "slash": "/", "minus": "-", "equal": "=", "bracketleft": "[", "bracketright": "]",
-            "XF86AudioRaiseVolume": "Volume up", "XF86AudioLowerVolume": "Volume down", "XF86AudioMute": "Mute",
-            "XF86AudioMicMute": "Mic mute", "XF86MonBrightnessUp": "Brightness up",
-            "XF86MonBrightnessDown": "Brightness down", "XF86KbdBrightnessUp": "Keyboard light up",
-            "XF86KbdBrightnessDown": "Keyboard light down", "XF86AudioPlay": "Play", "XF86AudioPause": "Pause",
-            "XF86AudioNext": "Next", "XF86AudioPrev": "Previous", "XF86LaunchA": "F3", "XF86LaunchB": "F4",
+            "XF86AudioRaiseVolume": "F12", "XF86AudioLowerVolume": "F11", "XF86AudioMute": "F10",
+            "XF86AudioMicMute": "Mic mute", "XF86MonBrightnessUp": "F2",
+            "XF86MonBrightnessDown": "F1", "XF86KbdBrightnessUp": "F6",
+            "XF86KbdBrightnessDown": "F5", "XF86AudioPlay": "F8", "XF86AudioPause": "Pause",
+            "XF86AudioNext": "F9", "XF86AudioPrev": "F7", "XF86LaunchA": "F3", "XF86LaunchB": "F4",
             "XF86Eject": "Eject", "XF86Calculator": "Calculator"}
 MASK = {SUPER: 64, CTRL: 4, ALT: 8, SHIFT: 1}  # X's, and wlroots'
 MODNAME = {SUPER: "Super", SHIFT: "Shift", CTRL: "Ctrl", ALT: "Alt"}
 
 
 def writelist(bindings, path):
-    """A line a binding: what it does, its keys, "<modifier mask> <keysym>"."""
-    first, last = [], []
+    """A line a binding: what it does, its keys, "<modifier mask> <keysym>",
+    its category, and for one of a numbered set (a workspace's keys) the set's
+    name and keys, which the list shows as one until it's opened."""
+    lines = {name: [] for name in CATEGORYORDER}
     for mods, key, label in bindings:
-        if SESSION == "dwm" and label.startswith("Console "):
+        if SESSION == "dwm" and re.fullmatch(r"Console \d+", label):
             continue  # the X server's own, not dwm's to run
-        rows, words = first, LONGER.get(label, label)
+        words, number = LONGER.get(label, label), ""
         if ALT in mods and words.startswith("Main area or column"):
             words += ", a bit"
         for pattern, longer in NUMBERED:
-            if re.fullmatch(pattern, label):
-                rows, words = last, re.sub(pattern, longer, label)
+            m = re.fullmatch(pattern, label)
+            if m:
+                words, number = re.sub(pattern, longer, label), m.group(1)
         name = KEYNAMES.get(key, key.upper() if len(key) == 1 else key)
-        keys = " + ".join([MODNAME[m] for m in (SUPER, SHIFT, CTRL, ALT) if m in mods] + [name])
+        held = [MODNAME[m] for m in (SUPER, SHIFT, CTRL, ALT) if m in mods]
         request = f"{sum(MASK[m] for m in mods)} {key}"
         if label.startswith("Quit "):
             # it ends every program at once: too much for an Enter in a list,
             # which opens the system menu (Super + Escape) instead
             request = f"{MASK[SUPER]} Escape"
-        rows.append(f"{words}\t{keys}\t{request}\n")
+        category = next((c for c, pattern in CATEGORIES if re.match(pattern, words)), None)
+        if not category:
+            category = CATEGORYORDER[-1]
+            print(f"no category: {words} (CATEGORIES)", file=sys.stderr)
+        line = [words, " + ".join(held + [name]), request, category]
+        if number:
+            fkeys = key.startswith("F")
+            line += [re.sub(r"\d+", "1 – 12" if fkeys else "1 – 9", words),
+                     " + ".join(held + ["F1 – F12" if fkeys else "1 – 9"])]
+        lines[category].append((bool(number), line[4] if number else "", int(number or 0), "\t".join(line) + "\n"))
     with open(path, "w") as f:
-        f.writelines(first + last)
+        for name in CATEGORYORDER:
+            f.writelines(line for *_, line in sorted(lines[name], key=lambda x: x[:3]))
 
 
 def main():

@@ -2598,6 +2598,8 @@ moveworkspace(int from, int to)
 
 static void toggleconsole(const Arg *arg);
 
+static int picked;   /* running a shortcut picked from the list: no key is down */
+
 static void
 request(const char *line)
 {
@@ -2626,8 +2628,11 @@ request(const char *line)
 	} else if (!strcmp(line, "console")) {
 		toggleconsole(&a);
 	} else if (sscanf(line, "key %u %63s", &mods, other) == 2) {
-		if ((k = keybinding(mods, xkb_keysym_from_name(other, XKB_KEYSYM_NO_FLAGS))))
+		if ((k = keybinding(mods, xkb_keysym_from_name(other, XKB_KEYSYM_NO_FLAGS)))) {
+			picked = 1;
 			k->func(&k->arg);
+			picked = 0;
+		}
 	} else if (!strcmp(line, "windows")) {
 		writewindows();
 	} else if (!strcmp(line, "captured")) {
@@ -2967,6 +2972,54 @@ static const char *calccmd[]    = { "foot", "qalc", NULL };
 #define SCREEN    "sxn-brightness display "
 #define VOLUME(v) "sxn-volume " v "; sxn-dwl-status refresh"
 
+/* Super + C, V, X and A: the app gets Ctrl and that key (a terminal Ctrl +
+ * Shift, for copy and paste) from dwl itself, on the keyboard in use, then the
+ * modifiers as they really are. Another program's virtual keyboard would do it
+ * while Super and the key are still down. */
+static void
+sendkeys(const Arg *arg)
+{
+	static const char *const terms[] = { "foot", "footclient", "kitty", "Alacritty",
+		"com.mitchellh.ghostty", "org.wezfurlong.wezterm", "xfce4-terminal" };
+	struct wlr_keyboard *kb = wlr_seat_get_keyboard(seat);
+	struct wlr_keyboard_modifiers mods = { .depressed = WLR_MODIFIER_CTRL };
+	Client *c = focustop(selmon);
+	const char *id = c ? client_get_appid(c) : NULL;
+	struct timespec now;
+	xkb_keycode_t code, max;
+	const xkb_keysym_t *syms;
+	uint32_t ms;
+	size_t i;
+	int term;
+
+	if (!kb || !kb->keymap || !id || locked || exclusive_focus)
+		return;
+	term = !strncmp(id, "sxn-", 4);
+	for (i = 0; i < LENGTH(terms); i++)
+		term |= !strcmp(id, terms[i]);
+	if (term && (arg->ui == XKB_KEY_c || arg->ui == XKB_KEY_v))
+		mods.depressed |= WLR_MODIFIER_SHIFT;
+	mods.group = kb->modifiers.group;
+	max = xkb_keymap_max_keycode(kb->keymap);
+	for (code = xkb_keymap_min_keycode(kb->keymap); code <= max; code++)
+		if (xkb_keymap_key_get_syms_by_level(kb->keymap, code, 0, 0, &syms) == 1 && syms[0] == arg->ui)
+			break;
+	if (code > max)
+		return;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	ms = (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000);
+	wlr_seat_keyboard_notify_modifiers(seat, &mods);
+	wlr_seat_keyboard_notify_key(seat, ms, code - 8, WL_KEYBOARD_KEY_STATE_PRESSED);
+	wlr_seat_keyboard_notify_key(seat, ms, code - 8, WL_KEYBOARD_KEY_STATE_RELEASED);
+	wlr_seat_keyboard_notify_modifiers(seat, &kb->modifiers);
+}
+
+/* A held key repeats: what starts a program does so once a press, or Super + K
+ * held a little long opened its list and closed it again, over and over. The
+ * volume and brightness keys (XF86's) go on repeating. In keys[] spawn is this. */
+static void launch(const Arg *arg);
+
+#define spawn launch
 static const Key keys[] = {
 	/* modifier                  key                       function          argument */
 
@@ -2996,10 +3049,10 @@ static const Key keys[] = {
 	{ 0,                         XKB_KEY_XF86Calculator,   spawn,            {.v = calccmd} },
 
 	/* Universal clipboard on the Command key, and its history */
-	{ MODKEY,                    XKB_KEY_c,                spawn,            SHCMD("sxn-dwl-clipboard copy") },
-	{ MODKEY,                    XKB_KEY_v,                spawn,            SHCMD("sxn-dwl-clipboard paste") },
-	{ MODKEY,                    XKB_KEY_x,                spawn,            SHCMD("sxn-dwl-clipboard cut") },
-	{ MODKEY,                    XKB_KEY_a,                spawn,            SHCMD("sxn-dwl-clipboard all") },
+	{ MODKEY,                    XKB_KEY_c,                sendkeys,         {.ui = XKB_KEY_c} },
+	{ MODKEY,                    XKB_KEY_v,                sendkeys,         {.ui = XKB_KEY_v} },
+	{ MODKEY,                    XKB_KEY_x,                sendkeys,         {.ui = XKB_KEY_x} },
+	{ MODKEY,                    XKB_KEY_a,                sendkeys,         {.ui = XKB_KEY_a} },
 	{ MODKEY|CTRL,               XKB_KEY_v,                spawn,            SHCMD("sxn-dwl-clipboard history") },
 
 	/* Panels and system menus */
@@ -3137,6 +3190,27 @@ static const Key keys[] = {
 	CHVT(1), CHVT(2), CHVT(3), CHVT(4), CHVT(5), CHVT(6),
 	CHVT(7), CHVT(8), CHVT(9), CHVT(10), CHVT(11), CHVT(12),
 };
+#undef spawn
+
+static void
+launch(const Arg *arg)
+{
+	int i, fresh = picked;
+
+	for (i = 0; i < (int)LENGTH(keys); i++)
+		if (&keys[i].arg == arg && (keys[i].keysym & 0xffff0000) == 0x10080000)
+			fresh = 1;
+	/* dwl marks a shortcut's key 1 as it goes down and clears it as it
+	 * comes up; 2 is one that has started its program */
+	for (i = 0; i <= KEY_MAX; i++)
+		if (consumed[i] == 1) {
+			consumed[i] = 2;
+			fresh = 1;
+		}
+	if (fresh)
+		spawn(arg);
+}
+
 
 static const Button buttons[] = {
 	{ MODKEY, BTN_LEFT,   movedrag,       {.ui = CurMove} },   /* a floating window; a tiled one to another place */

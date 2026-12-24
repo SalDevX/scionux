@@ -3,8 +3,9 @@
 # drawn from the session's bindings by tools/hotkeys-pdf). Super + / opens it.
 # Super + K lists them instead, to search and run.
 #   sxn-keys [dwm|dwl]    open the map
-#   sxn-keys search       every shortcut in the menu, narrowed by typing what it
-#                         does or its keys; the one picked is run
+#   sxn-keys search       every shortcut by category, in large text
+#                         (keys/sxn-shortcuts), narrowed by typing what it does
+#                         or its keys; the one picked is run
 #   sxn-keys copy         put a copy in Documents, as "Scionux keys.pdf", if
 #                         there's none (the intro does, at the first login);
 #                         prints where it is
@@ -21,16 +22,20 @@ if [[ ${1:-} == copy ]]; then
   printf '%s\n' "$copy"
   exit
 fi
-# A shortcut a line, "<what it does><TAB><keys><TAB><modifiers> <key>", the last
-# what the window manager is asked for: it runs its own binding, as if pressed.
+# What's picked comes back as "<modifiers> <key>", which the window manager is
+# asked for: it runs its own binding, as if pressed.
 if [[ ${1:-} == search ]]; then
   list="$root/docs/hotkeys.tsv"
   [[ -n ${WAYLAND_DISPLAY:-} ]] && list="$root/docs/hotkeys-dwl.tsv"
   [[ -r $list ]] || { echo "sxn-keys: no $list (tools/hotkeys-pdf writes it)" >&2; exit 1; }
-  # sxn-menu takes a leading tab as "no glyph", and prints the label and keys
-  pick=$(awk -F '\t' '{ printf "\t%s\t%s\n", $1, $2 }' "$list" | sxn-menu -p "Shortcuts" --width 460) || exit 0
-  # nothing matched: what was typed isn't a shortcut
-  key=$(pick="$pick" awk -F '\t' '$1 "\t" $2 == ENVIRON["pick"] { print $3; exit }' "$list")
+  if [[ -x $root/keys/sxn-shortcuts ]]; then
+    key=$("$root/keys/sxn-shortcuts" "$list") || exit 0
+  else
+    # not built: the menu. It takes a leading tab as "no glyph", and prints
+    # the label and keys; what matches no line isn't a shortcut
+    pick=$(awk -F '\t' '{ printf "\t%s\t%s\n", $1, $2 }' "$list" | sxn-menu -p "Shortcuts" --width 460) || exit 0
+    key=$(pick="$pick" awk -F '\t' '$1 "\t" $2 == ENVIRON["pick"] { print $3; exit }' "$list")
+  fi
   [[ -n $key ]] || exit 0
   if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
     exec sxn-dwl-request key "$key"

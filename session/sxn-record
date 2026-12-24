@@ -58,7 +58,9 @@ record() {
         ;;
     esac
   else
-    read -r x y w h < <(slop --format '%x %y %w %h') || return
+    # it ends its answer without a newline, which read alone calls a failure
+    region="$(slop --format '%x %y %w %h')" || return
+    read -r x y w h <<<"$region"
     # H.264 wants even sizes.
     w=$((w / 2 * 2)) h=$((h / 2 * 2))
     (( w > 0 && h > 0 )) || return
