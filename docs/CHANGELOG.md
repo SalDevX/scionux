@@ -4,6 +4,11 @@ Decisions and milestones, newest first, with the reason when it isn't obvious. A
 
 ## 2026-12-24
 
+- **`Super + Shift + T` copies the text in a region** (the user: "add a [...] dedicated hot keys for copy text from region"), in both sessions: its other key, Print, isn't on a MacBook. `Super + Ctrl + T` stays the theme picker's.
+
+- **The capture menu no longer stays in the picture** (the user: "when I pick copy from region the Super+Ctrl+C window stuck"). `sxn-shot` holds the screen still while the box is drawn, and took it before picom had drawn it without the menu: the menu was in the box, the screenshot and the text read. It now waits 200 ms when a compositor runs; picom doesn't say when it has drawn.
+  - Checked on a hidden X screen with picom's xrender backend held up by 0, 50 and 100 ms: the old one had the menu in the box at 50 and 100, the new one never. dwl's menu was checked too. Not tried: the glx backend, whose drawing a hidden screen doesn't show.
+
 - **Recording works in dwm** (the user: "the selection works but isnt recording anything"). The box was drawn and then thrown away: slop ends its answer without a newline, which `read` counts as a failure. The recordings listed as checked under "Ten tools" below hadn't gone through the real slop on X.
   - Checked on hidden X screens with the real slop and ffmpeg, by the shortcut itself: its keys let go before, during and after drawing the box; the computer's sound; Escape. Not tried: the microphone.
 

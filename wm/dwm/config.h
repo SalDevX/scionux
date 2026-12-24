@@ -4469,6 +4469,7 @@ static const Key keys[] = {
 	{ MODKEY|SHIFT|CTRL|ALT,     XK_c,                     spawn,            SHCMD("sxn-dwm-capture record-silent") },
 	{ MODKEY,                    XK_Print,                 spawn,            SHCMD("sxn-dwm-capture color") },
 	{ MODKEY|CTRL,               XK_Print,                 spawn,            SHCMD("sxn-dwm-capture text") },
+	{ MODKEY|SHIFT,              XK_t,                     spawn,            SHCMD("sxn-dwm-capture text") }, /* the MacBook has no Print */
 
 	/* Notifications */
 	{ MODKEY,                    XK_comma,                 spawn,            SHCMD("sxn-notify invoke") },     /* its action, or its app */

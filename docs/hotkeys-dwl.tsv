@@ -111,6 +111,7 @@ Record the screen, asking about sound	Alt + Print	8 Print	Capture
 Record the screen without sound	Super + Shift + Ctrl + Alt + C	77 c	Capture
 Colour picker	Super + Print	64 Print	Capture
 Copy text (OCR)	Super + Ctrl + Print	68 Print	Capture
+Copy text (OCR)	Super + Shift + T	65 t	Capture
 Copy	Super + C	64 c	Copy and paste
 Paste	Super + V	64 v	Copy and paste
 Cut	Super + X	64 x	Copy and paste

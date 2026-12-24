@@ -285,6 +285,7 @@ xopen(Host *s, int color)
 	GC gc;
 	cairo_t *cr;
 	Cursor cursor;
+	char owner[32];
 
 	if (!(dpy = XOpenDisplay(NULL))) {
 		fputs("sxn-shot: can't open the display\n", stderr);
@@ -299,6 +300,13 @@ xopen(Host *s, int color)
 	dv_iconscale(k);
 	dv_xmonitor(dpy, screen, 1, &mx, &my, &mw, &mh);
 	area = (Box){ mx, my, mw, mh };
+
+	/* A menu that ran this is gone from the server at once, but on the
+	 * screen only when the compositor has drawn it again, and it doesn't
+	 * say when: without this the menu stayed in the picture held still. */
+	snprintf(owner, sizeof owner, "_NET_WM_CM_S%d", screen);
+	if (XGetSelectionOwner(dpy, XInternAtom(dpy, owner, False)) != None)
+		usleep(repaintms * 1000);
 
 	bright = XCreatePixmap(dpy, root, sw, sh, depth);
 	dim = XCreatePixmap(dpy, root, sw, sh, depth);

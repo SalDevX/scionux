@@ -64,11 +64,13 @@ case ${1:-menu} in
     choice="$(printf '%s\n' "Screenshot region" "Screenshot of a long page" "Screenshot screen" "Screenshot and edit" \
       "Record region" "Stop recording" "Pick a colour" "Copy text from region" \
       | sxn-ui menu "Capture:")"
+    # flameshot takes the screen at once, and the menu is on it until picom
+    # has drawn it again (sxn-shot waits by itself)
     case $choice in
       "Screenshot region") screenshot region ;;
       "Screenshot of a long page") box --long ;;
-      "Screenshot screen") screenshot screen ;;
-      "Screenshot and edit") screenshot edit ;;
+      "Screenshot screen") sleep 0.2; screenshot screen ;;
+      "Screenshot and edit") sleep 0.2; screenshot edit ;;
       "Record region") exec sxn-record ;;
       "Stop recording") exec sxn-record stop ;;
       "Pick a colour") color ;;

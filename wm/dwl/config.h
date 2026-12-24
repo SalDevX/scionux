@@ -3076,6 +3076,7 @@ static const Key keys[] = {
 	{ MODKEY|SHIFT|CTRL|ALT,     XKB_KEY_c,                spawn,            SHCMD("sxn-dwl-capture record-silent") },
 	{ MODKEY,                    XKB_KEY_Print,            spawn,            SHCMD("sxn-dwl-capture color") },
 	{ MODKEY|CTRL,               XKB_KEY_Print,            spawn,            SHCMD("sxn-dwl-capture text") },
+	{ MODKEY|SHIFT,              XKB_KEY_t,                spawn,            SHCMD("sxn-dwl-capture text") }, /* the MacBook has no Print */
 
 	/* Notifications */
 	/* sxn-notify, as dwm's: a layer surface here (notify/). */

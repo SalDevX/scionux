@@ -149,7 +149,7 @@ The dwm session's log is `~/.local/state/scionux/dwm.log`.
 | `Alt + Space` | Dictate: press to start, again to type what you said |
 | `Super + Shift + Ctrl + A` | Open your coding agent, in its sandbox (`sxn-agent pick` chooses it) |
 | ``Super + ` `` | Drop the agent console down, and put it away |
-| `Super + Ctrl + Print` | Copy the text in a screen region (OCR) |
+| `Super + Shift + T` or `Super + Ctrl + Print` | Copy the text in a screen region (OCR) |
 
 The text model serves an OpenAI-compatible API on `http://127.0.0.1:11435/v1`, listening on this machine only. The model is the name from `sxn-models list` and the key is in `~/.config/scionux/models/key`, so any agent that takes a custom OpenAI provider can use it.
 

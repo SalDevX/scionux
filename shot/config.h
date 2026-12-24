@@ -2,6 +2,7 @@
 
 static const char *const font = "JetBrainsMono Nerd Font";  /* the panels' */
 static const double dimness = 0.45;  /* how dark it is outside the box */
+static const int repaintms = 200;   /* for the compositor to draw the screen without the menu that ran this */
 static const int minbox     = 6;     /* a smaller drag is a slip */
 static const int edgew      = 2;     /* the box's outline */
 

@@ -122,7 +122,7 @@ Not working on the test machine:
 - [ ] **Dictation (Alt + Space):** the speech model was never downloaded. `sxn-models get whisper-base.en`, then try it with a real microphone.
 - [ ] **Key map (Super + /):** it opens in whatever program PDFs open in, here a vector drawing app. Either set the PDF default to a reader, or have `sxn-keys` pick one itself.
 - [ ] **Super + C inside Claude Code or tmux:** it copies only what the terminal itself has selected, and there the program inside makes the selection. Sending Ctrl + C instead isn't safe: with nothing selected it interrupts what's running.
-- [ ] **Print, Calculator, Pause, Mic mute and Eject:** a MacBook has none of these keys (Eject has no drive either). Recording with a choice of sound, the colour picker and copying text from the screen have no other shortcut, only the capture menu (Super + Ctrl + C): give them one.
+- [ ] **Print, Calculator, Pause, Mic mute and Eject:** a MacBook has none of these keys (Eject has no drive either). Recording with a choice of sound and the colour picker have no other shortcut, only the capture menu (Super + Ctrl + C): give them one. Copying text has Super + Shift + T.
 
 To decide:
 
