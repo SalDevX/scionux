@@ -50,6 +50,7 @@ Scionux is an Arch distro for Macs. This folder is its suckless session, built a
   - `_SXN_LAYOUT`, the layout's symbol
 
   It writes a property only when its value changes. It hides dwm's own bar and keeps `barheight` (26px) free for ours.
+- `sxn-keys search` (Super + K) lists the shortcuts in the menu, from `docs/hotkeys.tsv` or `hotkeys-dwl.tsv` (`tools/hotkeys-pdf` writes them with the PDFs: run it for both after changing a key), and asks the window manager to run the one picked: `<X's modifier mask> <keysym's name>` in the root's `_SXN_KEY` (a STRING; `runkey()` reads and deletes it; listed in `_NET_SUPPORTED`), or `key <mask> <name>` in dwl's request FIFO. Quit's line asks for the system menu instead.
 - dwm accepts these client messages:
   - `_NET_ACTIVE_WINDOW` with source 2 (taskbar), from the dock: go to the window's tag and focus it
   - `_NET_CURRENT_DESKTOP` to root: view that tag

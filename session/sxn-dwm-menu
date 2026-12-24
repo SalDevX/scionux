@@ -56,7 +56,8 @@ install.webapp|\U0000f268|Web App|sxn-webapp install|
 remove.webapp|\U0000f268|Web App|sxn-webapp remove|
 
 learn.tour|\U000f0645|Tour|sxn-intro tour|
-learn.keybindings|\U0000f11c|Keybindings|sxn-keys|
+learn.keybindings|\U0000f11c|Keybindings|sxn-keys search|
+learn.keymap|\U0000f11c|Key Map|sxn-keys|
 learn.dwm|\U0000f405|dwm|sxn-ui term "" man dwm|
 
 system.lock|\U0000f023|Lock|loginctl lock-session|

@@ -2220,8 +2220,10 @@ setupfilms(void)
  * ext-foreign-toplevel identifier), "reorder <tag> <tag>" (the workspace at
  * the first to the second's place), "windows" (Mission Control's snapshot), "captured" (it has begun
  * capturing windows), "carry <tag>" (the focused window there, and the view
- * with it: the trackpad's four-finger swipe) or "console" (Super + `'s, for
- * the three-finger swipe up), written to the FIFO "request" in
+ * with it: the trackpad's four-finger swipe), "console" (Super + `'s, for
+ * the three-finger swipe up) or "key <modifiers> <key>" (what that shortcut
+ * does, for the list of them, sxn-keys search: X's modifier mask, which is
+ * wlroots' too, and the keysym's name), written to the FIFO "request" in
  * the runtime folder,
  * $XDG_RUNTIME_DIR/sxn-<WAYLAND_DISPLAY>/ (lib/run.c). A FIFO rather than
  * a file so that two clicks close together are both read. The folder's name
@@ -2438,9 +2440,10 @@ static void toggleconsole(const Arg *arg);
 static void
 request(const char *line)
 {
-	unsigned int tag;
+	unsigned int tag, mods;
 	int dir, from, to;
 	char ids[sizeof(requestbuf)], other[64];
+	const Key *k;
 	Client *c, *with;
 	Monitor *m;
 	Arg a;
@@ -2461,6 +2464,9 @@ request(const char *line)
 		view(&a);
 	} else if (!strcmp(line, "console")) {
 		toggleconsole(&a);
+	} else if (sscanf(line, "key %u %63s", &mods, other) == 2) {
+		if ((k = keybinding(mods, xkb_keysym_from_name(other, XKB_KEYSYM_NO_FLAGS))))
+			k->func(&k->arg);
 	} else if (!strcmp(line, "windows")) {
 		writewindows();
 	} else if (!strcmp(line, "captured")) {
@@ -2743,6 +2749,7 @@ static const Key keys[] = {
 	{ MODKEY|CTRL,               XKB_KEY_c,                spawn,            SHCMD("sxn-dwl-capture menu") },
 	{ MODKEY|CTRL,               XKB_KEY_o,                spawn,            SHCMD("sxn-dwl-toggle menu") },
 	{ MODKEY,                    XKB_KEY_slash,            spawn,            SHCMD("sxn-keys dwl") }, /* these keys, as a map */
+	{ MODKEY,                    XKB_KEY_k,                spawn,            SHCMD("sxn-keys search") }, /* and as a list to search, that runs the one picked */
 	{ MODKEY|CTRL,               XKB_KEY_i,                spawn,            SHCMD("sxn-dwl-toggle idle") },
 	{ MODKEY|CTRL,               XKB_KEY_space,            spawn,            SHCMD("sxn-background menu") },
 	{ MODKEY|CTRL,               XKB_KEY_t,                spawn,            SHCMD("sxn-theme menu") },

@@ -39,8 +39,9 @@ runs every entry that matches a key, so a duplicate does both things at once.
   for variants.
 - Workspace keys come from `TAGKEYS(XK_1, 0)` and the rest: Super + number views,
   with Shift it moves the window and follows.
-- `tools/hotkeys-pdf` redraws `docs/hotkeys.pdf`, the printable map of every key;
-  run it after changing keys, and update `docs/guide.md`'s tables if the change
+- `tools/hotkeys-pdf` redraws `docs/hotkeys.pdf`, the printable map of every key,
+  and writes `docs/hotkeys.tsv`, the list Super + K searches (`tools/hotkeys-pdf
+  dwl` for dwl's); run it after changing keys, and update `docs/guide.md`'s tables if the change
   is one they list.
 
 Programs that hold the keyboard while open (the app grid, menus, panels, the

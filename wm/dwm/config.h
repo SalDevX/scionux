@@ -1115,10 +1115,13 @@ scalechanged(void)
 	applysizes(border);
 }
 
+static void runkey(Atom a);   /* below the keys */
+
 static void
 themepropertynotify(XEvent *e)
 {
 	XPropertyEvent *ev = &e->xproperty;
+	static Atom keyatom;
 
 	if (!themeatom)
 		themeatom = XInternAtom(dpy, "_SXN_THEME", False);
@@ -1136,6 +1139,13 @@ themepropertynotify(XEvent *e)
 	}
 	if (ev->window == root && ev->atom == textsizeatom) {
 		textsizechanged();
+		return;
+	}
+	if (!keyatom)
+		keyatom = XInternAtom(dpy, "_SXN_KEY", False);
+	if (ev->window == root && ev->atom == keyatom) {
+		if (ev->state == PropertyNewValue)
+			runkey(keyatom);
 		return;
 	}
 	zoneatoms();
@@ -4001,7 +4011,7 @@ syncewmh(void)
 	Client *c;
 
 	if (!stacking) {
-		Atom supported[10];
+		Atom supported[11];
 
 		wmatoms();
 		stacking = XInternAtom(dpy, "_NET_CLIENT_LIST_STACKING", False);
@@ -4018,6 +4028,7 @@ syncewmh(void)
 		supported[7] = clientgeom;
 		supported[8] = XInternAtom(dpy, "_SXN_MOVE_WORKSPACE", False);   /* Mission Control asks whether it's here */
 		supported[9] = XInternAtom(dpy, "_SXN_SCALE", False);            /* and the display panel */
+		supported[10] = XInternAtom(dpy, "_SXN_KEY", False);             /* and the list of shortcuts */
 		XChangeProperty(dpy, root, netatom[NetSupported], XA_ATOM, 32,
 			PropModeAppend, (unsigned char *)supported, LENGTH(supported));
 		setcardinal(root, desktops, LENGTH(tags));
@@ -4257,6 +4268,7 @@ static const Key keys[] = {
 	{ MODKEY|CTRL,               XK_d,                     spawn,            SHCMD("sxn-panel display") }, /* the display panel */
 	{ MODKEY,                    XK_b,                     spawn,            {.v = batterycmd} },       /* the power panel */
 	{ MODKEY,                    XK_slash,                 spawn,            SHCMD("sxn-keys") },       /* these keys, as a map */
+	{ MODKEY,                    XK_k,                     spawn,            SHCMD("sxn-keys search") }, /* and as a list to search, that runs the one picked */
 	{ MODKEY|CTRL,               XK_i,                     spawn,            SHCMD("sxn-dwm-toggle idle") },
 	{ MODKEY|CTRL,               XK_space,                 spawn,            SHCMD("sxn-background menu") },
 	{ MODKEY|CTRL,               XK_t,                     spawn,            SHCMD("sxn-theme menu") },
@@ -4384,6 +4396,34 @@ static const Key keys[] = {
 	 * Ctrl + Alt + F1-F12 switch consoles; X itself handles those. */
 	{ CTRL|ALT,                  XK_BackSpace,             quit,             {0} },
 };
+
+/* The list of shortcuts (sxn-keys search) asks for one by the root's
+ * _SXN_KEY, "<modifiers> <key>", X's modifier mask and the keysym's name: it
+ * does what pressing it does. Read once, and deleted. */
+static void
+runkey(Atom a)
+{
+	Atom real;
+	int format;
+	unsigned long n = 0, extra;
+	unsigned char *p = NULL;
+	unsigned int mods;
+	char name[64];
+	KeySym sym = NoSymbol;
+	size_t i;
+
+	if (XGetWindowProperty(dpy, root, a, 0L, 32L, True, XA_STRING, &real, &format,
+		&n, &extra, &p) != Success || !p)
+		return;
+	if (real == XA_STRING && format == 8 && sscanf((char *)p, "%u %63s", &mods, name) == 2)
+		sym = XStringToKeysym(name);
+	XFree(p);
+	for (i = 0; sym != NoSymbol && i < LENGTH(keys); i++)
+		if (keys[i].keysym == sym && keys[i].mod == mods && keys[i].func) {
+			keys[i].func(&keys[i].arg);
+			return;
+		}
+}
 
 /*
  * Click on a status-text segment. sxn-dwm-status builds the bar text as

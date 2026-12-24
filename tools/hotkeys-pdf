@@ -1,9 +1,11 @@
 #!/usr/bin/python3 -I
 """Draws a scionux session's hotkeys on a MacBook keyboard, one page per
-modifier plane, from the bindings in its config.h.
+modifier plane, from the bindings in its config.h, and writes them as the list
+that sxn-keys search shows.
 
     tools/hotkeys-pdf [dwm|dwl] [output.pdf]
-        dwm (the default) writes docs/hotkeys.pdf, dwl docs/hotkeys-dwl.pdf
+        dwm (the default) writes docs/hotkeys.pdf, dwl docs/hotkeys-dwl.pdf,
+        and the list beside it, as .tsv
 
 Every binding in config.h lands on some page; any that has no place is
 printed to stderr, so a new binding can't silently go missing.
@@ -48,7 +50,7 @@ COMMANDS = [  # (substring of the argument, label); first match wins
     ("toggle menu", "Toggle menu"), ("toggle idle", "Idle lock on/off"), ("toggle silence", "Silence notices"),
     ("background menu", "Wallpaper"), ("theme menu", "Theme"),
     ("panel display", "Display panel"), ("batterycmd", "Power panel"), ("dashcmd", "Mission Control"),
-    ("sxn-dashboard", "Mission Control"), ("sxn-emoji", "Emoji"), ("sxn-keys", "This key map"),
+    ("sxn-dashboard", "Mission Control"), ("sxn-emoji", "Emoji"), ("sxn-keys search", "Find a shortcut"), ("sxn-keys", "This key map"),
     ("notify invoke", "Act on notice"), ("notify dismiss-all", "Dismiss all"), ("notify dismiss", "Dismiss notice"),
     ("notify history", "Notice history"), ("notify keyboard", "Notices by key"),
     ('VOLUME "+5"', "Volume up"), ('VOLUME("+5")', "Volume up"), ('VOLUME "-5"', "Volume down"), ('VOLUME("-5")', "Volume down"), ('VOLUME "+1"', "Up a bit"), ('VOLUME("+1")', "Up a bit"),
@@ -377,6 +379,65 @@ def draw_small_key(ctx, x, y, w, h, legend, label):
     text(ctx, legend, x + w / 2, y + h / 2 + 2.5, 6.5, MUTED, align="center")
 
 
+# --- the list ------------------------------------------------------------------
+
+# A key has little room; the list has a line, and is searched by these words.
+LONGER = {
+    "Up a bit": "Volume up a bit", "Down a bit": "Volume down a bit",
+    "Brighter": "Screen brighter", "Dimmer": "Screen dimmer",
+    "Brightest": "Screen brightest", "Dimmest": "Screen dimmest",
+    "Brighter a bit": "Screen brighter a bit", "Dimmer a bit": "Screen dimmer a bit",
+    "Key light up": "Keyboard light up", "Key light down": "Keyboard light down",
+    "Wider": "Main area or column wider", "Narrower": "Main area or column narrower",
+    "All work- spaces": "Show all workspaces", "Move to all": "Window on all workspaces",
+    "Other monitor": "Focus the other monitor", "Act on notice": "Act on notification",
+    "Dismiss all": "Dismiss all notifications", "Dismiss notice": "Dismiss notification",
+    "Notice history": "Notification history", "Notices by key": "Notifications by keyboard",
+    "Silence notices": "Silence notifications", "Swap with main": "Swap with main window",
+    "Record screen": "Record screen, with audio", "Record, no audio": "Record screen, no audio",
+    "Float / tile": "Float or tile window", "This key map": "Key map (PDF)",
+    "Column fills width": "Column fills the screen's width",
+}
+NUMBERED = (  # the workspace keys, which come after the rest
+    (r"Workspace (\d)", r"Workspace \1"), (r"Move to (\d)", r"Move window to workspace \1 and follow"),
+    (r"Send to (\d)", r"Send window to workspace \1"), (r"Show (\d) too", r"Show workspace \1 too"),
+    (r"Also on (\d)", r"Window also on workspace \1"), (r"Console (\d+)", r"Text console \1"))
+KEYNAMES = {"space": "Space", "Escape": "Esc", "BackSpace": "Delete", "Print": "Print", "grave": "`", "comma": ",",
+            "slash": "/", "minus": "-", "equal": "=", "bracketleft": "[", "bracketright": "]",
+            "XF86AudioRaiseVolume": "Volume up", "XF86AudioLowerVolume": "Volume down", "XF86AudioMute": "Mute",
+            "XF86AudioMicMute": "Mic mute", "XF86MonBrightnessUp": "Brightness up",
+            "XF86MonBrightnessDown": "Brightness down", "XF86KbdBrightnessUp": "Keyboard light up",
+            "XF86KbdBrightnessDown": "Keyboard light down", "XF86AudioPlay": "Play", "XF86AudioPause": "Pause",
+            "XF86AudioNext": "Next", "XF86AudioPrev": "Previous", "XF86LaunchA": "F3", "XF86LaunchB": "F4",
+            "XF86Eject": "Eject", "XF86Calculator": "Calculator"}
+MASK = {SUPER: 64, CTRL: 4, ALT: 8, SHIFT: 1}  # X's, and wlroots'
+MODNAME = {SUPER: "Super", SHIFT: "Shift", CTRL: "Ctrl", ALT: "Alt"}
+
+
+def writelist(bindings, path):
+    """A line a binding: what it does, its keys, "<modifier mask> <keysym>"."""
+    first, last = [], []
+    for mods, key, label in bindings:
+        if SESSION == "dwm" and label.startswith("Console "):
+            continue  # the X server's own, not dwm's to run
+        rows, words = first, LONGER.get(label, label)
+        if ALT in mods and words.startswith("Main area or column"):
+            words += ", a bit"
+        for pattern, longer in NUMBERED:
+            if re.fullmatch(pattern, label):
+                rows, words = last, re.sub(pattern, longer, label)
+        name = KEYNAMES.get(key, key.upper() if len(key) == 1 else key)
+        keys = " + ".join([MODNAME[m] for m in (SUPER, SHIFT, CTRL, ALT) if m in mods] + [name])
+        request = f"{sum(MASK[m] for m in mods)} {key}"
+        if label.startswith("Quit "):
+            # it ends every program at once: too much for an Enter in a list,
+            # which opens the system menu (Super + Escape) instead
+            request = f"{MASK[SUPER]} Escape"
+        rows.append(f"{words}\t{keys}\t{request}\n")
+    with open(path, "w") as f:
+        f.writelines(first + last)
+
+
 def main():
     bindings = parse()
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
@@ -394,6 +455,7 @@ def main():
     for mods, key, label in missing:
         print(f"not on any page: {combo(mods)} {key} ({label})", file=sys.stderr)
     surface.finish()
+    writelist(bindings, os.path.splitext(OUT)[0] + ".tsv")
     print(f"{OUT}: {len(PAGES)} pages, {len(bindings)} bindings, {len(missing)} not placed")
 
 

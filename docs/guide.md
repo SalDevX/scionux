@@ -86,6 +86,10 @@ Mission Control is our own, in `mission/`: F3 (the MacBook's Mission Control key
 
 If `mission/` isn't built, `session/sxn-dashboard` falls back to an xfdashboard build in `~/.local/opt/xfdashboard-dwm`, if there is one: a fork's `dwm` branch, which draws the windows dwm parks off screen where dwm last laid them out (`_SXN_CLIENT_GEOMETRY`). It isn't part of this repository.
 
+## Finding a shortcut
+
+`Super + K` lists every shortcut of the session you're in. Type what you want to do ("workspace", "record") or some of the keys ("super shift"), and Enter runs the one picked. `Super + /` opens the same keys drawn on a keyboard, as a PDF. The list is written by `tools/hotkeys-pdf` from the window manager's `config.h`: run it after changing a key.
+
 ## Trackpad gestures
 
 The trackpad gestures are libinput-gestures', started by `session/sxn-dwm-gestures` with `session/gestures.conf` in dwm and `session/gestures-dwl.conf` in dwl (Xfce keeps `~/.config/libinput-gestures.conf`):
