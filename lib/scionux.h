@@ -94,6 +94,13 @@ void dv_roundrect(cairo_t *cr, double x, double y, double w, double h, double r)
  * and Mission Control use it (shrink, blur a few times, stretch back). */
 void dv_boxblur(unsigned char *data, int w, int h, int stride, int r);
 
+/* How wide the blur is at an amount from 1 to DV_MAXBLUR: its standard
+ * deviation in pixels, as measured across an edge on picom's dual Kawase at
+ * that strength, so what a program blurs itself looks like picom's
+ * (sxn-blur). */
+#define DV_MAXBLUR 20
+double dv_blurwidth(int amount);
+
 /* An image w by h in the units drawn in, k times that in pixels (cairo's
  * device scale): a program's own picture for a surface at scale k (dv_wscale,
  * or dv_xscale's fractional one) stays as sharp as the surface. k 1 is a

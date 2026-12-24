@@ -2,7 +2,7 @@
 # Themes for the Scionux sessions (dwm and dwl). A theme is a colors.toml (the
 # palette's named colours and color0 to color15); each template in themed/ is rendered with its colours,
 # {{ name }} giving a colour as written and {{ name_strip }} without its '#'.
-#   sxn-theme [menu|set <name>|colours <name>|list|current|restore|follow]
+#   sxn-theme [menu|set <name>|colours <name>|list|current|restore|again|follow]
 #
 # colours is set without the theme's own wallpaper or a notification. The
 # theme in use when wallpaper is picked is kept in theme.before, to go back to
@@ -70,7 +70,7 @@ current() {
 }
 
 render() {
-  local src=$1 out=$2 tpl content key value line
+  local src=$1 out=$2 tpl content key value line alpha
   local -A colors
 
   while IFS= read -r line; do
@@ -92,6 +92,15 @@ render() {
     fi
     printf '%s\n' "$content" >"$out/$(basename "$tpl" .tpl)"
   done
+
+  # See-through terminals, for the blur behind them (sxn-blur). Without it
+  # the user's own opacity stands. foot's belongs to its last section, the
+  # colours.
+  alpha="$("$root/session/sxn-blur" alpha)"
+  if [[ -n $alpha ]]; then
+    printf '\n[window]\nopacity = %s\n' "$alpha" >>"$out/alacritty.toml"
+    printf 'alpha=%s\n' "$alpha" >>"$out/foot.ini"
+  fi
 }
 
 # Points each app at the rendered theme, once, leaving any config the user
@@ -194,6 +203,8 @@ case ${1:-menu} in
   # At login, before anything themed starts: render again, so templates added
   # since the theme was picked exist too.
   restore) set_theme "$(current)" ;;
+  # The same theme rendered anew, for what else goes into it (sxn-blur).
+  again) set_theme "$(current)" && apply ;;
   follow) [[ $(current) == wallpaper ]] && set_theme wallpaper && apply ;;
   menu)
     # The theme picker: each theme's preview.png in the carousel

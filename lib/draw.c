@@ -188,3 +188,12 @@ dv_boxblur(unsigned char *data, int w, int h, int stride, int r)
 		}
 	free(tmp);
 }
+
+double
+dv_blurwidth(int amount)
+{
+	static const double widths[DV_MAXBLUR] = { 1.8, 3.1, 6.1, 8.9, 12.4, 15.1, 19.3, 25.3, 32.2, 39.2, 47.2, 59.2,
+		70.2, 85.7, 96.7, 106.7, 123.2, 147.2, 171.2, 196.5 };
+
+	return widths[amount < 1 ? 0 : amount > DV_MAXBLUR ? DV_MAXBLUR - 1 : amount - 1];
+}

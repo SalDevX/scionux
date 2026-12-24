@@ -54,7 +54,7 @@ index ab5a3fd..5080c0a 100644
  # dwl itself only uses C99 features, but wlroots' headers use anonymous unions (C11).
  # To avoid warnings about them, we do not use -std=c99 and instead of using the
 diff --git a/dwl.c b/dwl.c
-index 4cfd0fd..a3804a7 100644
+index 4cfd0fd..3d17b53 100644
 --- a/dwl.c
 +++ b/dwl.c
 @@ -2,6 +2,9 @@
@@ -258,7 +258,7 @@ index 4cfd0fd..a3804a7 100644
 +			.corners = corner_radii_all(outer) });
 +
 +	/* The fullscreen background hides what's behind fullscreen windows */
-+	wlr_scene_node_set_enabled(&c->blur->node, blur_data.num_passes && !c->isfullscreen);
++	wlr_scene_node_set_enabled(&c->blur->node, blurred(c));
 +	wlr_scene_node_set_position(&c->blur->node, c->bw, c->bw);
 +	wlr_scene_blur_set_size(c->blur, c->geom.width - 2 * c->bw, c->geom.height - 2 * c->bw);
 +	wlr_scene_blur_set_corner_radius(c->blur, radius);

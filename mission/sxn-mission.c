@@ -122,6 +122,7 @@ typedef struct {
 	char tid[64];              /* Wayland: the compositor's identifier for it */
 	DvWcapture *cap;           /* Wayland: its pictures, w->surf the last one */
 	char *capkey;              /* the capture's way back to it: its identifier */
+	int glass;                 /* a see-through terminal, blurred behind (sxn-blur) */
 	int serial;                /* which of its pictures it is */
 	Layer layer;
 } Win;
@@ -138,6 +139,9 @@ static int screen;
 static Window root, win;
 static Pixmap buf;
 static cairo_surface_t *bufsurf, *wallsurf, *blursurf;
+static cairo_surface_t *frost;     /* the wallpaper as it shows through the terminals, small */
+static int frostw, frosth;
+static double glassalpha;          /* how solid the terminals are (sxn-blur alpha) */
 static Halves wallhalf;
 static GC gc;
 static int sw, sh, monx, mony, monw, monh, winw, winh;
@@ -391,6 +395,7 @@ freehalves(Halves *half)
 /* The desktop's wallpaper is the root's pixmap (feh sets _XROOTPMAP_ID). A
  * small copy of it, blurred as the lock's is, lies behind the overview. */
 static void blurwallpaper(void);
+static void frostwallpaper(void);
 static void drawwallpaper(cairo_t *cr, Box b, double alpha);
 
 /* Under Wayland: sxn-background's file, filling the output as swaybg
@@ -415,6 +420,7 @@ wloadwallpaper(void)
 			CAIRO_FORMAT_RGB24, iw, ih, iw * 4);
 		cairo_surface_set_device_scale(wallsurf, k, k);
 		blurwallpaper();
+		frostwallpaper();
 		return;
 	}
 	if (map)
@@ -438,6 +444,7 @@ wloadwallpaper(void)
 	cairo_destroy(cr);
 	cairo_surface_destroy(img);
 	blurwallpaper();
+	frostwallpaper();
 }
 
 static void
@@ -453,6 +460,7 @@ loadwallpaper(void)
 	wallsurf = cairo_xlib_surface_create(dpy, pm, DefaultVisual(dpy, screen), w, h);
 	cairo_surface_set_device_scale(wallsurf, xk, xk);
 	blurwallpaper();
+	frostwallpaper();
 }
 
 /* The wallpaper, small, blurred and scaled up again once. */
@@ -495,6 +503,117 @@ blurwallpaper(void)
 	cairo_paint(cr);
 	cairo_destroy(cr);
 	cairo_surface_destroy(small);
+}
+
+/* What picom (dwl, under Wayland) shows through the terminals, or their
+ * pictures would lose it: the wallpaper as blurred as there. Kept small and
+ * stretched back as it's drawn. sxn-blur keeps the choice and the amount. */
+static void
+frostwallpaper(void)
+{
+	const char *home = getenv("HOME");
+	char path[4096], word[8] = "";
+	int n = 0, i;
+	double shrink;
+	cairo_surface_t *mid, *small;
+	cairo_t *cr;
+	FILE *f;
+
+	snprintf(path, sizeof path, "%s/.local/state/scionux/blur", home ? home : "");
+	if (!(f = fopen(path, "r")))
+		return;
+	i = fscanf(f, "%7s %d", word, &n);
+	fclose(f);
+	if (i < 1 || (strcmp(word, "soft") && strcmp(word, "deep")))
+		return;
+	if (n < 1 || n > DV_MAXBLUR)
+		n = strcmp(word, "deep") ? 8 : 14;
+	glassalpha = strcmp(word, "deep") ? 0.84 : 0.72;
+	/* three passes of radius 2 are 2.45 pixels of the small picture */
+	shrink = MAX(2, dv_blurwidth(n) / (wl ? dv_wscale(wsurf) : xk) / 2.45);
+	frostw = MAX(1, (int)ceil(monw / shrink)), frosth = MAX(1, (int)ceil(monh / shrink));
+	mid = cairo_surface_create_similar(wallsurf, CAIRO_CONTENT_COLOR, frostw, frosth);
+	cr = cairo_create(mid);
+	drawwallpaper(cr, (Box){ 0, 0, frostw, frosth }, 1);
+	cairo_destroy(cr);
+	small = cairo_image_surface_create(CAIRO_FORMAT_RGB24, frostw, frosth);
+	cr = cairo_create(small);
+	cairo_set_source_surface(cr, mid, 0, 0);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	cairo_surface_flush(small);
+	for (i = 0; i < 3; i++)
+		dv_boxblur(cairo_image_surface_get_data(small), frostw, frosth, cairo_image_surface_get_stride(small), 2);
+	cairo_surface_mark_dirty(small);
+	cairo_surface_destroy(mid);
+	if (wl) {
+		frost = small;
+		return;
+	}
+	frost = cairo_surface_create_similar(bufsurf, CAIRO_CONTENT_COLOR, frostw, frosth);
+	cr = cairo_create(frost);
+	cairo_set_source_surface(cr, small, 0, 0);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	cairo_surface_destroy(small);
+}
+
+/* Behind window w drawn at b, inside the clip: the part of it that lies
+ * behind the window where it stands, so it opens and closes with no change. */
+static void
+drawfrost(cairo_t *cr, Win *w, Box b, double alpha)
+{
+	if (!w->glass || !frost || w->home.w < 1 || w->home.h < 1)
+		return;
+	cairo_save(cr);
+	cairo_rectangle(cr, b.x, b.y, b.w, b.h);
+	cairo_clip(cr);
+	cairo_translate(cr, b.x, b.y);
+	cairo_scale(cr, b.w / w->home.w, b.h / w->home.h);
+	cairo_translate(cr, monx - winx - w->home.x, mony - winy - w->home.y);
+	cairo_scale(cr, (double)monw / frostw, (double)monh / frosth);
+	cairo_set_source_surface(cr, frost, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+	cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
+	cairo_paint_with_alpha(cr, alpha);
+	cairo_restore(cr);
+}
+
+/* dwl's pictures come without their see-through part, laid over black, so
+ * what lay behind is added to them: 0, or how much of it. A terminal opened
+ * before the blur was on is solid still, which its background tells, in the
+ * padding at its last corner. */
+static double
+missing(Win *w)
+{
+	const unsigned char *px;
+	int i, iw, ih;
+
+	if (!wl || !w->glass || !frost || !w->surf || cairo_surface_get_type(w->surf) != CAIRO_SURFACE_TYPE_IMAGE)
+		return 0;
+	iw = cairo_image_surface_get_width(w->surf), ih = cairo_image_surface_get_height(w->surf);
+	if (iw < 4 || ih < 4)
+		return 0;
+	px = cairo_image_surface_get_data(w->surf) + (ih - 2) * (size_t)cairo_image_surface_get_stride(w->surf)
+		+ (iw - 2) * 4;
+	for (i = 0; i < 3; i++)   /* blue first */
+		if (fabs(px[i] - theme.bg[2 - i] * 255 * glassalpha) > 3)
+			return 0;
+	return 1 - glassalpha;
+}
+
+/* A terminal's class or app id, those sxn-blur blurs behind. */
+static int
+isglass(const char *id)
+{
+	static const char *const glass[] = { "Alacritty", "foot", "sxn-terminal", "sxn-agent", "sxn-calc",
+		"sxn-console", "sxn-ask" };
+	size_t i;
+
+	for (i = 0; id && i < LENGTH(glass); i++)
+		if (!strcmp(id, glass[i]))
+			return 1;
+	return 0;
 }
 
 /* ------------------------------------------------------------------ windows */
@@ -686,7 +805,15 @@ loadmodel(void)
 				break;
 			}
 		if (!found) {
+			XClassHint ch = { NULL, NULL };
+
 			w->id = id;
+			if (XGetClassHint(dpy, id, &ch))
+				w->glass = isglass(ch.res_class);
+			if (ch.res_name)
+				XFree(ch.res_name);
+			if (ch.res_class)
+				XFree(ch.res_class);
 			XSelectInput(dpy, id, StructureNotifyMask | PropertyChangeMask);
 			w->damage = XDamageCreate(dpy, id, XDamageReportNonEmpty);
 		}
@@ -787,6 +914,14 @@ wloadmodel(void)
 			}
 		w->id = id;
 		snprintf(w->tid, sizeof w->tid, "%s", f[0]);
+		if (!found) {
+			const DvWtoplevel *tops;
+			int ntops = dv_wtoplevellist(wl, &tops);
+
+			for (j = 0; j < ntops; j++)
+				if (!strcmp(tops[j].id, w->tid))
+					w->glass = isglass(tops[j].appid);
+		}
 		free(w->title);
 		w->title = strdup(f[5]);
 		was = *w;
@@ -1304,6 +1439,8 @@ drawwin(cairo_t *cr, Win *w, Box b, double alpha)
 	dv_roundrect(cr, b.x, b.y, b.w, b.h, r);
 	cairo_clip(cr);
 	if (w->surf) {
+		if (!wl)
+			drawfrost(cr, w, b, alpha);
 		k = f = b.w / w->pw;
 		pic = shrunk(w->surf, w->pw, w->ph, &f, &w->half);
 		cairo_translate(cr, b.x, b.y);
@@ -1311,6 +1448,14 @@ drawwin(cairo_t *cr, Win *w, Box b, double alpha)
 		cairo_set_source_surface(cr, pic, 0, 0);
 		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
 		cairo_paint_with_alpha(cr, alpha);
+		if (missing(w) > 0) {
+			cairo_restore(cr);
+			cairo_save(cr);
+			dv_roundrect(cr, b.x, b.y, b.w, b.h, r);
+			cairo_clip(cr);
+			cairo_set_operator(cr, CAIRO_OPERATOR_ADD);
+			drawfrost(cr, w, b, alpha * missing(w));
+		}
 	} else {
 		dv_rgba(cr, theme.bg, alpha);
 		cairo_paint(cr);
@@ -1890,6 +2035,10 @@ placewin(Win *w, Box b, double widest, double alpha)
 			cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
 			cairo_fill(cr);
 			cairo_scale(cr, 1 / k, 1 / k);
+			if (missing(w) > 0) {
+				cairo_set_operator(cr, CAIRO_OPERATOR_ADD);
+				drawfrost(cr, w, (Box){ 0, 0, ceil(pw * f - 1e-6), ceil(ph * f - 1e-6) }, missing(w));
+			}
 		} else {
 			dv_rgba(cr, theme.bg, 1);
 			cairo_fill(cr);

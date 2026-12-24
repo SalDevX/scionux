@@ -28,7 +28,7 @@
 static const char *font = "JetBrainsMono Nerd Font"; /* the bar's, as every panel uses */
 static const int cardwidth = 420;
 
-enum { RowLook, RowColours, RowIcons, RowFrame, RowRain, RowPattern, NROWS };
+enum { RowLook, RowColours, RowIcons, RowBlur, RowAmount, RowFrame, RowRain, RowPattern, NROWS };
 #define MAXCHOICES 3
 
 /* Each row: its word for session/sxn-appearance, its choices' words, labels
@@ -44,6 +44,11 @@ static struct {
 		{ "\U000f02e9", "\U000f03d8", "\U000f0dd8" }, { NULL }, 3, -1, {{ 0 }} },
 	[RowIcons] = { "icons", "ICONS", { "mono", "theme", "colour" }, { "Silhouette", "Theme", "Own" },
 		{ "\U000f0301", "\U000f02e9", "\U000f03d8" }, { NULL }, 3, -1, {{ 0 }} },
+	[RowBlur] = { "blur", "WINDOW BLUR", { "off", "soft", "deep" }, { "Off", "Soft", "Deep" },
+		{ "\U000f0131", "\U000f00b5", "\U000f00b8" },
+		{ "Terminals are solid.", "Terminals like frosted glass over the wallpaper.",
+		  "Clearer glass, more of the wallpaper's colour." }, 3, -1, {{ 0 }} },
+	[RowAmount] = { .word = "amount", .title = "BLUR AMOUNT", .current = -1 },   /* a slider */
 	[RowFrame] = { "frame", "WINDOW FRAME", { "moving", "still", "off" }, { "Moving", "Still", "Plain" },
 		{ "\U000f040a", "\U000f03e4", "\U000f0131" },
 		{ "Colours turn slowly round the window. Uses more power.", "The same colours, standing still.",
@@ -56,6 +61,10 @@ static struct {
 		{ "\U000f024a", "\U000f03e4" },
 		{ "Light moves in wallpapers made for it. Uses more power.", "Every wallpaper stands still." }, 2, -1, {{ 0 }} },
 };
+static int amount = 8, sliding;      /* the blur's, 1 to MAXAMOUNT, as picom's strength */
+#define MAXAMOUNT 20
+static guint amountid;               /* a new one, not kept yet */
+static DvRect sliderbox, sliderhit;
 static int nrows = NROWS;            /* dwl has none of ours from the frame on */
 static char before[24];              /* the theme used before the wallpaper's, as shown */
 
@@ -127,6 +136,8 @@ readstate(void)
 				strcpy(before + 10, "\u2026");
 			rows[RowColours].labels[1] = before;
 		}
+		if (!strcmp(lines[l], "amount") && !sliding && !amountid)
+			amount = CLAMP(atoi(v), 1, MAXAMOUNT);
 		for (int r = 0; r < NROWS; r++) {
 			if (strcmp(lines[l], rows[r].word))
 				continue;
@@ -193,6 +204,31 @@ choose(int r, int i)
 	redraw();
 }
 
+static gboolean
+keepamount(gpointer data)
+{
+	char num[8], *argv[] = { script(), "amount", num, NULL };
+
+	amountid = 0;
+	snprintf(num, sizeof num, "%d", amount);
+	g_spawn_async(NULL, argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL);
+	return G_SOURCE_REMOVE;
+}
+
+/* The blur follows once the slider rests: picom sets itself up anew for it. */
+static void
+setamount(int n)
+{
+	n = CLAMP(n, 1, MAXAMOUNT);
+	if (n == amount)
+		return;
+	amount = n;
+	if (amountid)
+		g_source_remove(amountid);
+	amountid = g_timeout_add(120, keepamount, NULL);
+	redraw();
+}
+
 /* ------------------------------------------------------------------ drawing */
 
 /* Metric hinting off, as the other panels. */
@@ -210,14 +246,42 @@ context(cairo_surface_t *s)
 	return cr;
 }
 
+/* How wide the blur is: dimmed while it's off, and moving it turns it on. */
+static double
+amountrow(cairo_t *cr, double y, int draw)
+{
+	double headh = dv_header(cr, &theme, font, NULL, 0, 0) + 10;
+	char label[8];
+
+	if (!draw)
+		return headh + DV_SLIDERH;
+	if (rows[RowBlur].current < 1)
+		cairo_push_group(cr);
+	dv_header(cr, &theme, font, rows[RowAmount].title, ox, y);
+	snprintf(label, sizeof label, "%d", amount);
+	dv_rgba(cr, theme.fg, 0.6);
+	dv_label(cr, font, label, DV_CAPTION, PANGO_WEIGHT_NORMAL, ox + cw, y, 0, DV_RIGHT);
+	sliderbox = (DvRect){ ox, y + headh, cw, DV_SLIDERH };
+	sliderhit = (DvRect){ ox - 6, y + headh - 6, cw + 12, DV_SLIDERH + 12 };
+	dv_slider(cr, &theme, sliderbox, (amount - 1) / (MAXAMOUNT - 1.0),
+		sliding || (cursoron && row == RowAmount) || hotrow == RowAmount);
+	if (rows[RowBlur].current < 1) {
+		cairo_pop_group_to_source(cr);
+		cairo_paint_with_alpha(cr, 0.45);
+	}
+	return headh + DV_SLIDERH;
+}
+
 static double
 drawrow(cairo_t *cr, double y, int draw, int r)
 {
 	double headh = dv_header(cr, &theme, font, NULL, 0, 0) + 10;
 	double bh = dv_glyphbuttonheight(cr, font, DV_TITLE, DV_BODYSMALL, DV_PADY + 2);
 	double noteh = rows[r].notes[0] ? 8 + dv_textheight(cr, font, DV_CAPTION) : 0;
-	double cell = (cw - 6 * (rows[r].n - 1)) / rows[r].n;
+	double cell = (cw - 6 * (rows[r].n - 1)) / MAX(1, rows[r].n);
 
+	if (r == RowAmount)
+		return amountrow(cr, y, draw);
 	if (!draw)
 		return headh + bh + noteh;
 	dv_header(cr, &theme, font, rows[r].title, ox, y);
@@ -328,6 +392,10 @@ quit(void)
 		XUngrabPointer(dpy, CurrentTime);
 		XFlush(dpy);
 	}
+	if (amountid) {   /* moved a moment ago */
+		g_source_remove(amountid);
+		keepamount(NULL);
+	}
 	exit(0);
 }
 
@@ -366,6 +434,8 @@ keyact(KeySym sym)
 	} else if (dy) {
 		row = (row + dy + nrows) % nrows;
 		item = MAX(0, rows[row].current);
+	} else if (row == RowAmount) {
+		setamount(amount + dx);
 	} else {
 		item = CLAMP(item + dx, 0, rows[row].n - 1);
 	}
@@ -377,10 +447,16 @@ motion(double x, double y)
 {
 	int r = -1, at = -1;
 
+	if (sliding) {
+		setamount(1 + (int)lround(dv_sliderat(sliderbox, x) * (MAXAMOUNT - 1)));
+		return;
+	}
 	for (int j = 0; j < nrows; j++)
 		for (int i = 0; i < rows[j].n; i++)
 			if (dv_in(rows[j].box[i], x, y))
 				r = j, at = i;
+	if (dv_in(sliderhit, x, y))
+		r = RowAmount;
 	if (r != hotrow || at != hotitem) {
 		hotrow = r, hotitem = at;
 		if (r >= 0)
@@ -396,12 +472,29 @@ press(int x, int y, unsigned int button)
 		quit();
 		return;
 	}
+	if ((button == Button4 || button == Button5) && dv_in(sliderhit, x, y))   /* the wheel */
+		setamount(amount + (button == Button4 ? 1 : -1));
 	if (button != Button1)
 		return;
+	if (dv_in(sliderhit, x, y)) {
+		sliding = 1;
+		motion(x, y);
+		redraw();
+		return;
+	}
 	for (int j = 0; j < nrows; j++)
 		for (int i = 0; i < rows[j].n; i++)
 			if (dv_in(rows[j].box[i], x, y))
 				choose(j, i);
+}
+
+static void
+release(unsigned int button)
+{
+	if (button == Button1 && sliding) {
+		sliding = 0;
+		redraw();
+	}
 }
 
 static void
@@ -433,6 +526,9 @@ xevent(XEvent *ev, void *data)
 		break;
 	case ButtonPress:
 		press(ev->xbutton.x, ev->xbutton.y, ev->xbutton.button);
+		break;
+	case ButtonRelease:
+		release(ev->xbutton.button);
 		break;
 	case MotionNotify:
 		motion(ev->xmotion.x, ev->xmotion.y);
@@ -469,6 +565,9 @@ winput(const DvWinput *e, void *data)
 		break;
 	case DV_WPRESS:
 		press((int)floor(e->x) - winx, (int)floor(e->y) - winy, e->button);
+		break;
+	case DV_WRELEASE:
+		release(e->button);
 		break;
 	case DV_WENTER:
 	case DV_WMOTION:
@@ -533,13 +632,13 @@ main(void)
 	winy = my + (mh - winh) / 2;
 	dv_xvisual(dpy, screen, &vis);
 	win = dv_xpopup(dpy, screen, &vis, winx, winy, cardwidth, winh, xk, "sxn-appearance", "POPUP_MENU");
-	XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask | PointerMotionMask | LeaveWindowMask);
+	XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | LeaveWindowMask);
 	XSelectInput(dpy, root, PropertyChangeMask);
 	XDefineCursor(dpy, win, XCreateFontCursor(dpy, XC_left_ptr));
 	surface = dv_xsurface(dpy, win, vis.visual, cardwidth, winh, xk);
 	XMapRaised(dpy, win);
 	XFlush(dpy);
-	grabbed = dv_xgrab(dpy, win, ButtonPressMask | PointerMotionMask | LeaveWindowMask, None);
+	grabbed = dv_xgrab(dpy, win, ButtonPressMask | ButtonReleaseMask | PointerMotionMask | LeaveWindowMask, None);
 	if (!(grabbed & DV_GRABKEYBOARD)) {
 		fputs("sxn-appearance: can't take the keyboard\n", stderr);
 		return 1;

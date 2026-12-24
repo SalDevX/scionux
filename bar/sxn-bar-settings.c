@@ -7,10 +7,10 @@
  * passes in SXN_BAR_X; without either, under the pointer (on X) or in the
  * middle. Escape or a click outside closes it.
  *
- * The bar's look: its style (Auto, Glass, Solid or Minimal), its corners
- * (Square or Round), the colour of its text (Auto, Light or Dark) and
- * Glass's opacity. Each choice is written at once to its file in
- * ~/.config/scionux/bar (style, corners, text, opacity), which the bar
+ * The bar's look: its style (Auto, Glass, Blur, Solid or Minimal), its
+ * corners (Square or Round), the colour of its text (Auto, Light or Dark),
+ * Glass's and Blur's opacity and how wide the blur is. Each choice is written at once to its file in
+ * ~/.config/scionux/bar (style, corners, text, opacity, blur), which the bar
  * follows, so it changes above the card as it is
  * set. What Auto and the rest come to is the bar's to work out (see
  * sxn-bar.c). */
@@ -40,12 +40,13 @@
 
 /* The choices, in the order the buttons show them, with the words the
  * bar's files use. */
-static const char *stylenames[]  = { "auto", "glass", "solid", "minimal" };
-static const char *stylelabels[] = { "Auto", "Glass", "Solid", "Minimal" };
-static const char *styleglyphs[] = { "\U000f0068", "\U000f00b5", "\U000f14fb", "\U000f01d8" };
+static const char *stylenames[]  = { "auto", "glass", "blur", "solid", "minimal" };
+static const char *stylelabels[] = { "Auto", "Glass", "Blur", "Solid", "Minimal" };
+static const char *styleglyphs[] = { "\U000f0068", "\U000f01cb", "\U000f00b5", "\U000f14fb", "\U000f01d8" };
 static const char *stylenotes[]  = {
 	"Readable on any wallpaper: a backdrop only if needed.",
 	"The theme's background, see-through.",
+	"Glass over the wallpaper blurred. Drawn once: no extra power.",
 	"The theme's background.",
 	"No backdrop: the wallpaper as it is.",
 };
@@ -55,8 +56,9 @@ static const char *cornerglyphs[] = { "\U000f0763", "\U000f14fc" };
 static const char *textnames[]   = { "auto", "light", "dark" };
 static const char *textlabels[]  = { "Auto", "Light", "Dark" };
 static const char *textglyphs[]  = { "\U000f00e1", "\U000f05a8", "\U000f0594" };
-enum { RowStyle, RowCorners, RowText, RowOpacity, NROWS };
-#define MAXCHOICES 4
+enum { RowStyle, RowCorners, RowText, RowOpacity, RowBlur, NROWS };
+enum { Glass = 1, Blur };             /* of the styles */
+#define MAXCHOICES 5
 static const int minopacity = 10, opacitystep = 5;
 
 static Display *dpy;
@@ -75,17 +77,17 @@ static DvWl *wl;
 static DvWsurface *wsurf;
 
 static char confdir[PATH_MAX];
-static int style, corners, text, opacity = glassopacity;   /* style, corners and text index the arrays above */
+static int style, corners, text, opacity = glassopacity, blur = blurdefault;   /* style, corners and text index the arrays above */
 
 /* each row of choices: its names (for its file), how many, the current one
  * and the buttons as drawn last */
 static struct { const char *file, **names; int n, *current; DvRect box[MAXCHOICES]; } rows[NROWS] = {
-	[RowStyle] = { "style", stylenames, 4, &style },
+	[RowStyle] = { "style", stylenames, 5, &style },
 	[RowCorners] = { "corners", cornernames, 2, &corners },
 	[RowText]  = { "text", textnames, 3, &text },
 };
-static DvRect sliderbox, sliderhit;
-static int cursoron, row = RowStyle, hotrow = -1, hotitem = -1, sliding;
+static DvRect sliderbox, sliderhit, blurbox, blurhit;
+static int cursoron, row = RowStyle, hotrow = -1, hotitem = -1, sliding;   /* sliding: the slider's row */
 
 /* ------------------------------------------------------------ the files */
 
@@ -160,6 +162,12 @@ readsettings(void)
 	style = readchoice("style", stylenames, LENGTH(stylenames), 0);
 	corners = readchoice("corners", cornernames, LENGTH(cornernames), 0);
 	text = readchoice("text", textnames, LENGTH(textnames), 0);
+	snprintf(path, sizeof path, "%s/blur", confdir);
+	if ((f = fopen(path, "r"))) {
+		if (fgets(line, sizeof line, f) && atoi(line) > 0)
+			blur = MIN(atoi(line), DV_MAXBLUR);
+		fclose(f);
+	}
 	snprintf(path, sizeof path, "%s/opacity", confdir);
 	if ((f = fopen(path, "r"))) {
 		if (fgets(line, sizeof line, f) && atoi(line) > 0)
@@ -197,6 +205,20 @@ setopacity(int pct)
 	opacity = pct;
 	snprintf(line, sizeof line, "%d\n", pct);
 	writefile("opacity", line);
+	redraw();
+}
+
+static void
+setblur(int n)
+{
+	char line[16];
+
+	n = CLAMP(n, 1, DV_MAXBLUR);
+	if (n == blur)
+		return;
+	blur = n;
+	snprintf(line, sizeof line, "%d\n", n);
+	writefile("blur", line);
 	redraw();
 }
 
@@ -258,7 +280,7 @@ stylerow(cairo_t *cr, double y, int draw)
 	return h + 8 + nh;
 }
 
-/* Glass's opacity: dimmed while another style is chosen, but still set. */
+/* Glass's and Blur's opacity: dimmed while another style is chosen, but still set. */
 static double
 opacityrow(cairo_t *cr, double y, int draw)
 {
@@ -267,9 +289,9 @@ opacityrow(cairo_t *cr, double y, int draw)
 
 	if (!draw)
 		return headh + 10 + DV_SLIDERH;
-	if (style != 1)
+	if (style != Glass && style != Blur)
 		cairo_push_group(cr);
-	dv_header(cr, &theme, font, "GLASS OPACITY", ox, y);
+	dv_header(cr, &theme, font, "OPACITY", ox, y);
 	snprintf(label, sizeof label, "%d %%", opacity);
 	dv_rgba(cr, theme.fg, 0.6);
 	dv_label(cr, font, label, DV_CAPTION, PANGO_WEIGHT_NORMAL, ox + cw, y, 0, DV_RIGHT);
@@ -277,9 +299,35 @@ opacityrow(cairo_t *cr, double y, int draw)
 	sliderbox = (DvRect){ ox, y, cw, DV_SLIDERH };
 	sliderhit = (DvRect){ ox - 6, y - 6, cw + 12, DV_SLIDERH + 12 };
 	dv_sliderticks(cr, &theme, sliderbox, (double)(opacity - minopacity) / (100 - minopacity),
-	               sliding || (cursoron && row == RowOpacity) || hotrow == RowOpacity,
+	               sliding == RowOpacity || (cursoron && row == RowOpacity) || hotrow == RowOpacity,
 	               (100 - minopacity) / 10 + 1);
-	if (style != 1) {
+	if (style != Glass && style != Blur) {
+		cairo_pop_group_to_source(cr);
+		cairo_paint_with_alpha(cr, 0.45);
+	}
+	return headh + 10 + DV_SLIDERH;
+}
+
+/* How wide Blur's blur is, dimmed like the opacity. */
+static double
+blurrow(cairo_t *cr, double y, int draw)
+{
+	double headh = dv_header(cr, &theme, font, NULL, 0, 0);
+	char label[16];
+
+	if (!draw)
+		return headh + 10 + DV_SLIDERH;
+	if (style != Blur)
+		cairo_push_group(cr);
+	dv_header(cr, &theme, font, "BLUR AMOUNT", ox, y);
+	snprintf(label, sizeof label, "%d", blur);
+	dv_rgba(cr, theme.fg, 0.6);
+	dv_label(cr, font, label, DV_CAPTION, PANGO_WEIGHT_NORMAL, ox + cw, y, 0, DV_RIGHT);
+	blurbox = (DvRect){ ox, y + headh + 10, cw, DV_SLIDERH };
+	blurhit = (DvRect){ ox - 6, y + headh + 4, cw + 12, DV_SLIDERH + 12 };
+	dv_slider(cr, &theme, blurbox, (blur - 1) / (DV_MAXBLUR - 1.0),
+	          sliding == RowBlur || (cursoron && row == RowBlur) || hotrow == RowBlur);
+	if (style != Blur) {
 		cairo_pop_group_to_source(cr);
 		cairo_paint_with_alpha(cr, 0.45);
 	}
@@ -305,6 +353,8 @@ layout(cairo_t *cr, int draw)
 		dv_separator(cr, &theme, ox, y, cw);
 	y += 1 + 14;
 	y += opacityrow(cr, y, draw);
+	y += 14;
+	y += blurrow(cr, y, draw);
 	return y - oy;
 }
 
@@ -436,6 +486,8 @@ keyact(KeySym sym)
 		row = (row + dy + NROWS) % NROWS;
 	else if (row == RowOpacity)
 		setopacity(opacity + dx * opacitystep);
+	else if (row == RowBlur)
+		setblur(blur + dx);
 	else
 		choose(row, *rows[row].current + dx);
 	redraw();
@@ -446,6 +498,10 @@ motion(double x, double y)
 {
 	int i, j, r = -1, item = -1;
 
+	if (sliding == RowBlur) {
+		setblur(1 + (int)lround(dv_sliderat(blurbox, x) * (DV_MAXBLUR - 1)));
+		return;
+	}
 	if (sliding) {
 		setopacity(minopacity + (int)lround(dv_sliderat(sliderbox, x) * (100 - minopacity)));
 		return;
@@ -456,6 +512,8 @@ motion(double x, double y)
 				r = j, item = i;
 	if (dv_in(sliderhit, x, y))
 		r = RowOpacity;
+	if (dv_in(blurhit, x, y))
+		r = RowBlur;
 	if (r != hotrow || item != hotitem) {
 		hotrow = r, hotitem = item;
 		if (r >= 0)
@@ -476,6 +534,8 @@ press(int x, int y, unsigned int button)
 	if (button == Button4 || button == Button5) { /* the wheel over the slider */
 		if (dv_in(sliderhit, x, y))
 			setopacity(opacity + (button == Button4 ? opacitystep : -opacitystep));
+		else if (dv_in(blurhit, x, y))
+			setblur(blur + (button == Button4 ? 1 : -1));
 		return;
 	}
 	if (button != Button1)
@@ -484,8 +544,8 @@ press(int x, int y, unsigned int button)
 		for (i = 0; i < rows[j].n; i++)
 			if (dv_in(rows[j].box[i], x, y))
 				choose(j, i);
-	if (dv_in(sliderhit, x, y)) {
-		sliding = 1;
+	if (dv_in(sliderhit, x, y) || dv_in(blurhit, x, y)) {
+		sliding = dv_in(blurhit, x, y) ? RowBlur : RowOpacity;
 		motion(x, y);
 	}
 	redraw();

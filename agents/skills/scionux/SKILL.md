@@ -129,6 +129,8 @@ sxn-appearance [look|colours|icons|frame ...]  Theme Settings, or one of its cho
 sxn-rain [off|theme|green|toggle|state]        digital rain over the wallpaper (dwm)
 sxn-rain [alive|still|pattern]                 living wallpapers' moving light (dwm)
 sxn-frame [moving|still|off|toggle|state]      the colours round the focused window (dwm)
+sxn-blur [off|soft|deep|toggle|state]          blur behind the terminals
+sxn-blur amount [1-20]                         how wide it is
 sxn-nightlight [on|off|toggle|state]           the night light (gammastep, sunset to sunrise)
 sxn-dwm-capture [menu|screenshot|record|…]     screenshots, recordings, the colour picker
 sxn-panel <audio|network|bluetooth|power|calendar|agents>

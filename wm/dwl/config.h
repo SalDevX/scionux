@@ -30,10 +30,10 @@ static const int corner_radius             = 10; /* radius of the corners of win
 static const int corner_radius_only_floating = 0; /* 1 means only floating windows have rounded corners */
 static const int shadow_sigma              = 0;  /* blur sigma and size of window shadows, 0 disables them */
 static const float shadow_color[]          = COLOR(0x00000080);
-/* blur behind translucent windows. Set num_passes to 0 to disable it: off,
- * since three passes at 2880x1800 lagged on the Iris Pro (2026-12-10) */
-static const struct blur_data blur_data    = { .num_passes = 0, .radius = 5, .noise = 0.02f,
-                                               .brightness = 0.9f, .contrast = 0.9f, .saturation = 1.1f };
+/* blur behind translucent windows (dual Kawase); num_passes 0 is none. Off
+ * unless sxn-blur says otherwise, see loadblur() */
+static struct blur_data blur_data          = { .num_passes = 0, .radius = 5, .noise = 0.02f,
+                                               .brightness = 1.0f, .contrast = 1.0f, .saturation = 1.1f };
 
 /* tagging - TAGCOUNT must be no greater than 31 */
 #define TAGCOUNT (9)
@@ -770,6 +770,73 @@ loadtheme(void)
 	fclose(f);
 }
 
+/* The blur behind the terminals, which sxn-blur keeps in
+ * ~/.local/state/scionux/blur: off, soft or deep, and its amount, 1 to 20.
+ * Each amount is about as wide as picom's at that strength, measured across
+ * an edge (the library's dv_blurwidth has the widths). */
+static void
+loadblur(void)
+{
+	static const unsigned char widths[][2] = {   /* passes, radius */
+		{ 1, 2 }, { 1, 3 }, { 2, 3 }, { 2, 4 }, { 2, 6 }, { 2, 7 }, { 3, 4 }, { 3, 6 }, { 3, 7 }, { 4, 4 },
+		{ 4, 5 }, { 4, 7 }, { 4, 8 }, { 4, 10 }, { 4, 11 }, { 5, 6 }, { 5, 7 }, { 5, 8 }, { 5, 10 }, { 5, 11 },
+	};
+	const char *home = getenv("HOME");
+	char path[PATH_MAX], word[8] = "";
+	int amount = 0;
+	FILE *f;
+
+	blur_data.num_passes = 0;
+	if (!home)
+		return;
+	snprintf(path, sizeof(path), "%s/.local/state/scionux/blur", home);
+	if (!(f = fopen(path, "r")))
+		return;
+	if (fscanf(f, "%7s %d", word, &amount) >= 1 && (!strcmp(word, "soft") || !strcmp(word, "deep"))) {
+		if (amount < 1 || amount > (int)LENGTH(widths))
+			amount = strcmp(word, "deep") ? 8 : 14;
+		blur_data.num_passes = widths[amount - 1][0];
+		blur_data.radius = widths[amount - 1][1];
+	}
+	fclose(f);
+}
+
+/* Only the terminals (foot, and sxn-ui term's names for it) have the blur:
+ * behind any other app it would be work for nothing. resize() in dwl.c asks. */
+static inline const char *client_get_appid(Client *c);   /* client.h comes after this */
+static int
+blurred(Client *c)
+{
+	static const char *const glass[] = { "foot", "Alacritty", "sxn-terminal", "sxn-agent",
+		"sxn-calc", "sxn-console", "sxn-ask" };
+	const char *id;
+	size_t i;
+
+	if (!blur_data.num_passes || c->isfullscreen || !(id = client_get_appid(c)))
+		return 0;
+	for (i = 0; i < LENGTH(glass); i++)
+		if (!strcmp(id, glass[i]))
+			return 1;
+	return 0;
+}
+
+static void
+blurchanged(void)
+{
+	Client *c;
+	Monitor *m;
+
+	loadblur();
+	wlr_scene_set_blur_data(scene, blur_data.num_passes, (int)blur_data.radius, blur_data.noise,
+			blur_data.brightness, blur_data.contrast, blur_data.saturation);
+	wl_list_for_each(m, &mons, link) {
+		wlr_scene_node_set_enabled(&m->blur->node, blur_data.num_passes > 0);
+		wlr_scene_optimized_blur_mark_dirty(m->blur);
+	}
+	wl_list_for_each(c, &clients, link)
+		wlr_scene_node_set_enabled(&c->blur->node, blurred(c));
+}
+
 static int
 themechanged(int fd, uint32_t mask, void *data)
 {
@@ -778,15 +845,19 @@ themechanged(int fd, uint32_t mask, void *data)
 	Client *c, *focused;
 	ssize_t len;
 	char *p;
-	int changed = 0;
+	int changed = 0, blur = 0;
 
 	while ((len = read(fd, buf, sizeof(buf))) > 0) {
 		for (p = buf; p < buf + len; p += sizeof(*event) + event->len) {
 			event = (const struct inotify_event *)p;
 			if (event->len && !strcmp(event->name, "theme.name"))
 				changed = 1;
+			else if (event->len && !strcmp(event->name, "blur"))
+				blur = 1;
 		}
 	}
+	if (blur)
+		blurchanged();
 	if (!changed)
 		return 0;
 
@@ -812,6 +883,7 @@ setuptheme(struct wl_event_loop *loop)
 	/* The bar's requests, once the loop runs (see setuprequests below). */
 	wl_event_loop_add_idle(loop, setuprequests, loop);
 	loadtheme();
+	loadblur();
 	loadscale();
 	if (!home)
 		return;

@@ -11,13 +11,14 @@ static int barheight  = 26;
 static int sidemargin = 8;
 
 /* Its look is the user's, from the Bar Settings panel (sxn-bar-settings:
- * the files style, text and opacity in ~/.config/scionux/bar): Auto
- * (the default), Glass, Solid or Minimal, and the text Auto, Light or Dark.
+ * the files style, text, opacity and blur in ~/.config/scionux/bar): Auto
+ * (the default), Glass, Blur, Solid or Minimal, and the text Auto, Light or Dark.
  * Auto keeps the wallpaper when the text is readable on it and adds the
  * least backdrop that makes it so; readable is mincontrast against the
  * lightest and darkest 5% of the wallpaper behind the bar (WCAG's 4.5:1
  * for text). */
 static const int glassopacity    = 62;    /* Glass's backdrop, percent, until the panel sets another */
+static const int blurdefault     = 12;    /* Blur's amount, 1 to 20 (dv_blurwidth), until the panel sets another */
 static const int barradius       = 10;    /* the corners when the panel says Round: picom's radius, as the panels' */
 static const double mincontrast  = 4.5;
 static const double solidedge    = 0.12;  /* Solid's bottom edge: the text colour, faint */
@@ -80,6 +81,6 @@ static const char *actioncmd = "sxn-bar-action";
 
 /* The Bar Settings panel (sxn-bar-settings), which a right click on an
  * empty part of the bar opens under the pointer. */
-static const int settingswidth = 380;  /* the card's whole width: four buttons with their labels */
+static const int settingswidth = 470;  /* the card's whole width: five buttons with their labels */
 static const int settingsgap   = 4;    /* between the bar and the card, as the other panels */
 static const int settingsedge  = 8;    /* how close the card comes to the screen's sides */

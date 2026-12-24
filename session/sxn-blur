@@ -1,0 +1,96 @@
+#!/bin/bash
+# Blur behind the windows: the terminals turn to frosted glass over the
+# wallpaper, in both sessions. Off unless turned on. The blur is dual Kawase,
+# picom's in the dwm session and SceneFX's in dwl.
+#   sxn-blur off|soft|deep   now, and kept for the next login
+#   sxn-blur amount [1-20]   how wide the blur is, or make it that; turns it on
+#   sxn-blur toggle          off, or the last one used
+#   sxn-blur state           off, soft or deep
+#   sxn-blur alpha           how solid the terminals are with it, nothing when off
+#   sxn-blur picom           picom's settings for it, nothing when off (sxn-dwm-scale)
+#
+# The terminals' background is part of the theme sxn-theme renders. dwl reads
+# the choice itself, and again when it changes (wm/dwl/config.h), and Mission
+# Control as it opens: the file is the choice and the amount, "deep 14".
+
+here="$(dirname "$(readlink -f "$0")")"
+state="$HOME/.local/state/scionux"
+choice="$state/blur"
+
+state() {
+  local now
+  read -r now _ 2>/dev/null <"$choice"
+  [[ $now == soft || $now == deep ]] && echo "$now" || echo off
+}
+usual() { [[ $1 == deep ]] && echo 14 || echo 8; }
+amount() { # of the choice in the file given
+  local now much
+  read -r now much 2>/dev/null <"$1"
+  [[ $much =~ ^[0-9]+$ ]] && (( much >= 1 && much <= 20 )) && echo "$much" || usual "$now"
+}
+# This display's picom, in the dwm session. Xfce's stays as it is.
+picom() {
+  if [[ -n ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} && ${XDG_CURRENT_DESKTOP:-} == dwm ]]; then
+    "$here/sxn-dwm-scale" picom follow
+  fi
+}
+turn() { # off, or a choice and its amount
+  local was
+  was=$(state)
+  [[ $was == off ]] || keep blur.before "$was $(amount "$choice")"
+  keep blur "$1"
+  [[ $was == "${1% *}" ]] || "$here/sxn-theme" again
+  picom
+}
+keep() { mkdir -p "$state" && echo "$2" >"$state/$1.tmp" && mv "$state/$1.tmp" "$state/$1"; }
+
+case ${1:-} in
+  off|soft|deep)
+    [[ $(state) == "$1" ]] && exit
+    [[ $1 == off ]] && turn off || turn "$1 $(usual "$1")"
+    ;;
+  amount)
+    now=$(state)
+    if [[ -z ${2:-} ]]; then
+      [[ $now == off ]] && amount "$state/blur.before" || amount "$choice"
+      exit
+    fi
+    [[ $2 =~ ^[0-9]+$ ]] && (( 10#$2 >= 1 && 10#$2 <= 20 )) || { echo "sxn-blur: an amount is 1 to 20" >&2; exit 2; }
+    if [[ $now == off ]]; then   # in the glass used last
+      read -r now _ 2>/dev/null <"$state/blur.before"
+      [[ $now == deep ]] || now=soft
+    fi
+    turn "$now $(( 10#$2 ))"
+    ;;
+  toggle)
+    if [[ $(state) == off ]]; then
+      exec "$0" amount "$("$0" amount)"
+    fi
+    exec "$0" off
+    ;;
+  state) state ;;
+  alpha)
+    case $(state) in
+      soft) echo 0.84 ;;
+      deep) echo 0.72 ;;
+    esac
+    ;;
+  picom)
+    [[ $(state) == off ]] && exit
+    strength=$(amount "$choice")
+    # Alacritty alone, by its own class and those sxn-ui term gives it: the
+    # blur costs nothing for any other app (the user's call), and those that
+    # draw see-through shadows round themselves would blur as a box. What lies under a terminal is
+    # left out, so it is the wallpaper that shows: its title bar's frame and
+    # the colours round it are windows right behind it.
+    glass="class_g ~= '^(sxn-terminal|sxn-agent|sxn-calc|sxn-console|sxn-ask|Alacritty)\$'"
+    cat <<CONF
+blur-method = "dual_kawase";
+blur-strength = $strength;
+blur-background-exclude = [ "!($glass)" ];
+transparent-clipping = true;
+transparent-clipping-exclude = [ "!($glass)" ];
+CONF
+    ;;
+  *) echo "usage: sxn-blur off|soft|deep|amount [1-20]|toggle|state|alpha|picom" >&2; exit 2 ;;
+esac

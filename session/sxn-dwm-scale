@@ -114,23 +114,34 @@ pointers() {
 
 # picom rounds the windows' corners in pixels. Your own picom.conf, which Xfce
 # uses too, stays as it is; above scale 1 picom runs on a copy with those
-# sizes multiplied.
+# sizes multiplied. In the dwm session the copy has the blur's settings in
+# place of yours while that is on (sxn-blur).
 compositor() {
-  local conf="" f copy="$run/sxn-picom-${DISPLAY//[^0-9]/_}.conf"
+  local conf="" f blur="" copy="$run/sxn-picom-${DISPLAY//[^0-9]/_}.conf"
   for f in "${XDG_CONFIG_HOME:-$HOME/.config}"/{picom.conf,picom/picom.conf}; do
     [[ -f $f ]] && { conf=$f; break; }
   done
-  if (( $1 == 100 )) || [[ -z $conf ]]; then
+  [[ ${XDG_CURRENT_DESKTOP:-} == dwm ]] && blur=$("$(dirname "$(readlink -f "$0")")/sxn-blur" picom)
+  if [[ -n $blur && -z $conf ]]; then   # no picom.conf: picom's own defaults
+    conf=/dev/null
+    blur="backend = \"glx\";"$'\n'"$blur"
+  fi
+  if [[ -z $conf ]] || { (( $1 == 100 )) && [[ -z $blur ]]; }; then
     rm -f "$copy"
     return 1
   fi
-  awk -v k="$1" '
+  awk -v k="$1" -v blur="$blur" '
+    # a setting of yours the blur has its own of, to the ; that ends it
+    blur != "" && !skip && /^[ \t]*(blur-|transparent-clipping)[a-z-]*[ \t]*[=:]/ { skip = 1 }
+    skip { line = $0; sub(/#.*/, "", line); if (line ~ /;[ \t]*$/) skip = 0; next }
     /^[ \t]*(corner-radius|shadow-radius|shadow-offset-x|shadow-offset-y)[ \t]*[=:]/ {
       match($0, /-?[0-9]+(\.[0-9]+)?/)
       n = substr($0, RSTART, RLENGTH) * k / 100
       $0 = substr($0, 1, RSTART - 1) int(n + (n < 0 ? -0.5 : 0.5)) substr($0, RSTART + RLENGTH)
     }
-    { print }' "$conf" >"$copy"
+    { print }
+    END { if (blur != "") print blur }' "$conf" >"$copy.new"
+  mv "$copy.new" "$copy"   # whole at once: a picom running on it reads it again
   echo "$copy"
 }
 
@@ -593,6 +604,15 @@ case ${1:-} in
     "$0" picom restart
     ;;
   picom) # picom with the sizes for the scale in use; restart: in place of this display's
+    if [[ ${2:-} == follow ]]; then   # new settings, with no restart when it runs on the copy
+      if conf=$(compositor "$(current)"); then
+        for pid in $(pgrep -u "$(id -u)" -x picom); do
+          tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | grep -qx "DISPLAY=$DISPLAY" || continue
+          tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | grep -qxF "$conf" && exit 0
+        done
+      fi
+      exec "$0" picom restart
+    fi
     if [[ ${2:-} == restart ]]; then
       pids=()
       for pid in $(pgrep -u "$(id -u)" -x picom); do

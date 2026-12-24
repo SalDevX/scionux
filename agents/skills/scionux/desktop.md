@@ -34,8 +34,9 @@ after they log out and back in. Their sizes and colours are the library's
 - The clock's formats, the font and sizes and the tray drawer are in
   `bar/config.h`. The bar's look is the user's, not config.h's: Bar Settings
   (`sxn-panel bar`, or a right click on an empty part of the bar) writes
-  `style` (auto, glass, solid, minimal), `corners` (square, round), `text`
-  (auto, light, dark) and `opacity` (10 to 100, Glass's) in
+  `style` (auto, glass, blur, solid, minimal), `corners` (square, round), `text`
+  (auto, light, dark), `opacity` (10 to 100, Glass's and Blur's) and `blur`
+  (1 to 20, how wide Blur's is) in
   `~/.config/scionux/bar/`, and the bar follows them at once. The bar draws
   its own corners; picom's `rounded-corners-exclude` must keep listing
   `class_g = 'sxn-bar'`, or picom rounds it whatever the setting. Auto, the default, reads the wallpaper behind the

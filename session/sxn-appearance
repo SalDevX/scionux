@@ -5,6 +5,8 @@
 #   sxn-appearance look new|classic|toggle      the icons and the window frame together
 #   sxn-appearance colours wallpaper|before|more  the wallpaper's, the theme before it, the picker
 #   sxn-appearance icons mono|theme|colour      the dock's, the app grid's and the title bars'
+#   sxn-appearance blur off|soft|deep           behind the terminals
+#   sxn-appearance amount 1-20                  of that blur
 #   sxn-appearance frame moving|still|off       round the focused window (dwm)
 #   sxn-appearance rain off|theme|green         over the wallpaper (dwm)
 #   sxn-appearance pattern alive|still         a living wallpaper's (dwm)
@@ -16,7 +18,7 @@ state="$HOME/.local/state/scionux"
 dock="${XDG_CONFIG_HOME:-$HOME/.config}/scionux/dock"
 export PATH="$here:$PATH"
 
-usage() { sed -n '4,11s/^# *//p' "$0" >&2; exit 2; }
+usage() { sed -n '4,13s/^# *//p' "$0" >&2; exit 2; }
 
 geticons() {
   local now
@@ -75,6 +77,8 @@ case ${1:-panel} in
     esac
     ;;
   icons) icons "${2:-}" ;;
+  blur) [[ ${2:-} == off || ${2:-} == soft || ${2:-} == deep ]] || usage; sxn-blur "$2" ;;
+  amount) [[ -n ${2:-} ]] || usage; sxn-blur amount "$2" ;;
   frame) [[ ${2:-} == moving || ${2:-} == still || ${2:-} == off ]] || usage; sxn-frame "$2" ;;
   rain) [[ ${2:-} == off || ${2:-} == theme || ${2:-} == green ]] || usage; sxn-rain "$2" ;;
   pattern) [[ ${2:-} == alive || ${2:-} == still ]] || usage; sxn-rain "$2" ;;
@@ -89,6 +93,8 @@ case ${1:-panel} in
       echo "before $now"
     fi
     echo "icons $(geticons)"
+    echo "blur $(sxn-blur state)"
+    echo "amount $(sxn-blur amount)"
     echo "frame $(sxn-frame state)"
     echo "rain $(sxn-rain state)"
     echo "pattern $(sxn-rain pattern)"

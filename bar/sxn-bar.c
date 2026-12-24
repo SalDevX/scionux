@@ -11,7 +11,7 @@
  * network, display and battery.
  *
  * Its look is the user's (the Bar Settings panel, sxn-bar-settings, which a
- * right click on an empty part of the bar opens): Auto, Glass, Solid or
+ * right click on an empty part of the bar opens): Auto, Glass, Blur, Solid or
  * Minimal, its corners Square or Round (drawn here: picom's config leaves
  * the bar out of its rounding), the text Auto, Light or Dark, Glass's
  * opacity; files in
@@ -20,7 +20,9 @@
  * under dwl the file sxn-background saved, cropped as swaybg fills) each
  * time it changes, and picks the theme's text with no backdrop if that is
  * readable there, else the theme's background colour as text, else the
- * least backdrop that makes the text readable.
+ * least backdrop that makes the text readable. Blur is Glass over the
+ * wallpaper blurred, which is drawn here once a wallpaper (makefrost):
+ * nothing else is ever behind the bar, so picom has nothing to blur.
  *
  * dwm's config.h hides dwm's own bar, keeps its space free, and publishes the
  * tags and layout on root window properties; this asks dwm to change them
@@ -156,17 +158,24 @@ static int wstatusfd = -1;
 /* The look: the user's choice, and what it comes to on the wallpaper: the
  * backdrop's colour and alpha, and the colour drawn on it (ink). The
  * wallpaper behind the bar is kept as samples, rgb triples. */
-enum { StyleAuto, StyleGlass, StyleSolid, StyleMinimal };
+enum { StyleAuto, StyleGlass, StyleBlur, StyleSolid, StyleMinimal };
 enum { TextAuto, TextLight, TextDark };
-static const char *stylenames[] = { "auto", "glass", "solid", "minimal" };
+static const char *stylenames[] = { "auto", "glass", "blur", "solid", "minimal" };
 static const char *textnames[]  = { "auto", "light", "dark" };
 static const char *cornernames[] = { "square", "round" };
-static int barstyle = StyleAuto, bartext = TextAuto, baropacity = glassopacity, barround;
+static int barstyle = StyleAuto, bartext = TextAuto, baropacity = glassopacity, barround, barblur = blurdefault;
 static char confdir[PATH_MAX];
 static int conffd = -1;
 static double ink[3] = { 1, 1, 1 }, backdrop[3], backalpha;
 static unsigned char *strip;
 static int nstrip;
+/* Blur's: the wallpaper behind the bar and as far under it as the widest
+ * blur reaches, at half its pixels, and what it comes to at the bar's size;
+ * both only while that's the style. froststrip is strip for it. */
+static cairo_surface_t *wallcrop, *frost;
+static double cropscale;      /* the crop's pixels to a unit */
+static unsigned char *froststrip;
+static int nfrost;
 
 static pid_t statuspid;
 static int statusfd = -1;
@@ -474,8 +483,12 @@ decidelook(void)
 	const double *want = bartext == TextLight ? (light ? theme.fg : theme.bg)
 	                   : bartext == TextDark ? (light ? theme.bg : theme.fg) : theme.fg;
 	double glass = baropacity / 100.0;
+	unsigned char *sharp = strip;
+	int nsharp = nstrip;
 
-	if (!wl && vis.depth != 32)
+	if (style == StyleBlur && !frost)
+		style = StyleGlass;   /* no wallpaper known */
+	if (!wl && vis.depth != 32 && style != StyleBlur)
 		style = StyleSolid;
 	switch (style) {
 	case StyleSolid:
@@ -483,6 +496,11 @@ decidelook(void)
 		break;
 	case StyleGlass:
 		setlook(pickink(want, glass), glass);
+		break;
+	case StyleBlur:   /* read on what is drawn, not on the sharp one */
+		strip = froststrip, nstrip = nfrost;
+		setlook(pickink(want, glass), glass);
+		strip = sharp, nstrip = nsharp;
 		break;
 	case StyleMinimal:
 		setlook(pickink(want, 0), 0);
@@ -531,6 +549,7 @@ readlook(void)
 	bartext = choice("text", textnames, LENGTH(textnames), TextAuto);
 	baropacity = choice("opacity", NULL, 0, glassopacity);
 	barround = choice("corners", cornernames, LENGTH(cornernames), 0);
+	barblur = choice("blur", NULL, 0, blurdefault);
 	baropacity = baropacity < 10 ? 10 : baropacity > 100 ? 100 : baropacity;
 }
 
@@ -560,14 +579,22 @@ watchlook(void)
 	readlook();
 }
 
+static void xreadstrip(void);
+static void wreadstrip(void);
+static void makefrost(void);
+
 /* The panel wrote a setting. */
 static void
 lookchanged(void)
 {
-	static const char *const names[] = { "style", "text", "opacity", "corners" };
+	static const char *const names[] = { "style", "text", "opacity", "corners", "blur" };
 
 	if (dv_runchanges(conffd, names, LENGTH(names))) {
 		readlook();
+		if (barstyle == StyleBlur && !wallcrop)   /* read for it only now */
+			wl ? wreadstrip() : xreadstrip();
+		else
+			makefrost();
 		decidelook();
 		needdraw = 1;   /* the corners alone decide nothing */
 	}
@@ -579,12 +606,96 @@ clearstrip(void)
 	free(strip);
 	strip = NULL;
 	nstrip = 0;
+	if (wallcrop)
+		cairo_surface_destroy(wallcrop);
+	wallcrop = NULL;
+}
+
+/* How far down the crop reaches, in pixels of a screen with k to a unit. */
+static int
+cropheight(double k)
+{
+	return dv_pixels(barheight, k) + (int)ceil(3 * dv_blurwidth(DV_MAXBLUR));
+}
+
+/* The blurred wallpaper for the Blur style, from wallcrop, or none in any
+ * other. It is shrunk, blurred small and stretched back. */
+static void
+makefrost(void)
+{
+	cairo_surface_t *small, *few;
+	cairo_t *cr;
+	double sigma, shrink;
+	int i, x, y, w, h, stride;
+	unsigned char *px;
+	uint32_t v;
+
+	if (frost)
+		cairo_surface_destroy(frost);
+	frost = NULL;
+	free(froststrip);
+	froststrip = NULL;
+	nfrost = 0;
+	if (barstyle != StyleBlur) {
+		if (wallcrop)
+			cairo_surface_destroy(wallcrop);
+		wallcrop = NULL;
+	}
+	if (!wallcrop || !surface || sw <= 0)
+		return;
+	/* three passes of radius 2 are 2.45 pixels wide, of radius 1 1.41 */
+	sigma = dv_blurwidth(barblur) / 2;
+	shrink = MAX(1, sigma / 2.45);
+	w = MAX(1, (int)ceil(cairo_image_surface_get_width(wallcrop) / shrink));
+	h = MAX(1, (int)ceil(cairo_image_surface_get_height(wallcrop) / shrink));
+	small = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+	cr = cairo_create(small);
+	cairo_scale(cr, 1 / shrink, 1 / shrink);
+	cairo_set_source_surface(cr, wallcrop, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+	cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	cairo_surface_flush(small);
+	for (i = 0; i < 3; i++)
+		dv_boxblur(cairo_image_surface_get_data(small), w, h, cairo_image_surface_get_stride(small),
+			sigma < 2 ? 1 : 2);
+	cairo_surface_mark_dirty(small);
+
+	frost = wl ? dv_scaledimage(CAIRO_FORMAT_RGB24, sw, barheight, dv_wscale(wsurf))
+	           : cairo_surface_create_similar(surface, CAIRO_CONTENT_COLOR, sw, barheight);
+	few = cairo_image_surface_create(CAIRO_FORMAT_RGB24, (sw + 3) / 4, MAX(1, barheight / 4));
+	for (i = 0; i < 2; i++) {   /* the bar's, and a few pixels of it to read */
+		cr = cairo_create(i ? few : frost);
+		if (i)
+			cairo_scale(cr, 0.25, 0.25);
+		cairo_scale(cr, shrink / cropscale, shrink / cropscale);
+		cairo_set_source_surface(cr, small, 0, 0);
+		cairo_pattern_set_filter(cairo_get_source(cr), i ? CAIRO_FILTER_NEAREST : CAIRO_FILTER_BILINEAR);
+		cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
+		cairo_paint(cr);
+		cairo_destroy(cr);
+	}
+	cairo_surface_destroy(small);
+	cairo_surface_flush(few);
+	px = cairo_image_surface_get_data(few);
+	stride = cairo_image_surface_get_stride(few);
+	w = cairo_image_surface_get_width(few), h = cairo_image_surface_get_height(few);
+	if ((froststrip = malloc(3 * (size_t)w * h)))
+		for (y = 0; y < h; y++)
+			for (x = 0; x < w; x++, nfrost++) {
+				memcpy(&v, px + y * stride + 4 * x, 4);
+				froststrip[3 * nfrost] = v >> 16 & 0xff;
+				froststrip[3 * nfrost + 1] = v >> 8 & 0xff;
+				froststrip[3 * nfrost + 2] = v & 0xff;
+			}
+	cairo_surface_destroy(few);
 }
 
 /* On X: the strip of the root's picture (feh's _XROOTPMAP_ID) behind the
  * bar, every other pixel each way. */
 static void
-xreadstrip(void)
+xreadsamples(void)
 {
 	unsigned long n, v;
 	unsigned char *d = getprop(root, atom[XRootPmapId], XA_PIXMAP, &n);
@@ -621,11 +732,47 @@ xreadstrip(void)
 	XDestroyImage(img);
 }
 
+static void
+xreadstrip(void)
+{
+	unsigned long n;
+	unsigned char *d;
+	Pixmap pm;
+	unsigned int pw, ph, bw, depth;
+	Window r;
+	int x, y, w, h;
+	cairo_surface_t *wall;
+	cairo_t *cr;
+
+	xreadsamples();
+	if (barstyle == StyleBlur) {
+		d = getprop(root, atom[XRootPmapId], XA_PIXMAP, &n);
+		pm = d && n ? (Pixmap)*(unsigned long *)d : None;
+		if (d)
+			XFree(d);
+		if (pm && XGetGeometry(dpy, pm, &r, &x, &y, &pw, &ph, &bw, &depth)
+			&& (int)depth == DefaultDepth(dpy, screen)) {
+			w = MIN(dv_pixels(sw, xk), (int)pw), h = MIN(cropheight(xk), (int)ph);
+			wall = cairo_xlib_surface_create(dpy, pm, DefaultVisual(dpy, screen), pw, ph);
+			wallcrop = cairo_image_surface_create(CAIRO_FORMAT_RGB24, MAX(1, w / 2), MAX(1, h / 2));
+			cr = cairo_create(wallcrop);
+			cairo_scale(cr, 0.5, 0.5);
+			cairo_set_source_surface(cr, wall, 0, 0);
+			cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+			cairo_paint(cr);
+			cairo_destroy(cr);
+			cairo_surface_destroy(wall);
+			cropscale = xk / 2;
+		}
+	}
+	makefrost();
+}
+
 /* Under dwl: the wallpaper sxn-background shows, filled into the bar's
  * output as swaybg -m fill does (scaled to cover it, centred), its strip
  * behind the bar. */
 static void
-wreadstrip(void)
+wreadsamples(void)
 {
 	char file[PATH_MAX];
 	int ow[8], oh[8], n, i, oheight = 0, iw, ih, stride, x, y, ix, iy;
@@ -667,7 +814,31 @@ wreadstrip(void)
 				strip[3 * nstrip + 1] = v >> 8 & 0xff;
 				strip[3 * nstrip + 2] = v & 0xff;
 			}
+	if (barstyle == StyleBlur) {
+		double u = dv_wscale(wsurf);
+		cairo_t *cr;
+
+		wallcrop = cairo_image_surface_create(CAIRO_FORMAT_RGB24, MAX(1, (int)(sw * u / 2)),
+			MAX(1, (int)(MIN(cropheight(u), oheight * u) / 2)));
+		cropscale = u / 2;
+		cr = cairo_create(wallcrop);
+		cairo_scale(cr, cropscale, cropscale);
+		cairo_translate(cr, x0, y0);
+		cairo_scale(cr, k, k);
+		cairo_set_source_surface(cr, img, 0, 0);
+		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+		cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
+		cairo_paint(cr);
+		cairo_destroy(cr);
+	}
 	cairo_surface_destroy(img);
+}
+
+static void
+wreadstrip(void)
+{
+	wreadsamples();
+	makefrost();
 }
 
 static unsigned long
@@ -1103,6 +1274,11 @@ paintbackdrop(cairo_t *cr)
 	if (round) {
 		dv_roundrect(cr, 0, 0, sw, barheight, barradius);
 		cairo_clip(cr);
+	}
+	if (frost) {   /* the blurred wallpaper, the backdrop over it */
+		cairo_set_source_surface(cr, frost, 0, 0);
+		cairo_paint(cr);
+		cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 	}
 	cairo_set_source_rgba(cr, backdrop[0], backdrop[1], backdrop[2], backalpha);
 	cairo_paint(cr);
@@ -1799,7 +1975,7 @@ wconfigure(DvWsurface *s, int w, int h, void *data)
 		if (surface)
 			cairo_surface_destroy(surface);
 		surface = dv_scaledimage(CAIRO_FORMAT_ARGB32, w, h, dv_wscale(s));
-		if (w != sw) {   /* the wallpaper behind it, on this output */
+		if (w != sw || dv_wscale(s) != wk) {   /* the wallpaper behind it, on this output */
 			sw = w;
 			wreadstrip();
 			decidelook();
