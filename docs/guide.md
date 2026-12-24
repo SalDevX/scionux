@@ -24,6 +24,12 @@ Notifications are in `notify/`, in place of dunst: cards hanging from the top-ri
 
 ## Themes and wallpapers
 
+Theme Settings (Super + Ctrl + O or the bar's menu, under Appearance) puts the look in one panel. New or Classic at the top changes the icons and the window frame together; under it the colours (the wallpaper's, the theme you had before, or More… for the picker), the icons (Silhouette, Wallpaper, Own) the frame (Moving, Still, Plain) and the digital rain (Off, the wallpaper's colours, Green) are each chosen alone. A choice shows at once and is kept. `sxn-appearance look toggle` flips the look from a key or a script.
+
+Digital rain (`rain/`, in the dwm session) falls over the wallpaper and only where you can see it: in the gaps between windows, faintly behind the bar, and not at all under a fullscreen window or while the screen is locked. To keep it off a part of a wallpaper, put a picture of the same shape in `~/.config/scionux/rain/`, white with that part black, named after the wallpaper with `.png` (for `forest.jpg`, `forest.png`).
+
+A wallpaper can live: with layers made for it in `~/.config/scionux/live/<its name>/`, light runs through its pattern and the rain falls in depth, behind what is near. Theme Settings has a switch for it (Alive, Still). What the layers hold is written at the top of `rain/live.c`.
+
 The theme and background pickers are the image picker, in `picker/`: a carousel over the desktop, the image picked large in the middle and the others as slanted, dimmed slices either side. Left and Right (or Tab, or the wheel) move through them, as does moving the pointer across them; Enter or a click picks, Escape or a click away cancels. The theme picker (`Super + Shift + Ctrl + Space`, or Appearance › Theme) shows each theme's `preview.png` with its name underneath, and typing narrows it; the background picker (`Super + Ctrl + Space`, or Appearance › Background) shows the current theme's own wallpapers (its `backgrounds/`) first, then those in `/usr/share/backgrounds/scionux` and `~/Pictures/Wallpapers`. Images are decoded once, on a thread of their own, and kept in `~/.cache/scionux/picker/`; the session makes them at login, at low priority, so the pickers open at once.
 
 ## Web apps
@@ -141,7 +147,7 @@ The coding agents know how this desktop is made. `agents/skills/` holds Scionux'
 
 | What | Where it goes | How it shows |
 | --- | --- | --- |
-| a theme | `~/.config/scionux/themes/<name>/` | the theme picker, `sxn-theme set <name>` |
+| a theme | `~/.config/scionux/themes/<name>/` | the theme picker, `sxn-theme set <name>`; `wallpaper` takes its colours from the wallpaper and follows it |
 | a bar plugin | `~/.config/scionux/bar/plugins/<name>/` | on the bar, left of its own icons, after `sxn-dwm-bar reload` |
 | an app | `~/Work/<name>`, a C program on `lib/` from a scaffold | the app grid, after `make install` |
 | a game | `~/Games/<name>/index.html`, three.js | the app grid and `sxn-game`, in a window of its own |

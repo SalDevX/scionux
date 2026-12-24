@@ -32,6 +32,7 @@ typedef struct {
 	double urgent[3];   /* red, or color1 */
 	double muted[3];    /* muted, or color8 */
 	double selection[3];/* selection */
+	double mark[3];      /* a second hue beside the accent: icon_mark, else magenta */
 } DvTheme;
 
 /* The theme's folder: ~/.local/state/scionux/current/theme, a link
@@ -46,6 +47,16 @@ void dv_themedefaults(DvTheme *t);
  * Returns 0 if there was no file. Cheap enough to call each time something
  * shows, so a new theme shows at once. */
 int dv_themeload(DvTheme *t);
+
+/* ---------------------------------------------------------------- color.c */
+
+/* sRGB's curve, each way, and OKLab (lightness 0 to 1, then two axes of
+ * colour), where equal steps look equal. dv_fromlab clamps what the screen
+ * can't show and returns 0 when it had to. */
+double dv_tolinear(double v);
+double dv_fromlinear(double v);
+void dv_tolab(const double rgb[3], double lab[3]);
+int dv_fromlab(const double lab[3], double rgb[3]);
 
 /* "#rrggbb" into rgb; returns 0, and leaves rgb, if s isn't one. */
 int dv_parsehex(const char *s, double rgb[3]);
@@ -251,6 +262,12 @@ extern double dv_iconk;
 /* Whether an icon is all one colour, like Gruvbox's silhouettes, so it can
  * be drawn in the theme's own. */
 int dv_iconmono(cairo_surface_t *s);
+
+/* Repaints an icon (an ARGB32 picture) in the theme's colours, in place: its
+ * dark parts deep, its middle the accent, its light parts near the text's
+ * colour, and the parts of another hue than most of it in the theme's second
+ * one, so a two-colour logo still reads. One colour becomes the accent. */
+void dv_icontheme(cairo_surface_t *s, const DvTheme *t);
 
 /* ----------------------------------------------------------------- image.c */
 

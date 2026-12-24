@@ -22,6 +22,10 @@ written, `{{ accent_strip }}` without its `#`), points
 program recolour, and touches Alacritty's file so open terminals do too. If the
 theme has a `backgrounds/` folder, its first image becomes the wallpaper.
 
+- **Colours from the wallpaper**: `sxn-theme set wallpaper`, a theme made from
+  the current picture and made again each time the wallpaper changes. Picking
+  any other theme ends it. To keep one, copy
+  `~/.local/state/scionux/themes/wallpaper/` to `~/.config/scionux/themes/<new-name>/`.
 - **Tweak a stock theme** by copying it to `~/.config/scionux/themes/<new-name>/`
   and changing the copy, then `sxn-theme set <new-name>`. Never edit
   `$scionux/themes/` for the user's own taste: it is the project's.
@@ -32,6 +36,14 @@ theme has a `backgrounds/` folder, its first image becomes the wallpaper.
   keys every theme has.
 - `sxn-agent look theme <name>` draws a theme as a desktop and checks it
   without switching to it.
+
+## The colours round the focused window
+
+In the dwm session a slow loop of colours moves round it: `sxn-frame moving|still|off`.
+They are the theme's `frame_colors = "#rrggbb #rrggbb ..."` (two to eight) when
+its `colors.toml` has that line, else its accent, magenta, blue and cyan. The
+speed and thickness are in `$scionux/frame/config.h`: rebuild with
+`make -C $scionux/frame`, then `sxn-frame off` and `moving`.
 
 ## Backgrounds
 

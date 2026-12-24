@@ -22,6 +22,7 @@ learn|\U000f09d1|Learn||
 system|\U0000f011|System||
 
 appearance.theme|\U000f0e0c|Theme|sxn-theme menu|
+appearance.settings|\U000f0493|Theme Settings|sxn-appearance|
 appearance.background|\U0000f03e|Background|sxn-background menu|
 
 trigger.capture|\U0000f030|Capture||

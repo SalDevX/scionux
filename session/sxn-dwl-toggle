@@ -1,6 +1,6 @@
 #!/bin/bash
 # The toggle menu (Super + Ctrl + O), and each toggle on its own.
-#   sxn-dwl-toggle [menu|nightlight|idle|silence]
+#   sxn-dwl-toggle [menu|nightlight|idle|silence|look]
 
 state() { pgrep -x "$1" >/dev/null && echo on || echo off; }
 
@@ -28,17 +28,24 @@ silence() {
   fi
 }
 
+# New or classic icons (and, in dwm, the window frame).
+look() { sxn-appearance look toggle; }
+
 case ${1:-menu} in
   nightlight) nightlight ;;
   idle) idle ;;
   silence) silence ;;
+  look) look ;;
   menu)
     choice="$(printf '%s\n' "Nightlight ($(sxn-nightlight state))" "Locking on idle ($(state swayidle))" \
-      "Silence notifications" | sxn-ui menu "Toggle:")"
+      "Silence notifications" "Look ($(sxn-appearance state | sed -n 's/^look //p'))" \
+      "Theme settings" | sxn-ui menu "Toggle:")"
     case $choice in
       Nightlight*) nightlight ;;
       "Locking on idle"*) idle ;;
       "Silence notifications") silence ;;
+      "Look"*) look ;;
+      "Theme settings") sxn-appearance ;;
     esac
     ;;
 esac

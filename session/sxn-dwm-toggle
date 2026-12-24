@@ -1,6 +1,6 @@
 #!/bin/bash
 # The toggle menu (Super + Ctrl + O), and each toggle on its own.
-#   sxn-dwm-toggle [menu|nightlight|idle|silence]
+#   sxn-dwm-toggle [menu|nightlight|idle|silence|frame|rain|look]
 
 state() { pgrep -u "$USER" -x "$1" >/dev/null && echo on || echo off; }
 
@@ -32,17 +32,33 @@ silence() {
   fi
 }
 
+# The colours moving round the focused window.
+frame() { sxn-frame toggle; }
+rain() { sxn-rain toggle; }
+
+# The icons and the window frame together, new or classic.
+look() { sxn-appearance look toggle; }
+
 case ${1:-menu} in
   nightlight) nightlight ;;
   idle) idle ;;
   silence) silence ;;
+  frame) frame ;;
+  rain) rain ;;
+  look) look ;;
   menu)
     choice="$(printf '%s\n' "Nightlight ($(sxn-nightlight state))" "Locking on idle ($(state xss-lock))" \
-      "Silence notifications ($(sxn-notify quiet))" | sxn-ui menu "Toggle:")"
+      "Silence notifications ($(sxn-notify quiet))" "Window colours ($(sxn-frame state))" \
+      "Digital rain ($(sxn-rain state))" \
+      "Look ($(sxn-appearance state | sed -n 's/^look //p'))" "Theme settings" | sxn-ui menu "Toggle:")"
     case $choice in
       Nightlight*) nightlight ;;
       "Locking on idle"*) idle ;;
       "Silence notifications"*) silence ;;
+      "Window colours"*) frame ;;
+      "Digital rain"*) rain ;;
+      "Look"*) look ;;
+      "Theme settings") sxn-appearance ;;
     esac
     ;;
 esac

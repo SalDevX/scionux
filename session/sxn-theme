@@ -2,7 +2,15 @@
 # Themes for the Scionux sessions (dwm and dwl). A theme is a colors.toml (the
 # palette's named colours and color0 to color15); each template in themed/ is rendered with its colours,
 # {{ name }} giving a colour as written and {{ name_strip }} without its '#'.
-#   sxn-theme [menu|set <name>|list|current|restore]
+#   sxn-theme [menu|set <name>|colours <name>|list|current|restore|follow]
+#
+# colours is set without the theme's own wallpaper or a notification. The
+# theme in use when wallpaper is picked is kept in theme.before, to go back to
+# (sxn-appearance).
+#
+# The theme named wallpaper is made from the wallpaper (palette/sxn-palette)
+# and made again when that changes: sxn-background runs `follow`, which does
+# nothing in any other theme.
 #
 # Themes come from the repo's themes/ and from ~/.config/scionux/themes/, the
 # latter winning. The rendered theme lands in ~/.local/state/scionux/theme/,
@@ -13,8 +21,15 @@ root="$(dirname "$(readlink -f "$0")")/.."
 state="$HOME/.local/state/scionux"
 theme_dirs=("$HOME/.config/scionux/themes" "$root/themes")
 
+palette="$root/palette/sxn-palette"
+made="$state/themes/wallpaper"
+
 theme_path() {
   local dir
+  if [[ $1 == wallpaper ]]; then
+    [[ -f $made/colors.toml ]] && echo "$made"
+    return
+  fi
   for dir in "${theme_dirs[@]}"; do
     if [[ -f $dir/$1/colors.toml ]]; then
       echo "$dir/$1"
@@ -25,8 +40,29 @@ theme_path() {
 }
 
 list() {
-  find "${theme_dirs[@]}" -mindepth 2 -maxdepth 2 -name colors.toml -printf '%h\n' 2>/dev/null \
-    | xargs -rn1 basename | sort -u
+  {
+    find "${theme_dirs[@]}" -mindepth 2 -maxdepth 2 -name colors.toml -printf '%h\n' 2>/dev/null \
+      | xargs -rn1 basename
+    [[ -x $palette ]] && echo wallpaper
+  } | sort -u
+}
+
+# Makes the wallpaper's theme, unless the one there is this picture's already.
+# A picture that can't be read leaves the last one's.
+make_palette() {
+  local picture first
+  picture="$("$root/session/sxn-background" current)"
+  if [[ -f $made/colors.toml ]]; then
+    IFS= read -r first <"$made/colors.toml"
+    [[ $first == "# From $picture" && $made/colors.toml -nt $picture && $made/colors.toml -nt $palette ]] && return
+  fi
+  mkdir -p "$made"
+  if { printf '# From %s\n' "$picture"; "$palette" "$picture"; } >"$made/colors.next"; then
+    mv "$made/colors.next" "$made/colors.toml"
+  else
+    rm -f "$made/colors.next"
+    [[ -f $made/colors.toml ]]
+  fi
 }
 
 current() {
@@ -96,8 +132,20 @@ apply() {
   fi
 }
 
+# One at a time: wallpapers picked in quick succession each ask for one, and
+# the last to run reads the wallpaper that stayed.
 set_theme() {
+  local lock
+  mkdir -p "$state"
+  { flock "$lock"; change_theme "$1"; } {lock}>"$state/theme.lock"
+  local result=$?
+  exec {lock}>&-
+  return "$result"
+}
+
+change_theme() {
   local name=$1 src
+  [[ $name != wallpaper ]] || make_palette
   if ! src="$(theme_path "$name")"; then
     echo "sxn-theme: no theme named $name" >&2
     return 1
@@ -120,6 +168,8 @@ set_theme() {
     ln -sfn "$src" "$HOME/.local/state/omarchy/current/theme"
   fi
 
+  [[ $name == wallpaper && $(current) != wallpaper ]] && current >"$state/theme.before"
+
   # Written last: dwl watches for it to recolour.
   printf '%s\n' "$name" >"$state/theme.name.tmp"
   mv "$state/theme.name.tmp" "$state/theme.name"
@@ -140,9 +190,11 @@ case ${1:-menu} in
   list) list ;;
   current) current ;;
   set) pick "$2" ;;
+  colours) set_theme "$2" && apply ;;
   # At login, before anything themed starts: render again, so templates added
   # since the theme was picked exist too.
   restore) set_theme "$(current)" ;;
+  follow) [[ $(current) == wallpaper ]] && set_theme wallpaper && apply ;;
   menu)
     # The theme picker: each theme's preview.png in the carousel
     # (picker/sxn-picker), named under it, narrowed by typing. Without the
@@ -152,6 +204,7 @@ case ${1:-menu} in
       rows="" selected=""
       while IFS= read -r name; do
         preview="$(theme_path "$name")/preview.png"
+        [[ $name == wallpaper ]] && preview="$("$root/session/sxn-background" current)"
         [[ -f $preview ]] || preview=""
         label="${name//[-_]/ }"
         label="$(sed 's/\b\(.\)/\u\1/g' <<<"$label")"

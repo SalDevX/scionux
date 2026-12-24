@@ -7,7 +7,7 @@
 #   make clean      remove what make built
 #   make install    add the sessions to the login screen (asks for sudo)
 
-PROGRAMS = bar dock menu notify picker polkit osd lock mission network agents colab power audio bluetooth calendar display media elsewhen moon intro
+PROGRAMS = bar dock menu notify picker polkit osd lock mission network agents colab power audio bluetooth calendar display media elsewhen moon intro palette frame rain appearance
 JOBS    ?= $(shell nproc)
 
 all: dwm $(PROGRAMS)

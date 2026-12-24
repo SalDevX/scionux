@@ -80,7 +80,7 @@ static const char *posnames[]  = { "bottom", "left", "right" };
 /* Its look, from ~/.config/scionux/dock/style and icons. */
 enum { StyleGlass, StyleSolid, StyleMinimal };
 static const char *stylenames[] = { "glass", "solid", "minimal" };
-static const char *iconnames[]  = { "mono", "colour" };
+static const char *iconnames[]  = { "mono", "theme", "colour" };
 
 enum { NetClientList, NetCurrentDesktop, NetActiveWindow, NetWMDesktop, NetWMState,
 	NetWMStateFullscreen, NetWMStateSkipTaskbar, NetWMIcon, NetWMWindowType, NetWMWindowTypeDock,
@@ -168,7 +168,11 @@ static int nopinsfile; /* the pins are the defaults, not yet in the file */
 static int visibility = VisAuto;
 static int position = PosBottom;
 static int style = StyleGlass;
-static int coloricons; /* the icon theme's full colour, not silhouettes */
+/* The icons' style: silhouettes in the text's colour (and what has none in
+ * its own colours), every icon repainted in the theme's colours, or each in
+ * its own. */
+enum { IconsMono, IconsTheme, IconsColour };
+static int iconstyle;
 static int wantsize = defaulticon; /* ~/.config/scionux/dock/size */
 static int iconsize = defaulticon; /* that, or less when the dock wouldn't fit along its edge */
 
@@ -797,7 +801,7 @@ geticon(Item *it)
 			return ic;
 	/* silhouettes come from the theme's small set; colour from the set
 	 * for the size drawn (Gruvbox's 48px set is in colour) */
-	int lookup = coloricons ? (iconpx() > 48 ? iconpx() : 48) : iconlookup;
+	int lookup = iconstyle != IconsMono ? (iconpx() > 48 ? iconpx() : 48) : iconlookup;
 
 	if (it->entry)
 		themed = !!(s = dv_icon(it->entry->icon, lookup, iconpx()));
@@ -812,7 +816,9 @@ geticon(Item *it)
 	ic = ecalloc(1, sizeof *ic);
 	ic->key = xstrdup(it->key);
 	ic->surface = s;
-	ic->mono = !coloricons && tinticons && themed && dv_iconmono(s);
+	ic->mono = iconstyle == IconsMono && tinticons && themed && dv_iconmono(s);
+	if (iconstyle == IconsTheme)
+		dv_icontheme(s, &theme);
 	ic->next = icons;
 	icons = ic;
 	return ic;
@@ -848,7 +854,7 @@ static void
 publishicons(void)
 {
 	static const int px = 32;
-	int i, j, lookup = coloricons ? 48 : iconlookup, w = 0, h = 0, x, y, stride;
+	int i, j, lookup = iconstyle != IconsMono ? 48 : iconlookup, w = 0, h = 0, x, y, stride;
 	cairo_surface_t *s;
 	unsigned long *data, a, v;
 	unsigned char *row;
@@ -871,12 +877,14 @@ publishicons(void)
 					cairo_surface_destroy(s);
 					break;
 				}
+				if (iconstyle == IconsTheme)
+					dv_icontheme(s, &theme);
 				cairo_surface_flush(s);
 				w = cairo_image_surface_get_width(s);
 				h = cairo_image_surface_get_height(s);
 				stride = cairo_image_surface_get_stride(s);
 				data = ecalloc(3 + w * h, sizeof *data);
-				data[0] = !coloricons && tinticons && dv_iconmono(s);
+				data[0] = iconstyle == IconsMono && tinticons && dv_iconmono(s);
 				data[1] = w;
 				data[2] = h;
 				for (y = 0; y < h; y++) {
@@ -918,6 +926,8 @@ addpin(const char *id)
 	pins = realloc(pins, (npins + 1) * sizeof *pins);
 	pins[npins++] = xstrdup(id);
 }
+
+static void forgetgridicons(void);
 
 static void
 loadconfig(void)
@@ -991,16 +1001,20 @@ loadconfig(void)
 			fclose(f);
 		}
 		{
-			int colour = 0;
+			int want = IconsMono;
 			snprintf(path, sizeof path, "%s/icons", confdir);
 			if ((f = fopen(path, "r"))) {
 				if (fgets(line, sizeof line, f))
-					colour = !strcmp(trim(line), iconnames[1]);
+					for (i = 0; i < LENGTH(iconnames); i++)
+						if (!strcmp(trim(line), iconnames[i]))
+							want = i;
 				fclose(f);
 			}
-			if (colour != coloricons) {
-				coloricons = colour;
+			if (want != iconstyle) {
+				iconstyle = want;
 				forgeticons();
+				forgetgridicons();
+				needgrid = 1;
 			}
 		}
 		if (pos != position) {
@@ -2439,7 +2453,9 @@ gridiconof(Entry *e)
 	ic = ecalloc(1, sizeof *ic);
 	ic->key = xstrdup(e->id);
 	ic->surface = s; /* none is remembered too, so it isn't looked for again */
-	ic->mono = tinticons && s && dv_iconmono(s);
+	ic->mono = iconstyle != IconsTheme && tinticons && s && dv_iconmono(s);
+	if (iconstyle == IconsTheme && s)
+		dv_icontheme(s, &theme);
 	ic->next = gicons;
 	gicons = ic;
 	return ic;
@@ -3302,6 +3318,11 @@ handle(XEvent *ev)
 				}
 			} else if (ev->xproperty.atom == atom[SxnTheme]) {
 				loadcolors();
+				if (iconstyle == IconsTheme) {   /* painted in the old one's */
+					forgeticons();
+					forgetgridicons();
+					needupdate = 1;   /* the title bars' too */
+				}
 				needdraw = needgrid = 1;
 			}
 			break;
@@ -3803,6 +3824,7 @@ readfds(int ino, int confwd, int inoready, int menuready, int vscanready, int se
 					if (ie->len && !strcmp(ie->name, "theme.name")) {
 						loadcolors();
 						forgeticons();
+						forgetgridicons();
 						needdraw = needgrid = 1;
 					}
 				} else if (ie->len && endswith(ie->name, ".desktop"))

@@ -55,7 +55,7 @@ after they log out and back in. Their sizes and colours are the library's
   `left` or `right`. Its icons' size in px: `size` beside it (24 to 64,
   default 36; drawn smaller when the dock wouldn't fit along its edge).
   Its look: `style` (`glass`, `solid`, `minimal`) and `icons` (`mono`,
-  `colour`).
+  `theme`: every icon repainted in the theme's colours, `colour`).
   The settings panel (`dock/sxn-dock-settings`, Dock Settings… at the
   end of the dock's right-button menu) writes all five.
   When it shows: `~/.config/scionux/dock/visibility`, one of `always`,

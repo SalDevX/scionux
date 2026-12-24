@@ -124,7 +124,11 @@ lines: `head -20 "$scionux/session/sxn-theme"`. The ones a customization uses mo
 sxn-theme [menu|set <name>|list|current]       themes
 sxn-background [menu|list|current|set <file>]  wallpapers
 sxn-dwm-menu [id]                              the system menu (Super + Escape at system)
-sxn-dwm-toggle [menu|nightlight|idle|silence]  the toggles beside the clock
+sxn-dwm-toggle [menu|nightlight|idle|silence|frame|rain|look]  the toggles beside the clock
+sxn-appearance [look|colours|icons|frame ...]  Theme Settings, or one of its choices (look new|classic|toggle)
+sxn-rain [off|theme|green|toggle|state]        digital rain over the wallpaper (dwm)
+sxn-rain [alive|still|pattern]                 living wallpapers' moving light (dwm)
+sxn-frame [moving|still|off|toggle|state]      the colours round the focused window (dwm)
 sxn-nightlight [on|off|toggle|state]           the night light (gammastep, sunset to sunrise)
 sxn-dwm-capture [menu|screenshot|record|…]     screenshots, recordings, the colour picker
 sxn-panel <audio|network|bluetooth|power|calendar|agents>

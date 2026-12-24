@@ -1,0 +1,55 @@
+#!/bin/bash
+# The colours moving round the focused window in the dwm session
+# (frame/sxn-frame), on unless turned off.
+#   sxn-frame start            at login: run it, unless it was turned off
+#   sxn-frame moving|still|off   now, and kept for the next login
+#   sxn-frame toggle           off, or moving again
+#   sxn-frame state            moving, still or off
+#   sxn-frame pause|resume     around the lock screen
+#   sxn-frame quit             at logout
+
+root="$(dirname "$(readlink -f "$0")")/.."
+choice="${XDG_STATE_HOME:-$HOME/.local/state}/scionux/frame"
+
+# This display's, never another session's.
+running() {
+  local pid
+  for pid in $(pgrep -u "$USER" -x sxn-frame); do
+    [[ $(readlink "/proc/$pid/exe") == */frame/sxn-frame* ]] || continue   # not this script
+    tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | grep -qx "DISPLAY=$DISPLAY" && echo "$pid"
+  done
+}
+tell() {
+  local pid
+  for pid in $(running); do kill "-$1" "$pid"; done
+}
+state() {
+  local now
+  now="$(cat "$choice" 2>/dev/null)"
+  [[ $now == off || $now == still ]] && echo "$now" || echo moving
+}
+keep() { mkdir -p "$(dirname "$choice")" && echo "$1" >"$choice.tmp" && mv "$choice.tmp" "$choice"; }
+args() { [[ $(state) == still ]] && echo --still; }
+
+case ${1:-} in
+  start) [[ $(state) != off ]] && exec "$root/frame/sxn-frame" $(args) ;;
+  moving|on|still)
+    want=${1/on/moving}
+    [[ $(state) == "$want" && -n $(running) ]] && exit
+    keep "$want"
+    [[ -n ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} ]] || exit 0
+    # One a display: the new one starts once the old has gone.
+    for pid in $(running); do
+      kill "$pid"
+      timeout 2 tail --pid="$pid" -s 0.05 -f /dev/null
+    done
+    setsid -f "$root/frame/sxn-frame" $(args) </dev/null >/dev/null 2>&1
+    ;;
+  off) keep off; tell TERM ;;
+  toggle) if [[ $(state) == off ]]; then "$0" moving; else "$0" off; fi ;;
+  state) state ;;
+  quit) tell TERM ;;   # at logout: the choice stays
+  pause) tell USR1 ;;
+  resume) tell USR2 ;;
+  *) echo "usage: sxn-frame start|moving|still|off|toggle|state|pause|resume|quit" >&2; exit 2 ;;
+esac

@@ -173,6 +173,8 @@ else
 fi
 start sxn-dwm-bar               # the top bar
 start sxn-dock                  # the dock
+start sxn-rain start            # digital rain over the wallpaper, if turned on
+start sxn-frame start           # colours moving round the focused window, unless turned off
 start sxn-osd daemon            # the OSD, for the volume and brightness keys
 [[ -x $root/media/sxn-media ]] && start sxn-media daemon  # what's playing: the bar, the card, the media keys
 start sxn-dwm-gestures          # trackpad gestures (session/gestures.conf)
@@ -206,5 +208,7 @@ printf '%s off\n' "$(date +%s)" >>"$screenlog"
 kill "${pids[@]}" 2>/dev/null
 pkill -u "$USER" -x xss-lock   # sxn-dwm-toggle may have restarted it
 sxn-nightlight stop
+sxn-rain quit
+sxn-frame quit                 # turned off and on since, it isn't one of the pids above
 systemctl --user unset-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XCURSOR_THEME XCURSOR_SIZE
 exit $status

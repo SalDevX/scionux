@@ -18,6 +18,10 @@
 /menu/sxn-menu
 /notify/sxn-notify
 /picker/sxn-picker
+/palette/sxn-palette
+/frame/sxn-frame
+/rain/sxn-rain
+/appearance/sxn-appearance
 /polkit/sxn-polkit
 /osd/sxn-osd
 /lock/sxn-lock

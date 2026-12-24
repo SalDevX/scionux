@@ -1,0 +1,97 @@
+#!/bin/bash
+# The theme settings panel (appearance/sxn-appearance), and each of its
+# choices on its own.
+#   sxn-appearance                              open the panel, or close it
+#   sxn-appearance look new|classic|toggle      the icons and the window frame together
+#   sxn-appearance colours wallpaper|before|more  the wallpaper's, the theme before it, the picker
+#   sxn-appearance icons mono|theme|colour      the dock's, the app grid's and the title bars'
+#   sxn-appearance frame moving|still|off       round the focused window (dwm)
+#   sxn-appearance rain off|theme|green         over the wallpaper (dwm)
+#   sxn-appearance pattern alive|still         a living wallpaper's (dwm)
+#   sxn-appearance state                        what each is now, a line each
+
+here="$(dirname "$(readlink -f "$0")")"
+root="$here/.."
+state="$HOME/.local/state/scionux"
+dock="${XDG_CONFIG_HOME:-$HOME/.config}/scionux/dock"
+export PATH="$here:$PATH"
+
+usage() { sed -n '4,11s/^# *//p' "$0" >&2; exit 2; }
+
+geticons() {
+  local now
+  now="$(cat "$dock/icons" 2>/dev/null)"
+  [[ $now == theme || $now == colour ]] && echo "$now" || echo mono
+}
+icons() {
+  [[ $1 == mono || $1 == theme || $1 == colour ]] || usage
+  # Replaced whole, so the dock never reads half a file.
+  mkdir -p "$dock" && echo "$1" >"$dock/icons.tmp" && mv "$dock/icons.tmp" "$dock/icons"
+}
+
+getlook() {
+  case "$(geticons) $(sxn-frame state)" in
+    "theme moving") echo new ;;
+    "mono off") echo classic ;;
+    # dwl has no frame of ours: the icons alone say
+    theme\ *) [[ -n ${WAYLAND_DISPLAY:-} ]] && echo new || echo mixed ;;
+    mono\ *) [[ -n ${WAYLAND_DISPLAY:-} ]] && echo classic || echo mixed ;;
+    *) echo mixed ;;
+  esac
+}
+
+before() {
+  local name
+  name="$(cat "$state/theme.before" 2>/dev/null)"
+  echo "${name:-scionux}"
+}
+
+case ${1:-panel} in
+  panel)
+    # Open already, on this display: close it.
+    for pid in $(pgrep -u "$USER" -x sxn-appearance); do
+      [[ $(readlink "/proc/$pid/exe") == */appearance/sxn-appearance* ]] || continue
+      tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" \
+        | grep -qx "${WAYLAND_DISPLAY:+WAYLAND_}DISPLAY=${WAYLAND_DISPLAY:-$DISPLAY}" && kill "$pid" && exit
+    done
+    exec "$root/appearance/sxn-appearance"
+    ;;
+  look)
+    want=${2:-}
+    [[ $want == toggle ]] && { [[ $(getlook) == new ]] && want=classic || want=new; }
+    case $want in
+      new) icons theme; sxn-frame moving ;;
+      classic) icons mono; sxn-frame off ;;
+      *) usage ;;
+    esac
+    ;;
+  colours)
+    case ${2:-} in
+      wallpaper) sxn-theme colours wallpaper ;;
+      # The wallpaper stays: only the colours go back.
+      before) sxn-theme colours "$(before)" ;;
+      more) sleep 0.2; exec sxn-theme menu ;;   # once the panel has let the keyboard go
+      *) usage ;;
+    esac
+    ;;
+  icons) icons "${2:-}" ;;
+  frame) [[ ${2:-} == moving || ${2:-} == still || ${2:-} == off ]] || usage; sxn-frame "$2" ;;
+  rain) [[ ${2:-} == off || ${2:-} == theme || ${2:-} == green ]] || usage; sxn-rain "$2" ;;
+  pattern) [[ ${2:-} == alive || ${2:-} == still ]] || usage; sxn-rain "$2" ;;
+  state)
+    now="$(sxn-theme current)"
+    echo "look $(getlook)"
+    if [[ $now == wallpaper ]]; then
+      echo "colours wallpaper"
+      echo "before $(before)"
+    else
+      echo "colours before"
+      echo "before $now"
+    fi
+    echo "icons $(geticons)"
+    echo "frame $(sxn-frame state)"
+    echo "rain $(sxn-rain state)"
+    echo "pattern $(sxn-rain pattern)"
+    ;;
+  *) usage ;;
+esac

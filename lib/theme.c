@@ -41,6 +41,7 @@ dv_themedefaults(DvTheme *t)
 	dv_parsehex("#f7768e", t->urgent);
 	dv_parsehex("#595959", t->muted);
 	dv_parsehex("#2a3350", t->selection);
+	dv_parsehex("#bb9af7", t->mark);
 }
 
 int
@@ -58,6 +59,7 @@ dv_themeload(DvTheme *t)
 		{ "red", "color1", t->urgent, 0 },
 		{ "muted", "color8", t->muted, 0 },
 		{ "selection", NULL, t->selection, 0 },
+		{ "icon_mark", "magenta", t->mark, 0 },
 	};
 	char path[PATH_MAX + 16], line[256], key[64], val[16];
 	size_t i;

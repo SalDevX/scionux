@@ -70,7 +70,7 @@ Each program is a folder of its own, in C on the shared library in `lib/`, with 
 | --- | --- |
 | `dwm/` | dwm 6.8, cloned by `tools/fetch-upstream`. All our changes live in `config.h`, a link to `wm/dwm/config.h`; `dwm.c` is upstream's, untouched |
 | `dwl/` | dwl v0.9, cloned by `tools/fetch-upstream`, for the Wayland session. Our changes live in `config.h` (a link to `wm/dwl/config.h`) and `wm/dwl/scionux.patch`: one line in `dwl.c` (`setuptheme`), XWayland in `config.mk`, and SceneFX for the rounded corners (dwl-patches' `scenefx`, ported to v0.9) |
-| `wm/` | Our changes to dwm and dwl, kept here because their folders are other people's repositories |
+| `wm/` | Our changes to dwm, dwl and Folio, kept here because their folders are other people's repositories |
 | `lib/` | libscionux, what the C programs share: the theme, drawing helpers, the easing curves, the icon theme, pictures (JPEG, WebP and PNG, read by their first bytes), what's playing as the media daemon publishes it, the panels' controls (buttons, switch, text field, tooltip), and both kinds of window: X11's (popups, grabs, monitors, the session's scale) and Wayland's (layer surfaces, panels, the session lock, input, the displays and their scale). Linked into each statically |
 | `bar/` | The top bar, in C, for both sessions (a layer surface under dwl, in place of dwlb); its layout and glyphs are in `bar/config.h` |
 | `dock/` | The dock and the app grid, in C, for both sessions, and `sxn-dock-settings`, its settings panel; their sizes and pins are in `dock/config.h` |
@@ -95,12 +95,16 @@ Each program is a folder of its own, in C on the shared library in `lib/`, with 
 | `calendar/` | The clock's panel, in C: today written out, the year's progress (and a life's, from a birth year), the moon (its phase, how much is lit, the next new moon, quarter or full moon), and the month with ISO week numbers and the moon's phases on their days; `sxn-calendar --today YYYY-MM-DD` pretends it's another day |
 | `moon/` | Moon, an app in C++ on the library: the Moon's orbit seen from above, the Moon as it looks from here tonight (the real Moon, from NASA's maps of its colour and heights in `moon/data/`, lit per pixel from the Sun's place, turned by libration, red in the Earth's shadow during an eclipse; its height over the day) and Jupiter's four great moons, at any time: drag the month along the bottom or the Moon round its orbit, or play time forward. The astronomy is `lib/astro.c`, after Meeus; `sxn-moon --check` tests it against his worked examples. The calendar's moon opens it |
 | `dwlb/` | dwl's bar before `bar/` replaced it, built from source (cloned) and run only when `bar/` isn't built |
-| `folio/` | Folio, the file manager, built from source (cloned); `session/sxn-files` runs it |
+| `folio/` | Folio, the file manager, built from source (cloned, with `wm/folio/scionux.patch`: its preview can be dragged); `session/sxn-files` runs it |
 | `session/` | The session launchers and every `sxn-*` helper; the sessions put this folder on `PATH`. `sxn-dwm-*` belong to dwm, `sxn-dwl-*` to dwl, the rest serve both |
 | `tools/wl-test`, `tools/wl-pointer` | A headless dwl and a test pointer for it, to try a program on Wayland without a login |
 | `tools/hotkeys-pdf` | Draws `docs/hotkeys.pdf`, the keyboard map, from `dwm/config.h` (`tools/hotkeys-pdf dwl` for dwl's) |
 | `brand/`, `tools/logo` | The logo as SVG: the mark (SXN with the blue wedge), the wordmark, the two side by side, and the icon (SXN on a dark tile). `tools/logo` draws them from exact geometry |
 | `themes/`, `themed/` | Palettes as `colors.toml` files, and the templates rendered from them |
+| `frame/` | The colours moving round the focused window, in the dwm session |
+| `appearance/` | Theme Settings: the look, colours, icons, window frame and digital rain, in one panel |
+| `rain/` | Digital rain over the wallpaper, and living wallpapers drawn by the GPU, in the dwm session |
+| `palette/` | Makes the `wallpaper` theme: a palette from the current wallpaper, followed as it changes |
 | `models/catalog` | The local models that fit this machine |
 | `llama.cpp/`, `whisper.cpp/` | The local model runtimes, built from source (cloned) |
 | `upstream`, `tools/fetch-upstream` | The repositories cloned into the folders above, each at a pinned commit, and the script that clones them; none of them is committed here |

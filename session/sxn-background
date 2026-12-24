@@ -55,6 +55,8 @@ remember() {
   mkdir -p "$(dirname "$saved")"
   echo "$1" >"$saved"
   show "$1"
+  # The wallpaper theme's colours, when that's the theme.
+  setsid -f "$(dirname "$(readlink -f "$0")")/sxn-theme" follow </dev/null >/dev/null 2>&1
   # The lock's blurred copy, made now so locking never waits for it (on X
   # or Wayland: the lock knows which).
   local lock

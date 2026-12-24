@@ -1,0 +1,78 @@
+#!/bin/bash
+# Digital rain over the wallpaper in the dwm session (rain/sxn-rain), off
+# unless turned on.
+#   sxn-rain start             at login: run it, if it was turned on
+#   sxn-rain theme|green|off   in the theme's colours, in green, or none: now,
+#                              and kept for the next login
+#   sxn-rain toggle            off, or the theme's colours
+#   sxn-rain state             theme, green or off
+#   sxn-rain alive|still       a living wallpaper's pattern (rain/live.c), alive
+#                              unless told to be still
+#   sxn-rain pattern           alive or still
+#   sxn-rain pause|resume      around the lock screen
+#   sxn-rain quit              at logout
+
+root="$(dirname "$(readlink -f "$0")")/.."
+choice="${XDG_STATE_HOME:-$HOME/.local/state}/scionux/rain"
+
+# This display's, never another session's.
+running() {
+  local pid
+  for pid in $(pgrep -u "$USER" -x sxn-rain); do
+    [[ $(readlink "/proc/$pid/exe") == */rain/sxn-rain* ]] || continue   # not this script
+    tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | grep -qx "DISPLAY=$DISPLAY" && echo "$pid"
+  done
+}
+tell() {
+  local pid
+  for pid in $(running); do kill "-$1" "$pid"; done
+}
+state() {
+  local now
+  now="$(cat "$choice" 2>/dev/null)"
+  [[ $now == theme || $now == green ]] && echo "$now" || echo off
+}
+keep() { mkdir -p "$(dirname "$choice")" && echo "$1" >"$choice.tmp" && mv "$choice.tmp" "$choice"; }
+pattern="$choice-pattern"
+pattern() { [[ $(cat "$pattern" 2>/dev/null) == still ]] && echo still || echo alive; }
+args() {
+  case $(state) in green) echo --green ;; off) echo --dry ;; esac
+  [[ $(pattern) == still ]] && echo --still
+}
+# There is something to do: rain, or a wallpaper that could live.
+needed() {
+  [[ $(state) != off ]] || { [[ $(pattern) == alive ]] && compgen -G "${XDG_CONFIG_HOME:-$HOME/.config}/scionux/live/*/light.png" >/dev/null; }
+}
+# Runs it as chosen now, in place of the one there.
+apply() {
+  local pid
+  [[ -n ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} ]] || return 0
+  # One a display: the new one starts once the old has gone.
+  for pid in $(running); do
+    kill "$pid"
+    timeout 2 tail --pid="$pid" -s 0.05 -f /dev/null
+  done
+  needed && setsid -f "$root/rain/sxn-rain" $(args) </dev/null >/dev/null 2>&1
+  return 0
+}
+
+case ${1:-} in
+  start) needed && exec "$root/rain/sxn-rain" $(args) ;;
+  theme|green|off)
+    [[ $(state) == "$1" ]] && { [[ -n $(running) ]] || ! needed; } && exit
+    keep "$1"
+    apply
+    ;;
+  alive|still)
+    [[ $(pattern) == "$1" ]] && { [[ -n $(running) ]] || ! needed; } && exit
+    choice="$pattern" keep "$1"
+    apply
+    ;;
+  pattern) pattern ;;
+  toggle) if [[ $(state) == off ]]; then "$0" theme; else "$0" off; fi ;;
+  state) state ;;
+  quit) tell TERM ;;   # at logout: the choice stays
+  pause) tell USR1 ;;
+  resume) tell USR2 ;;
+  *) echo "usage: sxn-rain start|theme|green|off|toggle|state|alive|still|pattern|pause|resume|quit" >&2; exit 2 ;;
+esac

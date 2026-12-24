@@ -9,7 +9,7 @@
  *
  * Where the dock sits (the left, bottom or right edge), how large its icons
  * are, when it shows, and its style: the shelf (glass, solid or none) and
- * the icons (silhouettes or colour). Each choice is written at once to its
+ * the icons (silhouettes, the theme's colours or their own). Each choice is written at once to its
  * file in ~/.config/scionux/dock (position, size, visibility, style, icons),
  * which the dock follows, so the dock changes under the card as it is set. */
 #include <X11/Xlib.h>
@@ -54,9 +54,10 @@ static const char *visnotes[]   = {
 static const char *stylenames[] = { "glass", "solid", "minimal" };
 static const char *stylelabels[]= { "Glass", "Solid", "Minimal" };
 static const char *styleglyphs[]= { "\U000f00b5", "\U000f14fb", "\U000f01d8" };
-static const char *iconnames[]  = { "mono", "colour" };
-static const char *iconlabels[] = { "Silhouette", "Colour" };
-static const char *iconglyphs[] = { "\U000f0301", "\U000f03d8" };
+static const char *iconnames[]  = { "mono", "theme", "colour" };
+/* The middle one says Wallpaper when the theme is made from it. */
+static const char *iconlabels[] = { "Silhouette", "Theme", "Colour" };
+static const char *iconglyphs[] = { "\U000f0301", "\U000f02e9", "\U000f03d8" };
 enum { RowPosition, RowSize, RowShow, RowStyle, RowIcons, NROWS };
 #define MAXCHOICES 3
 
@@ -87,7 +88,7 @@ static struct { const char *file, **names; int n, *current; DvRect box[MAXCHOICE
 	[RowPosition] = { "position", posnames, 3, &position },
 	[RowShow]     = { "visibility", visnames, 3, &visibility },
 	[RowStyle]    = { "style", stylenames, 3, &style },
-	[RowIcons]    = { "icons", iconnames, 2, &icons },
+	[RowIcons]    = { "icons", iconnames, 3, &icons },
 };
 static DvRect sliderbox, sliderhit;
 static int cursoron, row = RowPosition, hotrow = -1, hotitem = -1, sliding;
@@ -165,6 +166,12 @@ readsettings(void)
 	position = readchoice("position", posnames, LENGTH(posnames), 1);
 	visibility = readchoice("visibility", visnames, LENGTH(visnames), 1);
 	style = readchoice("style", stylenames, LENGTH(stylenames), 0);
+	{
+		char real[PATH_MAX], *base = realpath(dv_themedir(), real) ? strrchr(real, '/') : NULL;
+
+		if (base && !strcmp(base, "/wallpaper"))
+			iconlabels[1] = "Wallpaper";
+	}
 	icons = readchoice("icons", iconnames, LENGTH(iconnames), 0);
 	snprintf(path, sizeof path, "%s/size", confdir);
 	if ((f = fopen(path, "r"))) {
