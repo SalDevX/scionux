@@ -43,14 +43,22 @@ up() {
   return 1
 }
 
+# Whether process $1 has $2 in its environment, and this test's runtime folder.
+ours() {
+  local env
+  env=$(tr '\0' '\n' 2>/dev/null </proc/"$1"/environ) || return
+  grep -qxF -- "$2" <<<"$env" && grep -qxF -- "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" <<<"$env"
+}
+
 down() {
   local socket=$1 p
   [[ $socket =~ ^wayland-[0-9]+$ ]] || { echo "usage: wl-test down wayland-N" >&2; return 2; }
+  # Tests side by side have a runtime folder each, and the same socket names.
   for p in $(pgrep -u "$USER"); do
-    tr '\0' '\n' 2>/dev/null </proc/$p/environ | grep -qx "WAYLAND_DISPLAY=$socket" && kill "$p" 2>/dev/null
+    [[ $p != "$$" ]] && ours "$p" "WAYLAND_DISPLAY=$socket" && kill "$p" 2>/dev/null
   done
   for p in $(pgrep -u "$USER" -x dwl); do
-    tr '\0' '\n' 2>/dev/null </proc/$p/environ | grep -qx 'SXN_WLTEST=1' && kill "$p"
+    ours "$p" 'SXN_WLTEST=1' && kill "$p"
   done
   sleep 0.5
   rm -rf "$XDG_RUNTIME_DIR/sxn-$socket"

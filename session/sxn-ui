@@ -7,6 +7,7 @@
 #   sxn-ui run                    the command launcher
 #   sxn-ui term [class] [cmd...]  a terminal, its window class/app id set
 #   sxn-ui copy                   stdin to the clipboard
+#   sxn-ui copyfile <file>        a picture or other file to the clipboard
 #   sxn-ui selection              print the primary selection
 #   sxn-ui type <text>            type text into the focused window
 #   sxn-ui focused                print the focused window's class/app id
@@ -63,6 +64,19 @@ case $1 in
   copy)
     if wayland; then wl-copy; else xsel --clipboard --input; fi
     ;;
+  copyfile)
+    type="$(file --brief --mime-type "$2")"
+    if ! wayland; then
+      exec "$root/clip/sxn-copy" "$type" "$2"
+    elif [[ $type == image/png ]]; then
+      exec wl-copy --type image/png <"$2"
+    else
+      # wl-copy offers one type: a program that takes any other kind of
+      # picture takes it as a file
+      printf 'file://%s\r\n' "$(python3 -I -c 'import os, sys, urllib.parse
+print(urllib.parse.quote(os.path.realpath(sys.argv[1])))' "$2")" | wl-copy --type text/uri-list
+    fi
+    ;;
   selection)
     if wayland; then wl-paste --primary --no-newline 2>/dev/null; else xsel --primary --output 2>/dev/null; fi
     ;;
@@ -77,7 +91,7 @@ case $1 in
     fi
     ;;
   *)
-    sed -n '2,13s/^# \{0,1\}//p' "$0" >&2
+    sed -n '2,14s/^# \{0,1\}//p' "$0" >&2
     exit 2
     ;;
 esac

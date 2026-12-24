@@ -27,11 +27,13 @@ appearance.background|\U0000f03e|Background|sxn-background menu|
 
 trigger.capture|\U0000f030|Capture||
 trigger.capture.screenshot|\U0000f030|Screenshot|sxn-dwm-capture screenshot|
+trigger.capture.screenshot-long|\U0000f030|Long Page|sxn-dwm-capture screenshot-long|
 trigger.capture.screenshot-screen|\U0000f030|Full Screen|sxn-dwm-capture screenshot-screen|
-trigger.capture.screenrecord|\U0000f03d|Screenrecord||! [[ -f $XDG_RUNTIME_DIR/sxn-recording.pid ]]
-trigger.capture.screenrecord.desktop-audio|\U0000f03d|With desktop audio|sxn-dwm-capture record|
-trigger.capture.screenrecord.no-audio|\U0000f03d|With no audio|sxn-dwm-capture record-silent|
-trigger.capture.screenrecord-stop|\U0000f03d|Stop Screenrecording|sxn-dwm-capture stop|[[ -f $XDG_RUNTIME_DIR/sxn-recording.pid ]]
+trigger.capture.screenrecord|\U0000f03d|Screenrecord||! sxn-record on
+trigger.capture.screenrecord.no-audio|\U000f0581|No sound|sxn-record none|
+trigger.capture.screenrecord.desktop-audio|\U000f057e|Sound from the computer|sxn-record computer|
+trigger.capture.screenrecord.microphone|\U000f036c|The computer and the microphone|sxn-record both|
+trigger.capture.screenrecord-stop|\U0000f03d|Stop Screenrecording|sxn-record stop|sxn-record on
 trigger.capture.text|\U000f0d11|Text|sxn-dwm-capture text|
 trigger.capture.color|\U000f00c9|Color|sxn-dwm-capture color|
 trigger.toggle|\U000f050e|Toggle||
@@ -41,6 +43,9 @@ trigger.toggle.notifications-off|\U000f009b|Silence Notifications|sxn-dwm-toggle
 trigger.toggle.notifications-on|\U000f009b|Notifications On|sxn-dwm-toggle silence|[[ $(sxn-notify quiet) == on ]]
 trigger.toggle.nightlight-on|\U000f050e|Nightlight On|sxn-dwm-toggle nightlight|[[ $(sxn-nightlight state) == off ]]
 trigger.toggle.nightlight-off|\U000f050e|Nightlight Off|sxn-dwm-toggle nightlight|[[ $(sxn-nightlight state) == on ]]
+trigger.reminder|\U000f009a|Reminder|sxn-remind|
+trigger.download|\U000f01da|Download Video|sxn-download|
+trigger.convert|\U000f022b|Convert a File|sxn-convert|
 trigger.emoji|\U0000f118|Emoji|sxn-emoji|
 trigger.clipboard-history|\U000f0147|Clipboard History|sxn-dwm-clipboard history|
 

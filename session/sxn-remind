@@ -1,0 +1,99 @@
+#!/bin/bash
+# Reminders for small things, such as food in the oven: a message in so many
+# minutes, over everything. A bell on the bar says one is set. They are the
+# systemd user manager's timers, by the clock, so one that came due while the
+# machine slept rings as it wakes; logging out or a restart drops them.
+#   sxn-remind                      ask for the minutes, then for the words
+#   sxn-remind <minutes> [words]    set one
+#   sxn-remind list                 the ones set; picking one takes it away
+#   sxn-remind any                  succeeds when one is set
+#   sxn-remind ring <id>            its time has come (the timer runs this)
+
+dir="$XDG_RUNTIME_DIR/sxn-reminders"   # a file a reminder: when, then the words
+self="$(readlink -f "$0")"
+
+# The ids of those waiting, soonest first.
+waiting() {
+  local f
+  for f in "$dir"/*; do
+    [[ -f $f ]] && printf '%s\t%s\n' "$(head -n 1 "$f")" "${f##*/}"
+  done | sort -n | cut -f 2
+}
+
+add() {
+  local minutes=$1 words=${2:-Time is up} due id var pass=()
+  if [[ ! $minutes =~ ^[0-9]{1,5}$ ]] || (( 10#$minutes < 1 )); then
+    notify-send "No reminder set" "It takes whole minutes: 90 for an hour and a half."
+    return 1
+  fi
+  minutes=$(( 10#$minutes ))
+  due=$(( $(date +%s) + minutes * 60 ))
+  id="$due-$$"
+  mkdir -p "$dir"
+  printf '%s\n%s\n' "$due" "$words" >"$dir/$id"
+  # the timer's program needs this session's display and bus, not the manager's
+  for var in PATH DISPLAY XAUTHORITY WAYLAND_DISPLAY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS; do
+    [[ -n ${!var:-} ]] && pass+=("--setenv=$var=${!var}")
+  done
+  if ! systemd-run --user --quiet --collect --unit="sxn-remind-$id" \
+    --on-calendar="@$due" --timer-property=AccuracySec=1s "${pass[@]}" "$self" ring "$id"; then
+    rm -f "$dir/$id"
+    notify-send -u critical "No reminder set" "systemd wouldn't take the timer."
+    return 1
+  fi
+  sxn-bar-status refresh
+  sxn-osd -m "$words, at $(date -d "@$due" +%H:%M)"
+}
+
+ring() {
+  local file="$dir/$1" words
+  [[ -f $file ]] || return 1
+  words="$(tail -n +2 "$file")"
+  rm -f "$file"
+  sxn-bar-status refresh
+  [[ $(sxn-notify quiet 2>/dev/null) == on ]] || paplay "$(dirname "$self")/sounds/battery-low.ogg" 2>/dev/null &
+  # critical: it shows over a fullscreen window and waits to be closed
+  notify-send -u critical -i alarm "$words" "Your reminder for $(date +%H:%M)"
+  wait
+}
+
+list() {
+  local id lines="" pick due left
+  while read -r id; do
+    due=$(head -n 1 "$dir/$id")
+    left=$(( (due - $(date +%s) + 59) / 60 ))
+    lines+=$'\U000f009a'$'\t'"$(sed -n 2p "$dir/$id")"$'\t'"$(date -d "@$due" +%H:%M), in $left min"$'\n'
+  done < <(waiting)
+  if [[ -z $lines ]]; then
+    notify-send "No reminders set"
+    return
+  fi
+  pick="$(printf '%s' "$lines" | sxn-ui menu "Take away:")" || return
+  while read -r id; do
+    due=$(head -n 1 "$dir/$id")
+    if [[ $pick == "$(sed -n 2p "$dir/$id")"$'\t'"$(date -d "@$due" +%H:%M),"* ]]; then
+      systemctl --user stop "sxn-remind-$id.timer"
+      rm -f "$dir/$id"
+      sxn-bar-status refresh
+      sxn-osd -m "Reminder taken away"
+      return
+    fi
+  done < <(waiting)
+}
+
+case ${1:-} in
+  "")
+    minutes="$(sxn-ui ask "Remind me in how many minutes?")" || exit 0
+    minutes=${minutes//[[:space:]]/}
+    [[ -n $minutes ]] || exit 0
+    words=""
+    if [[ $minutes =~ ^[0-9]+$ ]]; then
+      words="$(sxn-ui ask "Of what?")" || exit 0
+    fi
+    add "$minutes" "$words"
+    ;;
+  list) list ;;
+  any) [[ -n $(waiting) ]] ;;
+  ring) ring "$2" ;;
+  *) minutes=$1; shift; add "$minutes" "$*" ;;
+esac

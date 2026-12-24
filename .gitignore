@@ -37,6 +37,10 @@
 /moon/sxn-moon
 /display/sxn-display
 /media/sxn-media
+/clip/sxn-copy
+/shot/sxn-shot
+/shot/*-protocol.c
+/shot/*-client-protocol.h
 /intro/sxn-intro
 /agents/collectors/__pycache__/
 *.o

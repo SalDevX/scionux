@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Scionux Download",
+  "version": "1.0",
+  "description": "Alt+Shift+D saves the video on this page in your Videos folder.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxRQfwXShl+n1I6F2r45r3PIxKLHq3dpPKyXXyEXyPMGFYURTK0L2+oWWefsKv4UF2YkPfqml+lpJma4XrxZOSi3bLD9VUqskeUCNjS2QqV13+Gwbt2pAZz2EaXjjeMzMm2J/I0GoW7doHvFHVHfkArnxuYLr+aF/JpY/UCt0fBBjbKYuMqxyTlJ9Ue/7NzqwYFsk8SOiTs/R8l+AM5RsaqI6IKEJIUnWNwvIaREdIU5zwftL/fq+lYBx3y/8026I6534pyBj6NwCu2CK4xhpdJNi+f/x42l4nDvcEih0vFZQu/wdy99ErP6uM8FkrBa68WwUVGMXNSrUmGxkDi6h4wIDAQAB",
+  "permissions": ["activeTab", "nativeMessaging"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Save this page's video (Alt+Shift+D)" },
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+D" } }
+  }
+}

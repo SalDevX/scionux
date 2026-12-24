@@ -903,6 +903,24 @@ synctaglayout(void)
 	}
 }
 
+/* A window popped out (Super + O, see "Pop-out windows" below) is on every
+ * tag, so it could be the one focused on each: the tag's own comes first. */
+static int poppedindex(Window w);
+
+static void
+pastpopped(void)
+{
+	Client *c;
+
+	if (!selmon->sel || poppedindex(selmon->sel->win) < 0)
+		return;
+	for (c = selmon->stack; c && (!ISVISIBLE(c) || poppedindex(c->win) >= 0); c = c->snext);
+	if (c) {
+		focus(c);
+		restack(selmon);
+	}
+}
+
 /* view(), with the tag's own layout. */
 static void
 viewtag(const Arg *arg)
@@ -912,6 +930,7 @@ viewtag(const Arg *arg)
 	if (ts != selmon->tagset[selmon->seltags])
 		puttaglayout(lowesttag(ts));
 	view(arg);
+	pastpopped();
 }
 
 /* Theme. sxn-theme renders the theme's colours to
@@ -1486,10 +1505,12 @@ nodecor(Window w)
 	return no;
 }
 
+static Window sentconsole;   /* the window sent to the console; see there */
+
 static int
 wantstitle(Client *c, int i)
 {
-	return titlebars && !handled[i].nodecor && !isoverview(c) &&
+	return titlebars && c->win != sentconsole && !handled[i].nodecor && !isoverview(c) &&
 	       !(WIDTH(c) >= c->mon->mw && HEIGHT(c) >= c->mon->mh);
 }
 
@@ -3423,8 +3444,11 @@ togglefullscreen(const Arg *arg)
 }
 
 /* The drop-down console: Super + ` brings it down
- * over the current tag with the default agent in it, starting it the first
- * time, and puts it away again. Put away, it waits on a tag no key shows. */
+ * over the current tag, and puts it away again. Put away, it waits on a tag
+ * no key shows. Super + Shift + ` sends it the focused window, a terminal
+ * say, and the one that was there comes back among the others; on the
+ * console itself it takes it out. With none sent, Super + ` starts the
+ * default agent in a terminal of its own. */
 #define CONSOLE_CLASS "sxn-console"
 #define CONSOLE_HIDDEN (1u << LENGTH(tags))
 static const char *consolecmd[] = { "sxn-ui", "term", CONSOLE_CLASS, "sxn-agent", "run", NULL };
@@ -3436,6 +3460,11 @@ findconsole(void)
 	Monitor *m;
 	Client *c, *found = NULL;
 
+	if (sentconsole) {
+		if ((c = wintoclient(sentconsole)) && c->win == sentconsole)
+			return c;
+		sentconsole = None;
+	}
 	for (m = mons; m && !found; m = m->next)
 		for (c = m->clients; c && !found; c = c->next) {
 			if (!XGetClassHint(dpy, c->win, &ch))
@@ -3481,6 +3510,148 @@ toggleconsole(const Arg *arg)
 		return;
 	}
 	showconsole(c);
+}
+
+static void unpop(Client *c);
+
+/* Super + Shift + `: the focused window becomes the console, put away. */
+static void
+sendconsole(const Arg *arg)
+{
+	static const char *said[] = { "sxn-osd", "-m", "In the console: Super + `", NULL };
+	Client *c = selmon->sel, *old = findconsole();
+	Arg say = { .v = said };
+
+	if (!c || c->isfullscreen)
+		return;
+	unpop(c);
+	if (old) {   /* back in line, on the tag in view */
+		if (old->mon != selmon)
+			sendmon(old, selmon);
+		old->tags = selmon->tagset[selmon->seltags];
+		old->isfloating = old->isfixed;
+		sentconsole = None;
+	}
+	if (c != old) {
+		sentconsole = c->win;
+		c->isfloating = 1;
+		c->tags = CONSOLE_HIDDEN;
+		spawn(&say);
+	}
+	focus(NULL);
+	arrange(selmon);
+}
+
+/* Pop-out windows: Super + O takes the focused window out of the layout, big
+ * and in the middle, on every tag and over the other windows (not over a
+ * fullscreen one), to watch while working on something else. Super + O again
+ * puts it back in line, on the tag in view, or where it floated. */
+static struct { Window win; int floated, x, y, w, h; } popped[16];
+static int npopped;
+#define POPSHARE 3 / 5   /* of the screen's width and height */
+
+static int
+poppedindex(Window w)
+{
+	int i;
+
+	for (i = 0; i < npopped; i++)
+		if (popped[i].win == w)
+			return i;
+	return -1;
+}
+
+/* No longer popped out: only its tags change back; the caller arranges. */
+static void
+unpop(Client *c)
+{
+	int i = poppedindex(c->win);
+
+	if (i < 0)
+		return;
+	popped[i] = popped[--npopped];
+	if (c->tags == TAGMASK)
+		c->tags = c->mon->tagset[c->mon->seltags];
+}
+
+static void
+popout(const Arg *arg)
+{
+	Client *c = selmon->sel;
+	int i, w, h;
+
+	if (!c || c->isfullscreen || c == findconsole())
+		return;
+	if ((i = poppedindex(c->win)) >= 0) {
+		c->isfloating = popped[i].floated || c->isfixed;
+		if (c->isfloating)
+			resize(c, popped[i].x, popped[i].y, popped[i].w, popped[i].h, 0);
+		unpop(c);
+	} else {
+		if (npopped == (int)LENGTH(popped))
+			return;
+		popped[npopped].win = c->win;
+		popped[npopped].floated = c->isfloating;
+		popped[npopped].x = c->x;
+		popped[npopped].y = c->y;
+		popped[npopped].w = c->w;
+		popped[npopped++].h = c->h;
+		w = c->isfixed ? c->w : selmon->ww * POPSHARE;
+		h = c->isfixed ? c->h : selmon->wh * POPSHARE;
+		c->isfloating = 1;
+		c->tags = TAGMASK;
+		resize(c, selmon->wx + (selmon->ww - w) / 2, selmon->wy + (selmon->wh - h) / 2, w, h, 0);
+	}
+	focus(c);
+	arrange(selmon);
+}
+
+/* After every event ewmhevent() sees: forgets the popped windows gone, or
+ * tiled by another key, and puts the rest above any other that has come over
+ * them. It looks before it raises, so its own ConfigureNotify ends there. */
+static void
+raisepopped(void)
+{
+	Window d1, d2, *kids = NULL;
+	unsigned int n = 0, i;
+	int k, over = 0, tiled = 0;
+	Client *c;
+	XEvent ev;
+
+	for (k = 0; k < npopped; k++) {
+		if (!(c = wintoclient(popped[k].win)) || c->win != popped[k].win) {
+			popped[k--] = popped[--npopped];
+		} else if (!c->isfloating) {
+			unpop(c);
+			k--;
+			tiled = 1;
+		}
+	}
+	if (tiled)
+		arrange(NULL);
+	if (!npopped || !XQueryTree(dpy, root, &d1, &d2, &kids, &n))
+		return;
+	for (i = n; i-- > 0;) {   /* from the top */
+		if (!(c = wintoclient(kids[i])) || c->win != kids[i] || !ISVISIBLE(c) || c->isfullscreen)
+			continue;
+		if (poppedindex(c->win) < 0)
+			over = 1;
+		else if (over)
+			break;
+	}
+	if (over && i < n) {   /* one is under another window: all up, in their order */
+		for (i = 0; i < n; i++)
+			if (poppedindex(kids[i]) >= 0 && (c = wintoclient(kids[i])) && !c->isfullscreen)
+				XRaiseWindow(dpy, kids[i]);
+		for (i = 0; i < n; i++)   /* a fullscreen window stays over them */
+			if ((c = wintoclient(kids[i])) && c->win == kids[i] && ISVISIBLE(c) && c->isfullscreen)
+				XRaiseWindow(dpy, kids[i]);
+		/* the pointer hasn't moved, so focus shouldn't, as in restack() */
+		XSync(dpy, False);
+		while (XCheckMaskEvent(dpy, EnterWindowMask, &ev));
+	}
+	if (kids)
+		XFree(kids);
 }
 
 /* What a pager or overview asks of the window manager, which dwm leaves out:
@@ -4132,6 +4303,8 @@ ewmhevent(XEvent *e)
 		revealed(c->mon) = 0;
 	if (isscroll(selmon) && (c = selmon->sel) && !c->isfloating && ISVISIBLE(c) && c->win != revealed(selmon))
 		arrange(selmon);
+	if (npopped && e->type != PropertyNotify && e->type != Expose)
+		raisepopped();
 	syncewmh();
 	syncbar();
 	/* the handles' own moves come back as ConfigureNotify: not again */
@@ -4247,9 +4420,11 @@ static const Key keys[] = {
 	{ MODKEY|SHIFT,              XK_n,                     spawn,            {.v = editorcmd} },
 	{ MODKEY|SHIFT,              XK_q,                     spawn,            {.v = calccmd} },
 
-	/* AI: the default agent in a window, or dropped down as a console */
+	/* AI: the default agent in a window; the console, which has it until a
+	 * terminal is sent there */
 	{ MODKEY|SHIFT|CTRL,         XK_a,                     spawn,            SHCMD("sxn-agent launch") },
 	{ MODKEY,                    XK_grave,                 toggleconsole,    {0} },
+	{ MODKEY|SHIFT,              XK_grave,                 sendconsole,      {0} }, /* the focused window becomes the console */
 	{ MODKEY|CTRL|ALT,           XK_a,                     spawn,            SHCMD("sxn-ask") },
 	{ ALT,                       XK_space,                 spawn,            SHCMD("sxn-dictate toggle") },
 	{ 0,                         XF86XK_Calculator,        spawn,            {.v = calccmd} },
@@ -4269,6 +4444,9 @@ static const Key keys[] = {
 	{ MODKEY,                    XK_b,                     spawn,            {.v = batterycmd} },       /* the power panel */
 	{ MODKEY,                    XK_slash,                 spawn,            SHCMD("sxn-keys") },       /* these keys, as a map */
 	{ MODKEY,                    XK_k,                     spawn,            SHCMD("sxn-keys search") }, /* and as a list to search, that runs the one picked */
+	{ MODKEY|CTRL|ALT,           XK_e,                     spawn,            SHCMD("sxn-panel elsewhen") }, /* the world clock */
+	{ MODKEY|CTRL,               XK_r,                     spawn,            SHCMD("sxn-remind") },     /* a reminder in so many minutes */
+	{ MODKEY|CTRL,               XK_period,                spawn,            SHCMD("sxn-convert") },    /* a picture or video to another kind, a GIF say */
 	{ MODKEY|CTRL,               XK_i,                     spawn,            SHCMD("sxn-dwm-toggle idle") },
 	{ MODKEY|CTRL,               XK_space,                 spawn,            SHCMD("sxn-background menu") },
 	{ MODKEY|CTRL,               XK_t,                     spawn,            SHCMD("sxn-theme menu") },
@@ -4298,6 +4476,7 @@ static const Key keys[] = {
 	{ MODKEY,                    XK_q,                     killclient,       {0} },
 	{ MODKEY,                    XK_t,                     togglefloating,   {0} },
 	{ MODKEY,                    XK_d,                     toggletitles,     {0} }, /* the floating windows' title bars */
+	{ MODKEY,                    XK_o,                     popout,           {0} }, /* on every workspace, over the rest */
 	{ MODKEY,                    XK_f,                     togglefullscreen, {0} },
 	{ MODKEY,                    XK_j,                     zoom,             {0} }, /* swap with the main window */
 	/* The arrows walk the windows; in the scrolling layout Left and Right

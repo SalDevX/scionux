@@ -17,8 +17,9 @@
  * places; the caption asks where you are. Settings in
  * ~/.config/scionux/elsewhen.json.
  *
- * Elsewhen's big globe view (Space, or a click on the little globe) isn't here
- * yet: the little globe shows where you are and turns to the city picked. */
+ * Space, or a click on the little globe, turns the list into a big globe and
+ * back: your cities on it with their times, the night in shadow. Drag it any
+ * way; Up and Down go from city to city, Left and Right still move the clocks. */
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
@@ -109,6 +110,10 @@ static int spinms, spinquart, spinpending;
 static struct timespec spinstart;
 static guint spinfallback;
 
+/* the big globe in place of the list; the latitude it's seen from */
+static int globeview, globedrag;
+static double tilt, tiltfrom, tiltto, dragx, dragy;
+
 /* scrolling */
 static double scrolly, scrollfrom, scrollto, contenth, viewh;
 static struct timespec scrollstart;
@@ -120,7 +125,7 @@ static int moving;
 /* what can be pointed at */
 enum {
 	H_CAPTION, H_GLOBE, H_ROW, H_STRIP, H_ARROW, H_TEMP, H_TIME, H_OFFSET, H_REMOVE, H_PEOPLE,
-	H_ADD, H_FIELD, H_CLOSE, H_MATCH, H_PEOPLEFIELD,
+	H_ADD, H_FIELD, H_CLOSE, H_MATCH, H_PEOPLEFIELD, H_BIGGLOBE,
 };
 typedef struct {
 	DvRect r;
@@ -291,6 +296,7 @@ frame(gpointer data)
 	if (spinms) {
 		p = fmin(1, dv_since(&spinstart) / spinms);
 		spin = spinfrom + (spinto - spinfrom) * (spinquart ? outquart(p) : dv_outcubic(p));
+		tilt = tiltfrom + (tiltto - tiltfrom) * dv_outcubic(p);
 		if (p >= 1)
 			spinms = 0;
 	}
@@ -334,14 +340,16 @@ static void
 spinopening(double lon)
 {
 	spinfrom = lon - 1080, spinto = lon, spinms = 1250, spinquart = 1;
+	tiltfrom = tiltto = tilt;
 	clock_gettime(CLOCK_MONOTONIC, &spinstart);
 	spin = spinfrom;
 	animate();
 }
 
 static void
-turnto(double lon)
+turnto(double lat, double lon)
 {
+	tiltfrom = tilt, tiltto = fmax(-60, fmin(60, lat * 0.8));   /* leaning toward it */
 	spinfrom = spin, spinto = spin + shortestturn(spin, lon), spinms = 700, spinquart = 0;
 	clock_gettime(CLOCK_MONOTONIC, &spinstart);
 	animate();
@@ -503,7 +511,7 @@ miniglobe(cairo_t *cr, double cx, double cy, double size)
 		cairo_stroke(cr);
 	}
 	for (i = 0; i < nland; i++) {
-		int n = clipring(land[i], landn[i], spin, r, pts, LENGTH(pts));
+		int n = landn[i] < MAJORLAND ? 0 : clipring(land[i], landn[i], spin, r, pts, LENGTH(pts));
 
 		if (n < 3)
 			continue;
@@ -540,6 +548,159 @@ miniglobe(cairo_t *cr, double cx, double cy, double size)
 	cairo_restore(cr);
 }
 
+/* A line of the graticule: along a meridian, or round a parallel. */
+static void
+globeline(cairo_t *cr, double r, int meridian, double at)
+{
+	double line[73][2];
+	Pt pts[160];
+	int runs[16], n = 0, nr, i, j, k;
+	double a;
+
+	for (a = meridian ? -90 : -180; a <= (meridian ? 90 : 180); a += meridian ? 3 : 5) {
+		line[n][0] = meridian ? a : at;
+		line[n++][1] = meridian ? at : a;
+	}
+	nr = visiblesegment((const double (*)[2])line, n, spin, r, pts, runs, 16);
+	for (i = 0, k = 0; i < nr; k += runs[i++]) {
+		cairo_move_to(cr, pts[k].x, pts[k].y);
+		for (j = 1; j < runs[i]; j++)
+			cairo_line_to(cr, pts[k + j].x, pts[k + j].y);
+	}
+}
+
+/* The half of the disc the sun isn't on, at the time the clocks show: the
+ * edge between is a circle round the earth, so half an ellipse here. */
+static void
+nightpath(cairo_t *cr, double r)
+{
+	double lat, lon, lam, up, near, x, y, z, a;
+	int i;
+
+	subsolar(effective(), &lat, &lon);
+	lam = (lon - spin) * DEG;
+	up = sin(lat * DEG);
+	near = cos(lat * DEG) * cos(lam);
+	x = cos(lat * DEG) * sin(lam);
+	y = -(up * cos(tilt * DEG) - near * sin(tilt * DEG));
+	z = near * cos(tilt * DEG) + up * sin(tilt * DEG);
+	cairo_save(cr);
+	cairo_rotate(cr, atan2(y, x));   /* the sun to the right */
+	cairo_arc(cr, 0, 0, r, M_PI / 2, 3 * M_PI / 2);
+	for (i = 0; i <= 48; i++) {
+		a = -M_PI / 2 + M_PI * i / 48;
+		cairo_line_to(cr, -z * r * cos(a), r * sin(a));
+	}
+	cairo_close_path(cr);
+	cairo_restore(cr);
+}
+
+/* A city's mark on the big globe and, where there's room, its name and time:
+ * the focused one first, the rest where they don't cover one drawn. */
+static void
+globecity(cairo_t *cr, int i, double cx, double cy, double r, DvRect *taken, int *ntaken)
+{
+	const Facts *f = factsfor(&set.cities[i]);
+	int focused = i == focusindex(), k;
+	char text[160];
+	DvRect box;
+	Row row;
+	Pt p;
+	double h = dv_textheight(cr, font, DV_BODYSMALL) + 6;
+
+	if (!f->haspos || !project(f->lat, f->lon, spin, r, &p))
+		return;
+	p.x += cx, p.y += cy;
+	cairo_new_path(cr);   /* a text drawn before leaves its place */
+	cairo_arc(cr, p.x, p.y, focused ? 5.5 : 4, 0, 2 * M_PI);
+	dv_rgba(cr, theme.accent, 1);
+	cairo_fill_preserve(cr);
+	cairo_set_line_width(cr, 1.5);
+	dv_rgba(cr, theme.bg, 1);
+	cairo_stroke(cr);
+	addhit((DvRect){ p.x - 9, p.y - 9, 18, 18 }, H_ROW, i, 1, NULL);
+	rowfor(&set.cities[i], effective(), &row);
+	if (!row.ready)
+		return;
+	snprintf(text, sizeof text, "%s  %s%s%s", set.cities[i].label, row.time, *row.meridiem ? " " : "", row.meridiem);
+	box = (DvRect){ p.x + 9, p.y - h / 2, width(cr, text, DV_BODYSMALL, focused ? SEMIBOLD : PANGO_WEIGHT_NORMAL) + 12, h };
+	if (box.x + box.w > ox + contentw)
+		box.x = p.x - 9 - box.w;
+	if (box.x < ox)
+		box.x = ox;
+	for (k = 0; k < *ntaken; k++)
+		if (box.x < taken[k].x + taken[k].w + 2 && taken[k].x < box.x + box.w + 2
+				&& box.y < taken[k].y + taken[k].h + 2 && taken[k].y < box.y + box.h + 2)
+			return;
+	taken[(*ntaken)++] = box;
+	dv_rgba(cr, theme.bg, 0.88);
+	dv_roundrect(cr, box.x, box.y, box.w, box.h, 5);
+	cairo_fill(cr);
+	dv_rgba(cr, focused ? theme.accent : theme.fg, 1);
+	dv_label(cr, font, text, DV_BODYSMALL, focused ? SEMIBOLD : PANGO_WEIGHT_NORMAL, box.x + 6, box.y + 3, 0, DV_LEFT);
+	addhit(box, H_ROW, i, 1, NULL);
+}
+
+/* The big globe, in the list's place; north is up, so it drags as it looks. */
+static double
+bigglobe(cairo_t *cr, double y, int drawit)
+{
+	double r = globesize / 2.0 - 2, cx = ox + contentw / 2.0, cy = y + globesize / 2.0, a, c[3];
+	double hinth = dv_textheight(cr, font, DV_BODYSMALL);
+	DvRect taken[MAXCITIES + 1];
+	Pt pts[2048];
+	int i, j, n, ntaken = 0, focus = focusindex();
+
+	if (!drawit)
+		return globesize + PANELGAP + hinth;
+	addhit((DvRect){ cx - r, cy - r, 2 * r, 2 * r }, H_BIGGLOBE, 0, 0, NULL);
+	globetilt = tilt;
+	cairo_save(cr);
+	cairo_translate(cr, cx, cy);
+	cairo_arc(cr, 0, 0, r, 0, 2 * M_PI);
+	mix(0.12, c);
+	color(cr, c);
+	cairo_fill_preserve(cr);
+	cairo_clip(cr);
+	cairo_new_path(cr);
+	for (a = -180; a < 180; a += 30)
+		globeline(cr, r, 1, a);
+	for (a = -60; a <= 60; a += 30)
+		globeline(cr, r, 0, a);
+	cairo_set_line_width(cr, 1);
+	dv_rgba(cr, theme.fg, 0.14);
+	cairo_stroke(cr);
+	for (i = 0; i < nland; i++) {
+		if ((n = clipring(land[i], landn[i], spin, r, pts, LENGTH(pts))) < 3)
+			continue;
+		cairo_move_to(cr, pts[0].x, pts[0].y);
+		for (j = 1; j < n; j++)
+			cairo_line_to(cr, pts[j].x, pts[j].y);
+		cairo_close_path(cr);
+	}
+	mix(0.62, c);
+	color(cr, c);
+	cairo_fill(cr);
+	nightpath(cr, r);
+	dv_rgba(cr, theme.bg, 0.55);
+	cairo_fill(cr);
+	cairo_restore(cr);
+	cairo_arc(cr, cx, cy, r, 0, 2 * M_PI);
+	cairo_set_line_width(cr, 2);
+	dv_rgba(cr, theme.fg, 0.8);
+	cairo_stroke(cr);
+	if (focus >= 0)
+		globecity(cr, focus, cx, cy, r, taken, &ntaken);
+	for (i = 0; i < set.ncities; i++)
+		if (i != focus)
+			globecity(cr, i, cx, cy, r, taken, &ntaken);
+	globetilt = 0;
+	color(cr, fainter);
+	dv_label(cr, font, "\u2191 \u2193 cities   \u2190 \u2192 hours   Space  list", DV_BODYSMALL, PANGO_WEIGHT_NORMAL,
+	         cx, y + globesize + PANELGAP, 0, DV_CENTER);
+	return globesize + PANELGAP + hinth;
+}
+
 static double
 hero(cairo_t *cr, double y, int draw)
 {
@@ -565,6 +726,8 @@ hero(cairo_t *cr, double y, int draw)
 		color(cr, theme.fg);
 		dv_label(cr, font, "World", DV_TITLE, SEMIBOLD, x, y + (rh - th) / 2, 0, DV_LEFT);
 		miniglobe(cr, x + ww + 9 + GLOBESIZE / 2.0, y + rh / 2, GLOBESIZE);
+		addhit((DvRect){ x + ww + 9, y + (rh - GLOBESIZE) / 2, GLOBESIZE, GLOBESIZE }, H_GLOBE, 0, 0,
+		       globeview ? "The list (Space)" : "The globe (Space)");
 		color(cr, theme.fg);
 		dv_label(cr, font, "Clock", DV_TITLE, SEMIBOLD, x + ww + 9 + GLOBESIZE + 9, y + (rh - th) / 2, 0, DV_LEFT);
 	}
@@ -1229,6 +1392,11 @@ layout(cairo_t *cr, int draw)
 
 	nhits = 0;
 	y += hero(cr, y, draw) + PANELGAP;
+	if (globeview) {
+		hoverrow = -1;
+		y += bigglobe(cr, y, draw);
+		return y - (oy - scrolly);
+	}
 	if (searching == S_HERE)
 		y += search(cr, y, S_HERE, draw) + PANELGAP;
 	for (i = 0; i < set.ncities; i++) {
@@ -1441,6 +1609,24 @@ weatherdue(gpointer data)
 	return G_SOURCE_CONTINUE;
 }
 
+/* The big globe and back; it opens on the city the cursor's on. */
+static void
+showglobe(int on)
+{
+	double lat, lon;
+
+	if (on == globeview)
+		return;
+	globeview = on;
+	globedrag = addselected = 0;
+	scrolly = scrolling = 0;
+	chiprow = peopleedit = -1;
+	if (on)
+		stopsearch();
+	if (on && focusplace(&lat, &lon))
+		turnto(lat, lon);
+}
+
 static void
 focuson(int i)
 {
@@ -1452,7 +1638,7 @@ focuson(int i)
 	else
 		*focuskey = '\0';
 	if (focusplace(&lat, &lon))
-		turnto(lon);
+		turnto(lat, lon);
 }
 
 /* Up and down walk home, each city, then "Add a city", wrapping round. */
@@ -1462,6 +1648,11 @@ movefocus(int step)
 	int n = set.ncities, at = addselected ? n : focusindex(), count = n + 2;
 	int next = (((at + 1 + step) % count) + count) % count - 1;
 
+	if (globeview) {   /* home and the cities; nothing to scroll, or add */
+		count = n + 1;
+		focuson((((at + 1 + step) % count) + count) % count - 1);
+		return;
+	}
 	if (next == n) {
 		addselected = 1;
 		scrollinto(addy, addh);
@@ -1628,6 +1819,8 @@ keyact(KeySym sym, const char *text, int len, unsigned int state)
 			if (scrubid)
 				g_source_remove(scrubid), scrubid = 0;
 			scrub = 0;
+		} else if (globeview) {
+			showglobe(0);
 		} else {
 			quit();
 		}
@@ -1643,7 +1836,11 @@ keyact(KeySym sym, const char *text, int len, unsigned int state)
 	case XK_Return: case XK_KP_Enter: case XK_space:
 		if (addselected)
 			startsearch(S_ADD);
+		else if (sym == XK_space)
+			showglobe(!globeview);
 		break;
+	case XK_Tab: movefocus(1); break;
+	case XK_ISO_Left_Tab: movefocus(-1); break;
 	case XK_Delete: case XK_x: case XK_X: deletefocused(); break;
 	case XK_r: case XK_R: fetchfacts(); break;
 	case XK_t: case XK_T:
@@ -1653,9 +1850,12 @@ keyact(KeySym sym, const char *text, int len, unsigned int state)
 			set.hour24 = !use24();
 		settingswrite();
 		break;
-	case XK_plus: case XK_KP_Add: case XK_a: startsearch(S_ADD); break;
-	case XK_w: startsearch(S_HERE); break;
-	case XK_p: if (focusindex() >= 0) startpeople(focusindex()); break;
+	case XK_plus: case XK_KP_Add: case XK_a: showglobe(0); startsearch(S_ADD); break;
+	case XK_w: showglobe(0); startsearch(S_HERE); break;
+	case XK_p:
+		if (focusindex() >= 0)
+			showglobe(0), startpeople(focusindex());
+		break;
 	}
 	redraw();
 }
@@ -1687,7 +1887,15 @@ motion(double x, double y)
 	int i = hitat(x, y);
 
 	px = x, py = y;
-	if (pressrow >= 0) {
+	if (globedrag) {   /* the point held stays under the pointer, near the middle */
+		double turn = 180 / M_PI / (globesize / 2.0);
+
+		spin -= (x - dragx) * turn;
+		tilt = fmax(-maxtilt, fmin(maxtilt, tilt + (y - dragy) * turn));
+		dragx = x, dragy = y;
+	} else if (pressrow >= 0 && globeview) {
+		;   /* a city on the globe: only clicked */
+	} else if (pressrow >= 0) {
 		double dy = y - pressy;
 
 		if (!armed && fabs(dy) >= 4) {
@@ -1745,7 +1953,16 @@ press(int x, int y, unsigned int button, unsigned long time)
 		return;
 	}
 	switch (hits[i].kind) {
+	case H_GLOBE:
+		showglobe(!globeview);
+		break;
+	case H_BIGGLOBE:
+		globedrag = 1, spinms = 0;
+		dragx = x, dragy = y;
+		break;
 	case H_CAPTION:
+		if (globeview && focusindex() < 0)
+			showglobe(0);
 		if (focusindex() >= 0)
 			focuson(-1);
 		else if (searching == S_HERE)
@@ -1797,6 +2014,7 @@ release(unsigned int button)
 {
 	if (button != Button1)
 		return;
+	globedrag = 0;
 	if (pressrow >= 0) {
 		if (armed) {
 			int k;
@@ -1849,7 +2067,7 @@ xevent(XEvent *ev, void *data)
 		motion(ev->xmotion.x, ev->xmotion.y);
 		break;
 	case LeaveNotify:
-		if (pressrow < 0 && scrubrow < 0) {
+		if (pressrow < 0 && scrubrow < 0 && !globedrag) {
 			px = py = -1;
 			hoverrow = -1;
 			chiprow = -1;
@@ -1917,7 +2135,7 @@ winput(const DvWinput *e, void *data)
 		motion(floor(e->x) - winx, floor(e->y) - winy);
 		break;
 	case DV_WLEAVE:
-		if (pressrow < 0 && scrubrow < 0) {
+		if (pressrow < 0 && scrubrow < 0 && !globedrag) {
 			px = py = -1;
 			hoverrow = -1;
 			chiprow = -1;

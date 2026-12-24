@@ -1,0 +1,124 @@
+#!/bin/bash
+# Saves the video on a web page in the Videos folder, under its own name, with
+# a bar near the bottom of the screen meanwhile. Only what anyone can watch: it
+# never uses the browser's cookies or a sign-in.
+#   sxn-download [address]   without one, the address on the clipboard
+#   sxn-download setup       lets the browser extension (download/extension:
+#                            Alt+Shift+D on a page) start it
+
+here="$(dirname "$(readlink -f "$0")")"
+PATH="$here:$PATH"
+extension=cknmincbiiilolmjfgapnhiffokbapni   # from the key in the extension's manifest
+
+setup() {
+  local config="${XDG_CONFIG_HOME:-$HOME/.config}" dir n=0
+  for dir in chromium google-chrome BraveSoftware/Brave-Browser vivaldi microsoft-edge; do
+    [[ -d $config/$dir ]] || continue
+    mkdir -p "$config/$dir/NativeMessagingHosts"
+    python3 -Ic 'import json, sys
+print(json.dumps({"name": "org.scionux.download", "description": "Scionux video download",
+                  "type": "stdio", "path": sys.argv[1], "allowed_origins": [sys.argv[2]]}, indent=2))' \
+      "$here/sxn-download-host" "chrome-extension://$extension/" \
+      >"$config/$dir/NativeMessagingHosts/org.scionux.download.json"
+    echo "Ready for $dir."
+    (( n++ ))
+  done
+  (( n )) || { echo "No browser of Chrome's family has been used here yet." >&2; exit 1; }
+  cat <<TEXT
+
+One step is left, which only you can do. In the browser:
+  1. open chrome://extensions and turn on Developer mode
+  2. Load unpacked, and choose $(readlink -f "$here/../download/extension")
+Then Alt+Shift+D on a page saves its video.
+TEXT
+}
+
+if [[ ${1:-} == setup ]]; then
+  setup
+  exit
+fi
+
+url=${1:-}
+if [[ -z $url ]]; then
+  if [[ -n $WAYLAND_DISPLAY ]]; then
+    url="$(wl-paste -n 2>/dev/null)"
+  else
+    url="$(xsel -b -o 2>/dev/null)"
+  fi
+fi
+if [[ ! $url =~ ^https?://[^[:space:]]+$ ]]; then
+  notify-send "No video to download" "Copy the page's address first."
+  exit 1
+fi
+command -v yt-dlp >/dev/null || { notify-send "Can't download it" "yt-dlp isn't installed."; exit 1; }
+
+# The key pressed twice is one download; another page's waits its turn.
+run="${XDG_RUNTIME_DIR:-/tmp}/sxn-download"
+exec 8>"$run-$(md5sum <<<"$url" | head -c 12)" 9>"$run.lock"
+flock -n 8 || exit 0
+if ! flock -n 9; then
+  notify-send "Next to download" "It starts when the one before it is done."
+  flock 9
+fi
+
+videos="$(xdg-user-dir VIDEOS)"
+[[ $videos == "$HOME" ]] && videos="$HOME/Videos"
+mkdir -p "$videos" && part="$(mktemp -d "$videos/.download-XXXXXX")" || {
+  notify-send -u critical "Can't download it" "Nothing can be saved in $videos."
+  exit 1
+}
+trap 'rm -rf "$part"' EXIT
+
+sxn-osd -i download -p 0 -d 6000
+# "<share of a film's bytes> <has video> <has sound>" while it comes. A film
+# often comes as its picture, then its sound: nine tenths of the bar and one.
+last=-1 shown=0 picture=0
+while read -r mark got total guess video sound; do
+  [[ $mark == @@ ]] || continue
+  [[ $total =~ ^[0-9]+ ]] || total=$guess
+  [[ $got =~ ^[0-9]+ && ${total%.*} =~ ^[0-9]+$ ]] && (( ${total%.*} > 0 )) || continue
+  p=$(( ${got%.*} * 100 / ${total%.*} ))
+  if [[ $video != none && $sound == none ]]; then
+    picture=1 p=$(( p * 9 / 10 ))
+  elif (( picture )); then
+    p=$(( 90 + p / 10 ))
+  fi
+  (( p > 100 )) && p=100
+  (( p < last )) && p=$last
+  if (( p != last || SECONDS - shown >= 2 )); then
+    sxn-osd -i download -p "$p" -d 6000
+    last=$p shown=$SECONDS
+  fi
+done < <(yt-dlp --ignore-config --no-cookies --no-cookies-from-browser --no-playlist \
+  --match-filters '!is_live' -t mp4 --no-mtime --newline --no-warnings \
+  --progress-template 'download:@@ %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(info.vcodec)s %(info.acodec)s' \
+  -P "$part" -o '%(title).150B.%(ext)s' -- "$url" 8>&- 9>&- 2>"$part/.why")
+
+shopt -s nullglob
+files=("$part"/*)
+got=${files[0]:-}
+if [[ -z $got || $got == *.part || $got == *.ytdl ]]; then
+  why="$(grep -m 1 '^ERROR' "$part/.why")"
+  case $why in
+    *[Ss]ign\ in* | *[Ll]og\ in* | *login* | *[Pp]rivate* | *cookies*)
+      why="It needs a sign-in, and only public videos are saved." ;;
+    *Unsupported\ URL* | *"No video"*) why="There's no video on that page that can be saved." ;;
+    "") why="It may be live: that can be saved once it's over." ;;
+    *) why=${why#ERROR: } why=${why#\[*\] *: } why=${why%% (caused by*} why=${why:0:200} ;;
+  esac
+  sxn-osd -i download -m "Not saved" -d 1500
+  notify-send -u critical "Can't download it" "$why"
+  exit 1
+fi
+name=${got##*/}
+out="$(sxn-convert free "$videos/${name%.*}" "${name##*.}")"
+mv -n -- "$got" "$out"
+rm -rf "$part"
+trap - EXIT
+exec 8>&- 9>&-
+sxn-osd -i download -p 100 -d 1200
+pick="$(notify-send -i video-x-generic -A open=Open -A cut=Cut "Video saved" "${out##*/}")"
+case $pick in
+  open) exec xdg-open "$out" ;;
+  cut) exec sxn-cut "$out" ;;
+esac

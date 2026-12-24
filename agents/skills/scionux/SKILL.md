@@ -133,7 +133,12 @@ sxn-blur [off|soft|deep|toggle|state]          blur behind the terminals
 sxn-blur amount [1-20]                         how wide it is
 sxn-nightlight [on|off|toggle|state]           the night light (gammastep, sunset to sunrise)
 sxn-dwm-capture [menu|screenshot|record|…]     screenshots, recordings, the colour picker
-sxn-panel <audio|network|bluetooth|power|calendar|agents>
+sxn-record [none|computer|both|stop|on]        a screen recording, saved in Videos
+sxn-convert [file [kind [size]]]               a picture or video as another kind (gif, mp4, png …)
+sxn-cut <video> [start end]                    keeps a part of a video
+sxn-download [address|setup]                   saves a page's video; setup readies the browser extension
+sxn-remind [minutes [text]|list]               a reminder
+sxn-panel <audio|network|bluetooth|power|calendar|agents|elsewhen>
 sxn-notify [dismiss|history|quiet …]           notifications
 sxn-agent [launch|default|make|look|skills]    the default coding agent
 sxn-dwm-bar reload                             the bar reads its plugins again

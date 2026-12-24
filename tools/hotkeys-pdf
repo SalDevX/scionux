@@ -44,6 +44,7 @@ COMMANDS = [  # (substring of the argument, label); first match wins
     ("sxn-agent launch", "AI agent"), ("sxn-ask", "Ask local AI"), ("sxn-dictate", "Dictate"),
     ("clipboard copy", "Copy"), ("clipboard paste", "Paste"), ("clipboard cut", "Cut"),
     ("clipboard all", "Select all"), ("clipboard history", "Clipboard history"),
+    ("panel elsewhen", "World clock"), ("sxn-remind", "Reminder"), ("sxn-convert", "Convert a file"),
     ("capture menu", "Capture menu"), ("capture screenshot", "Screenshot"),
     ("capture record-silent", "Record, no audio"), ("capture record", "Record screen"),
     ("capture color", "Colour picker"), ("capture text", "Copy text (OCR)"),
@@ -77,7 +78,8 @@ FUNCTIONS = {
     "incnmaster+": "More main windows", "incnmaster-": "Fewer main windows",
     "shiftview+": "Next workspace", "shiftview-": "Previous workspace", "view0": "Last workspace",
     "view~0": "All work- spaces", "tag~0": "Move to all", "focusmon": "Other monitor", "tagmon": "Window to monitor",
-    "quit": "Quit " + SESSION, "toggleconsole": "Agent console", "togglebar": "Bar on/off",
+    "quit": "Quit " + SESSION, "toggleconsole": "Console", "sendconsole": "Send to console", "popout": "Pop out window",
+    "floatortile": "Float / tile", "togglebar": "Bar on/off",
     "toggletitles": "Title bars on/off",
     # the arrows; in the scrolling layout, a column or a window in it
     "scrollcolumn+": "Next window", "scrollcolumn-": "Previous window",

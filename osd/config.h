@@ -36,6 +36,7 @@ static const struct {
 	{ "mic-muted",        "\U000f036d" }, { "mic-off",          "\U000f036d" },
 	{ "microphone",       "\U000f036c" }, { "mic",              "\U000f036c" },
 	{ "keyboard",         "\U000f030c" },
+	{ "convert",          "\U000f022b" }, { "download",         "\U000f01da" },
 	{ "brightness",       "\U000f0379" }, { "display",          "\U000f0379" },
 	{ "touchpad",         "\U000f07f8" },
 	{ "touch",            "\U000f0741" }, { "touchscreen",      "\U000f0741" },

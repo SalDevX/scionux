@@ -1470,7 +1470,7 @@ draw(void)
 		if (!(m = findmodule(centermodules[j])) || !*m->glyph)
 			continue;
 		x -= iconslot;
-		text(cr, x, iconslot, m->glyph, glyphfont, ink, 1);
+		text(cr, x, iconslot, m->glyph, glyphfont, m->urgent ? theme.urgent : ink, 1);
 		addregion(x, x + iconslot, RegModule, m - modules);
 	}
 

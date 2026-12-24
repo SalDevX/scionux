@@ -21,7 +21,7 @@ wrap180(double deg)
 }
 
 /* The point with the sun directly overhead, good to a fraction of a degree. */
-static void
+void
 subsolar(gint64 ms, double *lat, double *lon)
 {
 	double n = ms / 86400000.0 + 2440587.5 - 2451545.0;
@@ -124,16 +124,25 @@ litat(const SunTimes *s, double minutes)
 	return 0;
 }
 
-/* Orthographic projection onto a disc of radius r seen from over the equator
- * at longitude spin; returns whether the point is on the near side. */
+/* The latitude the globe is seen from over: 0 but while the big one is drawn. */
+double globetilt;
+
+/* Orthographic projection onto a disc of radius r seen from over longitude
+ * spin at globetilt; returns whether the point is on the near side. */
 int
 project(double lat, double lon, double spin, double r, Pt *p)
 {
-	double phi = lat * DEG, lam = (lon - spin) * DEG;
+	double phi = lat * DEG, lam = (lon - spin) * DEG, up, near;
 
 	p->x = r * cos(phi) * sin(lam);
-	p->y = -r * sin(phi);
-	return cos(phi) * cos(lam) > 0;
+	if (globetilt == 0) {
+		p->y = -r * sin(phi);
+		return cos(phi) * cos(lam) > 0;
+	}
+	up = sin(phi);
+	near = cos(phi) * cos(lam);
+	p->y = -r * (up * cos(globetilt * DEG) - near * sin(globetilt * DEG));
+	return near * cos(globetilt * DEG) + up * sin(globetilt * DEG) > 0;
 }
 
 /* Where a [lat, lon] segment crosses the horizon, by bisection; 0 across the
@@ -246,8 +255,9 @@ shortestturn(double from, double to)
 	return d > 180 ? d - 360 : d;
 }
 
-/* world.json: rings of [lon, lat, ...]. Only the major landmasses are kept:
- * at a little globe's size islands read as dirt on the lens. */
+/* world.json: rings of [lon, lat, ...]. The little globe draws only the major
+ * landmasses, those of MAJORLAND points or more: at its size islands read as
+ * dirt on the lens. */
 int
 landload(const char *path)
 {
@@ -266,7 +276,7 @@ landload(const char *path)
 		JsonArray *ring = json_array_get_array_element(a, i);
 		guint len = ring ? json_array_get_length(ring) : 0;
 
-		if (len < 40 || len % 2)
+		if (len < 6 || len % 2)
 			continue;
 		land[nland] = g_new(double, len);
 		for (j = 0; j < len; j++)

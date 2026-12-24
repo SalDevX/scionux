@@ -1,0 +1,45 @@
+#!/bin/bash
+# Keeps a part of a video: asks where it starts and ends, and saves that beside
+# it as "<name> cut.<ext>". The whole video stays.
+#   sxn-cut <video> [start end]     times as 90, 1:30 or 1:02:03; an empty
+#                                   start is the beginning, an empty end the end
+
+file=$1
+[[ -f $file ]] || { echo "usage: sxn-cut <video> [start end]" >&2; exit 2; }
+
+# A time in seconds, nothing for what isn't one.
+seconds() {
+  [[ $1 =~ ^(([0-9]+):)?(([0-9]+):)?([0-9]+)(\.[0-9]+)?$ ]] || return 1
+  if [[ -n ${BASH_REMATCH[4]} ]]; then
+    echo "$(( 10#${BASH_REMATCH[2]} * 3600 + 10#${BASH_REMATCH[4]} * 60 + 10#${BASH_REMATCH[5]} ))${BASH_REMATCH[6]}"
+  else
+    echo "$(( 10#${BASH_REMATCH[2]:-0} * 60 + 10#${BASH_REMATCH[5]} ))${BASH_REMATCH[6]}"
+  fi
+}
+
+length="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$file" 2>/dev/null)"
+length=${length%.*}
+[[ $length =~ ^[0-9]+$ ]] || { notify-send "Can't cut it" "${file##*/} isn't a video."; exit 1; }
+total="$(( length / 60 )):$(printf '%02d' $(( length % 60 )))"
+if (( $# >= 3 )); then
+  from=$2 to=$3
+else
+  from="$(sxn-ui ask "Cut from (0:00 to $total):")" || exit 0
+  to="$(sxn-ui ask "Until (empty for the end, $total):")" || exit 0
+fi
+if ! from="$(seconds "${from:-0}")" || ! to="$(seconds "${to:-$(( length + 1 ))}")" ||
+  ! awk -v a="$from" -v b="$to" 'BEGIN { exit !(b > a) }'; then
+  notify-send "Nothing cut" "Times are written as 90 or 1:30, the end after the start."
+  exit 1
+fi
+
+out="$(sxn-convert free "${file%.*} cut" "${file##*.}")"
+# made anew rather than copied, or it could only start at a key frame
+if nice ffmpeg -loglevel error -ss "$from" -to "$to" -i "$file" "$out" </dev/null 2>/dev/null; then
+  pick="$(notify-send -i video-x-generic -A open=Open "Cut saved" "${out##*/}")"
+  [[ $pick == open ]] && exec xdg-open "$out"
+else
+  rm -f "$out"
+  notify-send -u critical "Can't cut it" "${file##*/}"
+  exit 1
+fi

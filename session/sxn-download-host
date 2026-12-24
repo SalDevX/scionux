@@ -1,0 +1,16 @@
+#!/bin/bash
+# What the browser extension (download/extension) talks to: the browser starts
+# this, writes one message ({"url": "..."}, its length in four bytes before it)
+# and reads one back. The download runs on its own after it.
+
+here="$(dirname "$(readlink -f "$0")")"
+length="$(head -c 4 | od -An -tu4 | tr -d ' ')"
+ok=false
+if [[ $length =~ ^[0-9]+$ ]] && (( length > 0 && length < 65536 )); then
+  url="$(head -c "$length" | python3 -Ic 'import json, sys; print(json.load(sys.stdin)["url"])' 2>/dev/null)"
+  if [[ $url =~ ^https?:// ]]; then
+    setsid -f "$here/sxn-download" "$url" </dev/null >/dev/null 2>&1 && ok=true
+  fi
+fi
+answer="{\"ok\":$ok}"
+printf "\\x$(printf '%02x' ${#answer})\\0\\0\\0%s" "$answer"

@@ -1,11 +1,22 @@
 #!/bin/bash
 # Screenshots, screen recordings and the colour picker, for the capture hotkeys
 # and the capture menu (Super + Ctrl + C).
-#   sxn-dwl-capture [menu|screenshot|screenshot-screen|screenshot-edit|record|record-silent|color|text]
+#   sxn-dwl-capture [menu|screenshot|screenshot-long|screenshot-screen|screenshot-edit|record|record-silent|stop|color|text]
 
+root="$(dirname "$(readlink -f "$0")")/.."
 shots="$(xdg-user-dir PICTURES)/Screenshots"
-videos="$(xdg-user-dir VIDEOS)"
 stamp="$(date +%Y-%m-%d_%H-%M-%S)"
+
+# A box, or with S (or --long) a page longer than the screen, scrolled and put
+# together (shot/sxn-shot); saved, and on the clipboard.
+box() {
+  local file="$shots/screenshot-$stamp.png" pick
+  mkdir -p "$shots"
+  "$root/shot/sxn-shot" "$@" "$file" || return
+  sxn-ui copyfile "$file"
+  pick="$(notify-send -i "$file" -A open=Open "Screenshot saved" "Copied to the clipboard")"
+  [[ $pick == open ]] && exec xdg-open "$file"
+}
 
 screenshot() {
   local file="$shots/screenshot-$stamp.png" region
@@ -24,11 +35,12 @@ screenshot() {
   fi
 }
 
-# Reads the text in a region with tesseract and copies it.
+# Reads the text in a box (or a long page) with tesseract, here, and copies it.
 text() {
-  local region found
-  region="$(slurp)" || return
-  found="$(grim -g "$region" - | tesseract stdin stdout 2>/dev/null)"
+  local file found
+  file="$(mktemp --suffix=.png)" || return
+  "$root/shot/sxn-shot" "$file" && found="$(tesseract "$file" stdout 2>/dev/null)" || { rm -f "$file"; return; }
+  rm -f "$file"
   if [[ -n ${found//[[:space:]]/} ]]; then
     printf '%s' "$found" | wl-copy
     notify-send "Text copied" "$(head -c 120 <<<"$found")"
@@ -37,38 +49,27 @@ text() {
   fi
 }
 
-# Starts a recording of a region, or stops the one running.
-record() {
-  local file="$videos/recording-$stamp.mp4" region audio=()
-  if pkill -INT -x wf-recorder; then
-    notify-send "Recording stopped" "Saved in $videos"
-    return
-  fi
-  region="$(slurp)" || return
-  [[ $1 == "silent" ]] || audio=(--audio)
-  mkdir -p "$videos"
-  notify-send "Recording" "Press Alt + Print to stop"
-  wf-recorder "${audio[@]}" -g "$region" -f "$file"
-}
-
 case ${1:-menu} in
-  screenshot) screenshot region ;;
+  screenshot) box ;;
+  screenshot-long) box --long ;;
   screenshot-screen) screenshot screen ;;
   screenshot-edit) screenshot region edit ;;
-  record) record ;;
-  record-silent) record silent ;;
+  # Either key stops a recording that's going.
+  record) exec sxn-record ;;
+  record-silent) exec sxn-record none ;;
+  stop) exec sxn-record stop ;;
   color) hyprpicker -a -f hex ;;
   text) text ;;
   menu)
-    choice="$(printf '%s\n' "Screenshot region" "Screenshot screen" "Screenshot and edit" \
-      "Record region" "Record region without audio" "Stop recording" "Pick a colour" "Copy text from region" | sxn-ui menu "Capture:")"
+    choice="$(printf '%s\n' "Screenshot region" "Screenshot of a long page" "Screenshot screen" "Screenshot and edit" \
+      "Record region" "Stop recording" "Pick a colour" "Copy text from region" | sxn-ui menu "Capture:")"
     case $choice in
-      "Screenshot region") screenshot region ;;
+      "Screenshot region") box ;;
+      "Screenshot of a long page") box --long ;;
       "Screenshot screen") screenshot screen ;;
       "Screenshot and edit") screenshot region edit ;;
-      "Record region") record ;;
-      "Record region without audio") record silent ;;
-      "Stop recording") pkill -INT -x wf-recorder ;;
+      "Record region") exec sxn-record ;;
+      "Stop recording") exec sxn-record stop ;;
       "Pick a colour") hyprpicker -a -f hex ;;
       "Copy text from region") text ;;
     esac

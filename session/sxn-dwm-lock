@@ -17,7 +17,7 @@ ondisplay() {
 release() {
   local pid   # pgrep sees a name's first 15 letters
   "$root/dock/sxn-dock" apps close 2>/dev/null
-  for pid in $(pgrep -u "$USER" -x 'sxn-intro|sxn-menu|sxn-picker|sxn-mission|sxn-network|sxn-agents|sxn-colab|sxn-power|sxn-audio|sxn-bluetooth|sxn-calendar|sxn-display|sxn-elsewhen|sxn-appearance|sxn-dock-settin|sxn-bar-setting|dmenu|slop|xcolor'); do
+  for pid in $(pgrep -u "$USER" -x 'sxn-intro|sxn-shot|sxn-menu|sxn-picker|sxn-mission|sxn-network|sxn-agents|sxn-colab|sxn-power|sxn-audio|sxn-bluetooth|sxn-calendar|sxn-display|sxn-elsewhen|sxn-appearance|sxn-dock-settin|sxn-bar-setting|dmenu|slop|xcolor'); do
     ondisplay "$pid" && kill "$pid"
   done
   # The media card, not the media daemon that shares its name.

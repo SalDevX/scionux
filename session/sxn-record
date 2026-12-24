@@ -1,0 +1,112 @@
+#!/bin/bash
+# Records a region of the screen into the Videos folder, on both sessions
+# (ffmpeg on X, wf-recorder under dwl). A red dot beside the clock says it's
+# going. The same key starts and stops it.
+#   sxn-record [none|computer|both]   stop the one running, or choose the sound
+#                                     (or take the one named), draw a box and
+#                                     start as the button is let go
+#   sxn-record stop                   stop it
+#   sxn-record on                     succeeds while one runs
+
+recording="$XDG_RUNTIME_DIR/sxn-recording.pid"
+videos="$(xdg-user-dir VIDEOS)"
+wayland() { [[ -n ${WAYLAND_DISPLAY:-} ]]; }
+
+# Only if that pid is still a recorder, not a process that took its number.
+running() {
+  [[ -f $recording ]] || return 1
+  pid="$(<"$recording")"
+  case $(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null) in
+    "ffmpeg "*x11grab* | "wf-recorder "*) return 0 ;;
+  esac
+  return 1
+}
+
+# The computer's sound and the microphone as one, for wf-recorder, which takes
+# one device: a sink of our own that both play into. dropmix takes it away.
+mix=()
+makemix() {
+  local source
+  mix+=("$(pactl load-module module-null-sink sink_name=sxn_record sink_properties=device.description=Recording)") || return 1
+  for source in @DEFAULT_MONITOR@ @DEFAULT_SOURCE@; do
+    mix+=("$(pactl load-module module-loopback source="$source" sink=sxn_record latency_msec=30 source_dont_move=true)")
+  done
+}
+dropmix() {
+  local i
+  for (( i = ${#mix[@]} - 1; i >= 0; i-- )); do
+    [[ -n ${mix[i]} ]] && pactl unload-module "${mix[i]}" 2>/dev/null
+  done
+}
+
+record() {
+  local sound=$1 file x y w h region cmd pick mic
+  file="$videos/recording-$(date +%Y-%m-%d_%H-%M-%S).mp4"
+  # with no microphone the default input is the output's monitor again
+  mic="$(pactl get-default-source 2>/dev/null)"
+  [[ $sound == both && ( -z $mic || $mic == *.monitor ) ]] && sound=computer
+  mkdir -p "$videos"
+  if wayland; then
+    region="$(slurp)" || return
+    # without --no-damage it waits for the picture to change, to stop too
+    cmd=(wf-recorder -y --no-damage --pixel-format yuv420p -g "$region" -f "$file")
+    case $sound in
+      computer) cmd+=(--audio=@DEFAULT_MONITOR@) ;;
+      both)
+        trap dropmix EXIT
+        makemix && cmd+=(--audio=sxn_record.monitor)
+        ;;
+    esac
+  else
+    read -r x y w h < <(slop --format '%x %y %w %h') || return
+    # H.264 wants even sizes.
+    w=$((w / 2 * 2)) h=$((h / 2 * 2))
+    (( w > 0 && h > 0 )) || return
+    cmd=(ffmpeg -loglevel error -f x11grab -framerate 30 -video_size "${w}x$h" -i "$DISPLAY+$x,$y")
+    case $sound in
+      computer) cmd+=(-f pulse -i @DEFAULT_MONITOR@) ;;
+      both)
+        cmd+=(-f pulse -i @DEFAULT_MONITOR@ -f pulse -i @DEFAULT_SOURCE@
+          -filter_complex "[1:a][2:a]amix=inputs=2:duration=longest:normalize=0[a]" -map 0:v -map "[a]")
+        ;;
+    esac
+    cmd+=(-c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac -movflags +faststart "$file")
+  fi
+  "${cmd[@]}" </dev/null >/dev/null 2>&1 &
+  echo $! >"$recording"
+  sxn-bar-status refresh
+  wait $!
+  rm -f "$recording"
+  sxn-bar-status refresh
+  if [[ ! -s $file ]]; then
+    notify-send -u critical "Recording failed" "Nothing was saved."
+    return 1
+  fi
+  dropmix
+  trap - EXIT
+  pick="$(notify-send -i video-x-generic -A open=Open -A cut=Cut -A gif=GIF "Recording saved" "${file##*/}")"
+  case $pick in
+    open) exec xdg-open "$file" ;;
+    cut) exec sxn-cut "$file" ;;
+    gif) exec sxn-convert "$file" gif ;;
+  esac
+}
+
+if running; then
+  [[ ${1:-} == on ]] && exit 0
+  kill -INT "$pid"
+  exit
+fi
+case ${1:-} in
+  on | stop) exit 1 ;;
+  none | computer | both) record "$1" ;;
+  *)
+    pick="$(printf '%s\n' $'\U000f0581\tNo sound' $'\U000f057e\tSound from the computer' \
+      $'\U000f036c\tThe computer and the microphone' | sxn-ui menu "Record with:")" || exit 0
+    case $pick in
+      "No sound") record none ;;
+      "Sound from the computer") record computer ;;
+      "The computer and the microphone") record both ;;
+    esac
+    ;;
+esac

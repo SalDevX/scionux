@@ -11,7 +11,8 @@ Files	Super + Shift + F	65 f
 Editor	Super + Shift + N	65 n
 Calculator	Super + Shift + Q	65 q
 AI agent	Super + Shift + Ctrl + A	69 a
-Agent console	Super + `	64 grave
+Console	Super + `	64 grave
+Send to console	Super + Shift + `	65 grave
 Ask local AI	Super + Ctrl + Alt + A	76 a
 Dictate	Alt + Space	8 space
 Calculator	Calculator	0 XF86Calculator
@@ -24,6 +25,9 @@ Capture menu	Super + Ctrl + C	68 c
 Toggle menu	Super + Ctrl + O	68 o
 Key map (PDF)	Super + /	64 slash
 Find a shortcut	Super + K	64 k
+World clock	Super + Ctrl + Alt + E	76 e
+Reminder	Super + Ctrl + R	68 r
+Convert a file	Super + Ctrl + period	68 period
 Idle lock on/off	Super + Ctrl + I	68 i
 Wallpaper	Super + Ctrl + Space	68 space
 Theme	Super + Ctrl + T	68 t
@@ -44,6 +48,7 @@ Silence notifications	Super + Ctrl + Alt + ,	76 comma
 Close window	Super + W	64 w
 Close window	Super + Q	64 q
 Float or tile window	Super + T	64 t
+Pop out window	Super + O	64 o
 Full screen	Super + F	64 f
 Swap with main window	Super + J	64 j
 Previous window	Super + Left	64 Left

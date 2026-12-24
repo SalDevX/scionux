@@ -91,6 +91,9 @@ typedef struct {
 } SunTimes;
 enum { SUN_NORMAL, SUN_MIDNIGHT, SUN_POLAR };
 #define AXIAL_TILT 23.44
+#define MAJORLAND 20
+extern double globetilt;
+void subsolar(gint64 ms, double *lat, double *lon);
 gint64 localmidnight(gint64 ms, int offset);
 void suntimes(double lat, double lon, gint64 ms, int offset, SunTimes *s);
 int litspans(const SunTimes *s, double spans[][2]);

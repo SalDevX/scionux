@@ -25,7 +25,8 @@ are.
 - One folder a program: `bar/`, `dock/`, `menu/`, `notify/`, `lock/`,
   `osd/`, `mission/`, `media/`, and the panels `audio/`, `network/`,
   `bluetooth/`, `power/`, `display/`, `calendar/`, `elsewhen/`, `agents/`,
-  `colab/`. Each has `sxn-<name>.c`, a `config.h` with its sizes, and often
+  `colab/`; `shot/` takes screenshots, `clip/` puts a file on X's clipboard.
+  Each has `sxn-<name>.c`, a `config.h` with its sizes, and often
   a `demo.c`. `moon/` is an app in C++ on the same library.
 - `session/`: the bash scripts (`sxn-*`), on `PATH` in the session.
 - `wm/`: our changes to dwm, dwl and Folio. `dwm/`, `dwl/`, `llama.cpp/` and

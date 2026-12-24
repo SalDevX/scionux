@@ -176,8 +176,19 @@ battery() {
 }
 
 # sxn-dwm-toggle's toggles, shown beside the clock while on; not the night
-# light, whose switch is in the display panel.
+# light, whose switch is in the display panel. And a reminder waiting
+# (sxn-remind) and a recording going (sxn-record), which say so the same way.
 toggles() {
+  if sxn-remind any; then
+    emit reminder $'\U000f009a'
+  else
+    emit reminder ""
+  fi
+  if sxn-record on; then
+    emit recording $'\U000f044a' "" urgent
+  else
+    emit recording ""
+  fi
   if [[ $(sxn-notify quiet 2>/dev/null) == on ]]; then
     emit silence $'\U000f009b'
   else

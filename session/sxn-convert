@@ -1,0 +1,131 @@
+#!/bin/bash
+# Makes a picture or video another kind and size: a GIF of a recording, say.
+# It asks for the file (the newest first, from Pictures, Videos and Downloads),
+# the kind and the size, saves the new one beside it and puts it on the
+# clipboard. The old one stays.
+#   sxn-convert [file [kind [size]]]   ask only for what isn't given: gif, mp4,
+#                                      webm, png, jpg or webp; a height, or
+#                                      "full" for its own
+#   sxn-convert free <path> <ext>      a name no file has: "<path>.<ext>", or
+#                                      with a number after it
+
+shopt -s extglob
+
+free() {
+  local out="$1.$2" n=2
+  while [[ -e $out ]]; do
+    out="$1 $n.$2"
+    (( n++ ))
+  done
+  printf '%s\n' "$out"
+}
+if [[ ${1:-} == free ]]; then
+  free "$2" "$3"
+  exit
+fi
+
+film='mp4|mkv|webm|mov|avi|m4v|gif'
+still='png|jpg|jpeg|webp|bmp|tif|tiff|avif|heic'
+
+# "<when> <path>" a file, newest first.
+newest() {
+  local name dirs=()
+  for name in PICTURES VIDEOS DOWNLOAD; do
+    name="$(xdg-user-dir "$name")"
+    [[ -d $name && $name != "$HOME" ]] && dirs+=("$name")
+  done
+  (( ${#dirs[@]} )) || return
+  find "${dirs[@]}" -maxdepth 3 -name '.*' -prune -o -type f -regextype posix-extended \
+    -iregex ".*\.($film|$still)" -printf '%T@ %p\n' 2>/dev/null | sort -rnu | head -n 200 | cut -d ' ' -f 2-
+}
+
+file=${1:-}
+if [[ -z $file ]]; then
+  mapfile -t files < <(newest)
+  (( ${#files[@]} )) || { notify-send "Nothing to convert" "No pictures or videos in Pictures, Videos or Downloads."; exit 1; }
+  # the subtext tells files of one name apart
+  pick="$(for f in "${files[@]}"; do
+    glyph=$'\U000f02e9'
+    [[ ${f,,} =~ \.($film)$ ]] && glyph=$'\U000f022b'
+    folder=${f%/*}
+    printf '%s\t%s\t%s\n' "$glyph" "${f##*/}" "${folder/#"$HOME"/\~}"
+  done | sxn-ui menu "Convert:")" || exit 0
+  for f in "${files[@]}"; do
+    folder=${f%/*}
+    [[ $pick == "${f##*/}"$'\t'"${folder/#"$HOME"/\~}" ]] && file=$f && break
+  done
+fi
+[[ -f $file ]] || exit 0
+
+ext=${file##*.} ext=${ext,,}
+moving=false
+[[ $ext =~ ^($film)$ ]] && moving=true
+kind=${2:-}
+if [[ -z $kind ]]; then
+  if $moving; then kinds=(GIF MP4 WebM); else kinds=(PNG JPG WebP); fi
+  kind="$(printf '%s\n' "${kinds[@]}" | sxn-ui menu "Make it a:")" || exit 0
+fi
+kind=${kind,,}
+[[ $kind =~ ^(gif|mp4|webm|png|jpg|webp)$ ]] || exit 0
+
+IFS=, read -r width height < <(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$file" 2>/dev/null)
+[[ $height =~ ^[0-9]+$ ]] || { notify-send "Can't convert it" "${file##*/} can't be read."; exit 1; }
+size=${3:-}
+if [[ -z $size ]]; then
+  size="$({
+    printf 'Its own size\t%s\n' "$width × $height"
+    for h in 2160 1440 1080 720 480 360; do
+      (( h < height )) && printf '%sp\t%s\n' "$h" "$(( (width * h / height + 1) / 2 * 2 )) × $h"
+    done
+  } | sed 's/^/\t/' | sxn-ui menu "Size:")" || exit 0
+  size=${size%%$'\t'*}
+fi
+size=${size%p}
+[[ $size =~ ^[0-9]+$ ]] || size=$height
+(( size < height )) || size=$height
+size=$(( size / 2 * 2 ))
+(( size >= 2 )) || size=2
+
+out="$(free "${file%.*}" "$kind")"
+length="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$file" 2>/dev/null)"
+palette=""
+trap '[[ -n $palette ]] && rm -f "$palette"' EXIT
+
+# ffmpeg, its progress on the OSD: at most one card for each step of 2%.
+run() {
+  local line now last=-1 us
+  nice ffmpeg -loglevel error -nostats -progress pipe:1 "$@" </dev/null 2>/dev/null | while IFS= read -r line; do
+    [[ $line =~ ^out_time_us=([0-9]+)$ && ${length%.*} =~ ^[0-9]+$ ]] || continue
+    us=${BASH_REMATCH[1]}
+    now=$(( us / 10000 / (${length%.*} + 1) / 2 * 2 ))
+    (( now > 100 )) && now=100
+    (( now > last )) && last=$now && sxn-osd -i convert -p "$now" -d 4000
+  done
+  return "${PIPESTATUS[0]}"
+}
+
+scale="scale=-2:$size:flags=lanczos"
+$moving && sxn-osd -i convert -m "Converting…"
+case $kind in
+  gif)
+    # the colours are picked over the whole film first, then drawn with: in two
+    # passes, so a long one isn't held in memory
+    palette="$(mktemp --suffix=.png)"
+    nice ffmpeg -loglevel error -y -i "$file" -vf "fps=15,$scale,palettegen=stats_mode=diff" \
+      -update 1 -frames:v 1 "$palette" </dev/null 2>/dev/null &&
+      run -i "$file" -i "$palette" -lavfi "fps=15,$scale[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle" "$out"
+    ;;
+  mp4) run -i "$file" -vf "$scale" -c:v libx264 -preset fast -crf 21 -pix_fmt yuv420p -c:a aac -movflags +faststart "$out" ;;
+  webm) run -i "$file" -vf "$scale" -c:v libvpx-vp9 -crf 33 -b:v 0 -row-mt 1 -cpu-used 4 -c:a libopus "$out" ;;
+  jpg) magick "$file[0]" -auto-orient -resize "x$size" -background white -flatten -quality 90 "$out" ;;
+  *) magick "$file[0]" -auto-orient -resize "x$size" "$out" ;;
+esac
+if (( $? )) || [[ ! -s $out ]]; then
+  rm -f "$out"
+  notify-send -u critical "Can't convert it" "${file##*/}"
+  exit 1
+fi
+sxn-ui copyfile "$out"
+pick="$(notify-send -i image-x-generic -A open=Open "${out##*/}" "On the clipboard too, $(du -h --apparent-size "$out" | cut -f 1)")"
+[[ $pick == open ]] && exec xdg-open "$out"
+exit 0

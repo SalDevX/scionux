@@ -473,12 +473,15 @@ filmleave(Film *f)
 		}
 }
 
+static void raisepopped(void);
+
 /* The monitor is about to draw: our listener runs before dwl's. */
 static void
 filmframe(struct wl_listener *l, void *data)
 {
 	Film *f = wl_container_of(l, f, frame);
 
+	raisepopped();
 	if (!f->t0)
 		return;
 	if (!isscroll(f->mon)) {
@@ -1274,7 +1277,7 @@ static const enum libinput_config_tap_button_map button_map = LIBINPUT_CONFIG_TA
  * adds dwm's own tag tricks: show a second tag alongside, or put a window on
  * two tags. */
 #define TAGKEYS(KEY,TAG) \
-	{ MODKEY,                KEY, view,       {.ui = 1 << TAG} }, \
+	{ MODKEY,                KEY, viewtag,    {.ui = 1 << TAG} }, \
 	{ MODKEY|SHIFT,          KEY, tagfollow,  {.ui = 1 << TAG} }, \
 	{ MODKEY|SHIFT|ALT,      KEY, tag,        {.ui = 1 << TAG} }, \
 	{ MODKEY|CTRL,           KEY, toggleview, {.ui = 1 << TAG} }, \
@@ -1282,6 +1285,92 @@ static const enum libinput_config_tap_button_map button_map = LIBINPUT_CONFIG_TA
 
 /* helper for spawning shell commands in the pre dwm-5.0 fashion */
 #define SHCMD(cmd) { .v = (const char*[]){ "/bin/sh", "-c", cmd, NULL } }
+
+/* Pop-out windows, as dwm's: Super + O takes the focused window out of the
+ * layout, big and in the middle, on every tag and over the other windows (not
+ * over a fullscreen one). Super + O again puts it back in line, on the tag in
+ * view, or where it floated. */
+typedef struct {
+	Client *c;                     /* NULL: a free place */
+	int floated;
+	struct wlr_box was;
+	struct wl_listener unmap;
+} Popped;
+static Popped popped[16];
+#define POPSHARE 3 / 5   /* of the screen's width and height */
+
+static Popped *
+poppedof(Client *c)
+{
+	size_t i;
+
+	for (i = 0; c && i < LENGTH(popped); i++)
+		if (popped[i].c == c)
+			return &popped[i];
+	return NULL;
+}
+
+/* No longer popped out: only its tags change back; the caller arranges. */
+static void
+unpop(Client *c)
+{
+	Popped *p = poppedof(c);
+
+	if (!p)
+		return;
+	wl_list_remove(&p->unmap.link);
+	p->c = NULL;
+	if (c->mon && (c->tags & TAGMASK) == TAGMASK)
+		c->tags = c->mon->tagset[c->mon->seltags];
+}
+
+static void
+poppedgone(struct wl_listener *l, void *data)
+{
+	Popped *p = wl_container_of(l, p, unmap);
+
+	wl_list_remove(&p->unmap.link);
+	p->c = NULL;
+}
+
+/* Before a frame is drawn: those another window has come over go up again. */
+static void
+raisepopped(void)
+{
+	struct wlr_scene_node *node;
+	size_t i;
+
+	for (i = 0; i < LENGTH(popped); i++) {
+		if (!popped[i].c || popped[i].c->isfullscreen)
+			continue;
+		node = &popped[i].c->scene->node;
+		wl_list_for_each_reverse(node, &popped[i].c->scene->node.parent->children, link) {
+			if (node == &popped[i].c->scene->node)
+				break;
+			if (node->enabled && !poppedof(node->data)) {
+				wlr_scene_node_raise_to_top(&popped[i].c->scene->node);
+				break;
+			}
+		}
+	}
+}
+
+/* view(), focusing the tag's own window before one popped out, which is on
+ * every tag and so could be the one focused on each. */
+static void
+viewtag(const Arg *arg)
+{
+	Client *c;
+
+	view(arg);
+	if (!selmon || !poppedof(focustop(selmon)))
+		return;
+	wl_list_for_each(c, &fstack, flink)
+		if (VISIBLEON(c, selmon) && !poppedof(c)) {
+			focusclient(c, 1);
+			return;
+		}
+}
 
 /* Moves the focused window to a tag and goes there with it. */
 static void
@@ -1308,7 +1397,7 @@ shiftview(const Arg *arg)
 		i++;
 	i = (i + TAGCOUNT + arg->i) % TAGCOUNT;
 	next.ui = 1u << i;
-	view(&next);
+	viewtag(&next);
 }
 
 /* Scrolling left for another layout: its glide ends, and dwl's list of
@@ -2522,7 +2611,7 @@ request(const char *line)
 
 	if (sscanf(line, "view %u", &tag) == 1 && tag < TAGCOUNT) {
 		a.ui = 1u << tag;
-		view(&a);
+		viewtag(&a);
 	} else if (sscanf(line, "layout %d", &dir) == 1) {
 		a.i = dir < 0 ? -1 : +1;
 		cyclelayout(&a);
@@ -2715,11 +2804,24 @@ setuprequests(void *data)
 }
 
 /* The drop-down console: Super + ` brings it down
- * over the current tag with the default agent in it, starting it the first
- * time, and puts it away again. Put away, it waits on a tag no key shows. */
+ * over the current tag, and puts it away again. Put away, it waits on a tag
+ * no key shows. Super + Shift + ` sends it the focused window, a terminal
+ * say, and the one that was there comes back among the others; on the
+ * console itself it takes it out. With none sent, Super + ` starts the
+ * default agent in a terminal of its own. */
 #define CONSOLE_APPID "sxn-console"
 #define CONSOLE_HIDDEN (1u << TAGCOUNT)
 static const char *consolecmd[] = { "foot", "--app-id", CONSOLE_APPID, "sxn-agent", "run", NULL };
+
+static Client *sentconsole;          /* the window sent there */
+static struct wl_listener sentunmap;
+
+static void
+sentgone(struct wl_listener *l, void *data)
+{
+	wl_list_remove(&sentunmap.link);
+	sentconsole = NULL;
+}
 
 static Client *
 findconsole(void)
@@ -2727,6 +2829,8 @@ findconsole(void)
 	Client *c;
 	const char *appid;
 
+	if (sentconsole)
+		return sentconsole;
 	wl_list_for_each(c, &clients, link) {
 		if (c->type != XDGShell)
 			continue;
@@ -2767,6 +2871,85 @@ toggleconsole(const Arg *arg)
 	focusclient(c, 1);
 }
 
+/* Super + Shift + `: the focused window becomes the console, put away. */
+static void
+sendconsole(const Arg *arg)
+{
+	static const char *said[] = { "sxn-osd", "-m", "In the console: Super + `", NULL };
+	Client *c = focustop(selmon), *old = findconsole();
+	Arg say = { .v = said };
+
+	if (!c || c->isfullscreen)
+		return;
+	unpop(c);
+	if (old) {   /* back in line, on the tag in view */
+		if (sentconsole)
+			sentgone(NULL, NULL);
+		if (old->mon != selmon)
+			setmon(old, selmon, selmon->tagset[selmon->seltags]);
+		old->tags = selmon->tagset[selmon->seltags];
+		setfloating(old, 0);
+	}
+	if (c != old) {
+		sentconsole = c;
+		LISTEN(&client_surface(c)->events.unmap, &sentunmap, sentgone);
+		c->tags = CONSOLE_HIDDEN;
+		setfloating(c, 1);
+		spawn(&say);
+	}
+	arrange(selmon);
+	focusclient(focustop(selmon), 1);
+	printstatus();
+}
+
+/* Super + O: see "Pop-out windows" above. */
+static void
+popout(const Arg *arg)
+{
+	Client *c = focustop(selmon);
+	Popped *p;
+	struct wlr_box was, area;
+	int floated;
+	size_t i;
+
+	if (!c || c->isfullscreen || c == findconsole())
+		return;
+	if ((p = poppedof(c))) {
+		was = p->was;
+		floated = p->floated;
+		unpop(c);
+		setfloating(c, floated);
+		if (floated)
+			resize(c, was, 0);
+	} else {
+		for (i = 0; i < LENGTH(popped) && popped[i].c; i++);
+		if (i == LENGTH(popped))
+			return;
+		p = &popped[i];
+		p->c = c;
+		p->was = c->geom;
+		p->floated = c->isfloating;
+		LISTEN(&client_surface(c)->events.unmap, &p->unmap, poppedgone);
+		filmof(selmon);   /* its frame listener keeps it on top */
+		c->tags = TAGMASK;
+		setfloating(c, 1);
+		area = selmon->w;
+		resize(c, (struct wlr_box){ .x = area.x + area.width / 5, .y = area.y + area.height / 5,
+			.width = area.width * POPSHARE, .height = area.height * POPSHARE }, 0);
+	}
+	arrange(selmon);
+	focusclient(c, 1);
+	printstatus();
+}
+
+/* A popped window put back in the layout by another key is popped no more. */
+static void
+floatortile(const Arg *arg)
+{
+	unpop(focustop(selmon));
+	togglefloating(arg);
+}
+
 /* commands */
 static const char *termcmd[]    = { "foot", NULL };
 static const char *menucmd[]    = { "sxn-ui", "run", NULL }; /* sxn-menu, or fuzzel */
@@ -2803,9 +2986,11 @@ static const Key keys[] = {
 	{ MODKEY|SHIFT,              XKB_KEY_n,                spawn,            {.v = editorcmd} },
 	{ MODKEY|SHIFT,              XKB_KEY_q,                spawn,            {.v = calccmd} },
 
-	/* AI: the default agent in a window, or dropped down as a console */
+	/* AI: the default agent in a window; the console, which has it until a
+	 * terminal is sent there */
 	{ MODKEY|SHIFT|CTRL,         XKB_KEY_a,                spawn,            SHCMD("sxn-agent launch") },
 	{ MODKEY,                    XKB_KEY_grave,            toggleconsole,    {0} },
+	{ MODKEY|SHIFT,              XKB_KEY_grave,            sendconsole,      {0} }, /* the focused window becomes the console */
 	{ MODKEY|CTRL|ALT,           XKB_KEY_a,                spawn,            SHCMD("sxn-ask") },
 	{ ALT,                       XKB_KEY_space,            spawn,            SHCMD("sxn-dictate toggle") },
 	{ 0,                         XKB_KEY_XF86Calculator,   spawn,            {.v = calccmd} },
@@ -2822,6 +3007,9 @@ static const Key keys[] = {
 	{ MODKEY|CTRL,               XKB_KEY_o,                spawn,            SHCMD("sxn-dwl-toggle menu") },
 	{ MODKEY,                    XKB_KEY_slash,            spawn,            SHCMD("sxn-keys dwl") }, /* these keys, as a map */
 	{ MODKEY,                    XKB_KEY_k,                spawn,            SHCMD("sxn-keys search") }, /* and as a list to search, that runs the one picked */
+	{ MODKEY|CTRL|ALT,           XKB_KEY_e,                spawn,            SHCMD("sxn-panel elsewhen") }, /* the world clock */
+	{ MODKEY|CTRL,               XKB_KEY_r,                spawn,            SHCMD("sxn-remind") },     /* a reminder in so many minutes */
+	{ MODKEY|CTRL,               XKB_KEY_period,           spawn,            SHCMD("sxn-convert") },    /* a picture or video to another kind, a GIF say */
 	{ MODKEY|CTRL,               XKB_KEY_i,                spawn,            SHCMD("sxn-dwl-toggle idle") },
 	{ MODKEY|CTRL,               XKB_KEY_space,            spawn,            SHCMD("sxn-background menu") },
 	{ MODKEY|CTRL,               XKB_KEY_t,                spawn,            SHCMD("sxn-theme menu") },
@@ -2848,7 +3036,8 @@ static const Key keys[] = {
 	/* Windows */
 	{ MODKEY,                    XKB_KEY_w,                killclient,       {0} },
 	{ MODKEY,                    XKB_KEY_q,                killclient,       {0} },
-	{ MODKEY,                    XKB_KEY_t,                togglefloating,   {0} },
+	{ MODKEY,                    XKB_KEY_t,                floatortile,      {0} },
+	{ MODKEY,                    XKB_KEY_o,                popout,           {0} }, /* on every workspace, over the rest */
 	{ MODKEY,                    XKB_KEY_f,                togglefullscreen, {0} },
 	{ MODKEY,                    XKB_KEY_j,                zoom,             {0} }, /* swap with the main window */
 	{ MODKEY,                    XKB_KEY_Left,             scrollcolumn,     {.i = -1} }, /* in scrolling a column, elsewhere a window */
@@ -2952,7 +3141,7 @@ static const Key keys[] = {
 static const Button buttons[] = {
 	{ MODKEY, BTN_LEFT,   movedrag,       {.ui = CurMove} },   /* a floating window; a tiled one to another place */
 	{ MODKEY|ALT, BTN_LEFT, moveresize,   {.ui = CurMove} },   /* out of the layout, floating */
-	{ MODKEY, BTN_MIDDLE, togglefloating, {0} },
+	{ MODKEY, BTN_MIDDLE, floatortile, {0} },
 	{ MODKEY, BTN_RIGHT,  resizedrag,     {.ui = CurResize} },
 };
 
