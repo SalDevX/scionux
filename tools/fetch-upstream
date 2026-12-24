@@ -1,8 +1,9 @@
 #!/bin/bash
 # Clones the code the session builds from source, as the file `upstream`
 # lists it: each folder that's missing, at its pinned commit. Then it puts
-# our changes to dwm and dwl in place from wm/: their config.h as links (so
-# editing dwm/config.h edits wm/dwm/config.h) and dwl's patch.
+# our changes to dwm, dwl and Folio in place from wm/: the first two's
+# config.h as links (so editing dwm/config.h edits wm/dwm/config.h), and
+# dwl's and Folio's patches.
 #   tools/fetch-upstream            every folder
 #   tools/fetch-upstream dwm dwl    just these
 # A folder that's already there is left alone.

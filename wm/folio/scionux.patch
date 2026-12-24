@@ -1,0 +1,78 @@
+diff --git a/src/PreviewPane.qml b/src/PreviewPane.qml
+index a89fe06..6b85cbc 100644
+--- a/src/PreviewPane.qml
++++ b/src/PreviewPane.qml
+@@ -1,4 +1,5 @@
+ import QtQuick
++import Folio 1.0
+ import QtQuick.Controls
+ import QtQuick.Layouts
+ import QtQuick.Window
+@@ -278,6 +279,67 @@ Rectangle {
+                 stroke: 1.2
+                 color: pane.isDir ? theme.accent : theme.secondaryForeground
+             }
++
++            // Dragged, the preview is the file it shows, as its row is, for
++            // the sidebar or another app (see FileDrag). It's that one file
++            // even when more are selected. A small thumbnail, or the icon,
++            // follows the pointer, held by its middle; it's taken ahead of
++            // time, as the rows', from a copy that's never seen.
++            Item {
++                id: carried
++                readonly property string path: pane.hasItem && !pane.pluginItem ? pane.item.path : ""
++                property url dragImage
++                function capture() {
++                    if (path && hover.hovered && ghostImage.status !== Image.Loading)
++                        dragPicture.capture(ghost)
++                }
++                anchors.fill: parent
++                onPathChanged: {
++                    dragImage = ""
++                    Qt.callLater(capture)
++                }
++
++                Item {
++                    opacity: 0
++                    Item {
++                        id: ghost
++                        width: 112
++                        height: 112
++                        Image {
++                            id: ghostImage
++                            anchors.fill: parent
++                            asynchronous: true
++                            fillMode: Image.PreserveAspectFit
++                            source: quick.source
++                            onStatusChanged: Qt.callLater(carried.capture)
++                        }
++                        Glyph {
++                            anchors.centerIn: parent
++                            visible: ghostImage.status !== Image.Ready
++                            name: Format.itemGlyph(pane.item, pane.kind)
++                            size: 72
++                            scaled: false
++                            stroke: 1.2
++                            color: pane.isDir ? theme.accent : theme.secondaryForeground
++                        }
++                    }
++                }
++                DragPicture {
++                    id: dragPicture
++                    onReady: carried.dragImage = url
++                }
++                HoverHandler {
++                    id: hover
++                    onHoveredChanged: carried.capture()
++                }
++                DragHandler {
++                    target: null
++                    enabled: carried.path.length > 0
++                    onActiveChanged: if (active && pane.Window.window && pane.Window.window.drags)
++                        pane.Window.window.drags.startItem(carried.path, false, carried.dragImage,
++                            Qt.point(ghost.width / 2, ghost.height / 2))
++                }
++            }
+         }
+ 
+         ColumnLayout {

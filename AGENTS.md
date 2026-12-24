@@ -28,7 +28,7 @@ are.
   `colab/`. Each has `sxn-<name>.c`, a `config.h` with its sizes, and often
   a `demo.c`. `moon/` is an app in C++ on the same library.
 - `session/`: the bash scripts (`sxn-*`), on `PATH` in the session.
-- `wm/`: our changes to dwm and dwl. `dwm/`, `dwl/`, `llama.cpp/` and
+- `wm/`: our changes to dwm, dwl and Folio. `dwm/`, `dwl/`, `llama.cpp/` and
   `whisper.cpp/` are other people's code, fetched by `tools/fetch-upstream`:
   never edit them (dwm's `dwm.c` stays upstream's; changes go in
   `wm/dwm/config.h`).
