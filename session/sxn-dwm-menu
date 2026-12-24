@@ -68,8 +68,8 @@ learn.dwm|\U0000f405|dwm|sxn-ui term "" man dwm|
 system.lock|\U0000f023|Lock|loginctl lock-session|
 system.suspend|\U000f04b2|Suspend|systemctl suspend|
 system.logout|\U000f0343|Logout|pkill -TERM -u "$USER" -x dwm|
-system.reboot|\U000f0709|Reboot|systemctl reboot|
-system.shutdown|\U000f0425|Shutdown|systemctl poweroff|
+system.reboot|\U000f0709|Reboot|systemctl reboot --no-wall|
+system.shutdown|\U000f0425|Shutdown|systemctl poweroff --no-wall|
 '
 
 ids=() glyphs=() labels=() actions=() whens=()

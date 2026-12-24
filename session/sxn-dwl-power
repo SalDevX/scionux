@@ -8,6 +8,6 @@ case $choice in
   Lock) sxn-dwl-lock ;;
   Suspend) systemctl suspend ;;
   "Log out") pkill -TERM -x dwl ;;
-  Reboot) systemctl reboot ;;
-  "Shut down") systemctl poweroff ;;
+  Reboot) systemctl reboot --no-wall ;;
+  "Shut down") systemctl poweroff --no-wall ;;
 esac

@@ -4,6 +4,9 @@ Decisions and milestones, newest first, with the reason when it isn't obvious. A
 
 ## 2026-12-24
 
+- **The other text at shutdown** (the user: "still getting tty text"): logind's announcement, "Broadcast message from ... The system will power off now!", written on tty2, the desktop's own console. When SDDM stalls (it begins a new login screen as it is told to stop, then waits 5 s for it) the console is bare meanwhile. Our menus ask with `--no-wall`; SDDM's unit turns logind's announcements off as it starts, for Xfce, which asks logind itself (`systemctl poweroff` turns them on again), clears tty1 and tty2 as it stops, and has 2 s to stop.
+  - The trials below shut down from the login screen, where nothing is announced; these from a desktop logged in, with the consoles' text recorded. The user then shut this machine down and saw no text.
+
 - **The smoother boot splash is in the ISO's profile too** (the user's ask; it was for this machine alone at first). On a Retina screen it drew more than a core can while the machine starts: the burst is smaller and changes every other refresh, the light behind the mark brightens in fewer steps, the bar is drawn only when it moves, and the session package writes the opening's frames lightly compressed (3.3 ms to unpack one at 2x, 7.4 before; the same pixels, 2 MB more).
   - Checked in the test VM at 1x: restart, opening, power-off. Not yet in an ISO.
 

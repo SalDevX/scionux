@@ -9,6 +9,6 @@ case $choice in
   Lock) loginctl lock-session ;;
   Suspend) systemctl suspend ;;
   "Log out") pkill -TERM -u "$USER" -x dwm ;;
-  Reboot) systemctl reboot ;;
-  "Shut down") systemctl poweroff ;;
+  Reboot) systemctl reboot --no-wall ;;
+  "Shut down") systemctl poweroff --no-wall ;;
 esac
