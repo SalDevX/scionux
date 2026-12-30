@@ -48,3 +48,51 @@ dv_fromlab(const double lab[3], double rgb[3])
 	}
 	return in;
 }
+
+static double
+luminance(const double c[3])
+{
+	return 0.2126 * dv_tolinear(c[0]) + 0.7152 * dv_tolinear(c[1]) + 0.0722 * dv_tolinear(c[2]);
+}
+
+double
+dv_contrast(const double a[3], const double b[3])
+{
+	double x = luminance(a) + 0.05, y = luminance(b) + 0.05;
+
+	return x > y ? x / y : y / x;
+}
+
+/* c moved by steps of lightness until it reads on ground: how many it took,
+ * or a thousand more when the end came first. */
+static int
+moveuntil(const double c[3], const double ground[3], double ratio, double step, double out[3])
+{
+	double lab[3];
+	int n = 0;
+
+	dv_tolab(c, lab);
+	while (dv_contrast(out, ground) < ratio) {
+		if (lab[0] < 0.01 || lab[0] > 0.99)
+			return n + 1000;
+		lab[0] += step;
+		/* near white and black the screen has less colour to give */
+		if (!dv_fromlab(lab, out))
+			lab[1] *= 0.96, lab[2] *= 0.96;
+		n++;
+	}
+	return n;
+}
+
+void
+dv_readable(const double c[3], const double ground[3], double ratio, double out[3])
+{
+	double up[3] = { c[0], c[1], c[2] }, down[3] = { c[0], c[1], c[2] };
+	int nup = moveuntil(c, ground, ratio, 0.01, up), ndown = moveuntil(c, ground, ratio, -0.01, down);
+
+	/* neither reads: the end further from the ground */
+	if (nup >= 1000 && ndown >= 1000)
+		nup = dv_contrast(up, ground) >= dv_contrast(down, ground) ? 0 : 2000;
+	for (int i = 0; i < 3; i++)
+		out[i] = nup <= ndown ? up[i] : down[i];
+}

@@ -106,6 +106,7 @@ Each program is a folder of its own, in C on the shared library in `lib/`, with 
 | `brand/`, `tools/logo` | The logo as SVG: the mark (SXN with the blue wedge), the wordmark, the two side by side, and the icon (SXN on a dark tile). `tools/logo` draws them from exact geometry |
 | `themes/`, `themed/` | Palettes as `colors.toml` files, and the templates rendered from them |
 | `frame/` | The colours moving round the focused window, in the dwm session |
+| `hold/` | Holds the screen's picture while picom rereads its settings, so it doesn't flash |
 | `appearance/` | Theme Settings: the look, colours, icons, window frame and digital rain, in one panel |
 | `rain/` | Digital rain over the wallpaper, and living wallpapers drawn by the GPU, in the dwm session |
 | `palette/` | Makes the `wallpaper` theme: a palette from the current wallpaper, followed as it changes |

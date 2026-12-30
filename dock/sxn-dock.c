@@ -21,7 +21,10 @@
  *
  * It reads the windows from dwm's EWMH properties (dwm's config.h publishes
  * tags as desktops) and asks dwm for a window with _NET_ACTIVE_WINDOW. It
- * draws with cairo on an ARGB window, so picom can blur behind the shelf.
+ * draws with cairo on an ARGB window. The Frosted style's blur is the
+ * dock's own on X: it puts together what is behind it, the wallpaper and the
+ * windows, and blurs that ("Behind the dock"), so its amount is its own; picom
+ * has one for everything. Without a compositor it blurs the wallpaper alone.
  * Nothing is polled: it sleeps until X, its config folder, the app folders or
  * a menu has something to say, and runs a frame clock only while animating.
  *
@@ -58,6 +61,10 @@
 #include <X11/Xutil.h>
 #include <X11/cursorfont.h>
 #include <X11/keysym.h>
+#include <X11/extensions/Xcomposite.h>
+#include <X11/extensions/Xdamage.h>
+#include <X11/extensions/Xfixes.h>
+#include <X11/extensions/Xrender.h>
 #include <X11/XF86keysym.h>
 #include <cairo-xlib.h>
 #include <cairo.h>
@@ -66,9 +73,12 @@
 
 #include "scionux.h"
 #include "config.h"
+#include "look.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 #define MAXITEMS  128
+#define MAXUNDER  32    /* windows behind the dock its blur shows */
+#define ROOTEVENTS (PropertyChangeMask | StructureNotifyMask)
 #define MAXWINS   64
 #define MAXDIRS   16
 
@@ -78,20 +88,18 @@ static const char *visnames[]  = { "always", "first-app", "hidden" };
 enum { PosBottom, PosLeft, PosRight };
 static const char *posnames[]  = { "bottom", "left", "right" };
 /* Its look, from ~/.config/scionux/dock/style and icons. */
-enum { StyleGlass, StyleSolid, StyleMinimal };
-static const char *stylenames[] = { "glass", "solid", "minimal" };
 static const char *iconnames[]  = { "mono", "theme", "colour" };
 
 enum { NetClientList, NetCurrentDesktop, NetActiveWindow, NetWMDesktop, NetWMState,
 	NetWMStateFullscreen, NetWMStateSkipTaskbar, NetWMIcon, NetWMWindowType, NetWMWindowTypeDock,
 	SxnTheme, WMProtocols, WMDelete, ComptonShadow, SxnDockWindow, SxnDockApps, SxnPlaying, SxnIcon, SxnScale,
-	AtomLast };
+	XRootPmapId, AtomLast };
 static const char *atomnames[AtomLast] = {
 	"_NET_CLIENT_LIST", "_NET_CURRENT_DESKTOP", "_NET_ACTIVE_WINDOW", "_NET_WM_DESKTOP",
 	"_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_ICON", "_NET_WM_WINDOW_TYPE",
 	"_NET_WM_WINDOW_TYPE_DOCK", "_SXN_THEME", "WM_PROTOCOLS", "WM_DELETE_WINDOW",
 	"_COMPTON_SHADOW", "_SXN_DOCK_WINDOW", "_SXN_DOCK_APPS", "_SXN_PLAYING", "_SXN_ICON",
-	"_SXN_SCALE",
+	"_SXN_SCALE", "_XROOTPMAP_ID",
 };
 
 typedef struct Entry Entry;
@@ -136,6 +144,8 @@ struct Launch { char *key; double until; int nwins; Launch *next; };
 static Display *dpy;
 static int screen, sw, sh, composited;
 static Window root, dockwin, zonewin;
+static int fixesevent = -1;  /* XFixes' first event: a compositor came or went */
+static double compgone;      /* when to believe it went: picom does for a moment to reread its settings */
 static DvVisual vis;
 static double xk = 1;       /* on X: the session's scale (dv_xscale), pixels to a unit */
 static Atom atom[AtomLast];
@@ -148,7 +158,7 @@ static DvWsurface *dsurf, *gsurf;
 static int dsw, dsh, wantw, wanth, wregionset[8], wnregion = -1;
 static int wpx = -1, wpy = -1, wbuttons;
 static int woccupied, wfullscreen, needpresent;
-static int runfd = -1, reqfd = -1, themewd = -1;
+static int runfd = -1, reqfd = -1, themewd = -1, wallwd = -1;
 static char reqbuf[256];
 static size_t reqlen;
 
@@ -173,6 +183,16 @@ static int style = StyleGlass;
  * its own. */
 enum { IconsMono, IconsTheme, IconsColour };
 static int iconstyle;
+static int opacity = shelfopacity, blur = blurdefault; /* the files opacity and blur */
+/* and those of the same names; below 0 is the style's own */
+static int shape, padding = shelfpadding, spacing = iconspacing, gap = shelfgap, magnify = iconmagnify;
+static int corners = -1, outline = -1, outlinewidth = 1, outlinestrength = -1;
+/* The colour picked for the icons (the file tint, "#rrggbb"): silhouettes
+ * are drawn in it and the theme's colours made round it, not the accent.
+ * ink is what the dock draws silhouettes in: the tint or, on Frosted, the
+ * text's colour, made to read on what is behind the dock. */
+static double tint[3], ink[3];
+static int tinted;
 static int wantsize = defaulticon; /* ~/.config/scionux/dock/size */
 static int iconsize = defaulticon; /* that, or less when the dock wouldn't fit along its edge */
 
@@ -235,15 +255,38 @@ static Item *finditem(const char *key);
 static void wpresent(void);
 static void closeclient(Client *c);
 
-static int slot(void) { return iconsize + 2 * iconinset; }
+/* A slot along the dock: an icon and the space between two. Across it, the
+ * shelf is as thick as an icon and its padding, shelfinset clear on both
+ * sides; headroom is what a grown icon needs over that. */
+static int slot(void) { return iconsize + spacing; }
+static double hoverscale(void) { return 1 + magnify / 100.0; }
+static int across(void) { return iconsize + 2 * (padding + shelfinset); }
+static int thick(void) { return iconsize + 2 * padding; }
+static int headroom(void) { return MAX(0, (int)ceil(iconsize * (hoverscale() - 1) - 1e-9) - padding - shelfinset); }
+/* From the slots to the screen edge: the shelf is against it unless an island. */
+static int edgegap(void) { return (shape == ShapeIsland ? gap : 0) - shelfinset; }
+static double shelfround(void) { return shape == ShapeFull ? 0 : cornerradius(corners, style, thick()); }
 static int nslots(void) { return nitems + FIXED; }
 /* The apps in the dock, less one being dragged down from the app grid. */
 static int kept(void) { return nitems - (griddrag && finditem(griddrag)); }
 /* Slots on show: with an app on its way from the app grid, a gap for it. */
 static int dockslots(void) { return griddrag ? FIXED + kept() + (incoming >= 0) : nslots(); }
-static int dockw(void) { return dockslots() * slot() + 2 * shelfpast; }
-static int dockh(void) { return slot() + edgegap; }
+/* From the shelf's end to its first slot: an icon is as far from the end as
+ * from the sides, and a bit, further in rounder corners. */
+static int
+endpad(int size)
+{
+	int round_ = corners < 0 ? 0 : (int)lround(0.3 * (shelfround() - cornerradius(-1, style, thick())));
+	int pad = padding + 4 + MAX(0, round_) - spacing / 2, grown = (int)ceil(size * magnify / 200.0) - spacing / 2;
+
+	return MAX(2, MAX(pad, grown));
+}
 static int vertical(void) { return position != PosBottom; }
+/* On a side the full shape keeps clear of the bar. */
+static int fulllength(void) { return vertical() ? sh - dv_px(26) : sw; }
+static int dockw(void) { return shape == ShapeFull ? fulllength() : dockslots() * slot() + 2 * endpad(iconsize); }
+static int firstslot(void) { return (dockw() - dockslots() * slot()) / 2; }
+static int dockh(void) { return headroom() + across() + edgegap(); }
 
 /* A strip along the dock's edge of a screen scrw by scrh, centred on it:
  * along long, across deep, and off further out past the edge (the slide). */
@@ -252,10 +295,10 @@ edgerect(int along, int across, int off, int scrw, int scrh, int *x, int *y, int
 {
 	switch (position) {
 	case PosLeft:
-		*x = -off, *y = (scrh - along) / 2, *w = across, *h = along;
+		*x = -off, *y = shape == ShapeFull ? scrh - along : (scrh - along) / 2, *w = across, *h = along;
 		break;
 	case PosRight:
-		*x = scrw - across + off, *y = (scrh - along) / 2, *w = across, *h = along;
+		*x = scrw - across + off, *y = shape == ShapeFull ? scrh - along : (scrh - along) / 2, *w = across, *h = along;
 		break;
 	default:
 		*x = (scrw - along) / 2, *y = scrh - across + off, *w = along, *h = across;
@@ -683,6 +726,18 @@ matchentry(const char *class, const char *instance)
 
 
 
+/* The theme icons are repainted in on a ground: its own, or with the picked
+ * colour, made to read there, as its accent. */
+static DvTheme
+icontheme(const double ground[3])
+{
+	DvTheme t = theme;
+
+	if (tinted)
+		dv_readable(tint, ground, iconcontrast, t.accent);
+	return t;
+}
+
 /* Our own drawing of an app the theme has no silhouette for, by its icon
  * name, in icons/ beside the binary: kept here, as the app's own install
  * would undo a desktop file's. */
@@ -786,7 +841,7 @@ windowicon(Window w, int size)
 static int
 iconpx(void)
 {
-	return (int)ceil(iconsize * hoverscale);
+	return (int)ceil(iconsize * hoverscale());
 }
 
 static Icon *
@@ -817,8 +872,13 @@ geticon(Item *it)
 	ic->key = xstrdup(it->key);
 	ic->surface = s;
 	ic->mono = iconstyle == IconsMono && tinticons && themed && dv_iconmono(s);
-	if (iconstyle == IconsTheme)
-		dv_icontheme(s, &theme);
+	if (iconstyle == IconsTheme) {
+		DvTheme t = theme;
+
+		if (tinted)
+			memcpy(t.accent, ink, sizeof t.accent);
+		dv_icontheme(s, &t);
+	}
 	ic->next = icons;
 	icons = ic;
 	return ic;
@@ -877,8 +937,10 @@ publishicons(void)
 					cairo_surface_destroy(s);
 					break;
 				}
-				if (iconstyle == IconsTheme)
-					dv_icontheme(s, &theme);
+				if (iconstyle == IconsTheme) {
+					DvTheme t = icontheme(theme.bg);
+					dv_icontheme(s, &t);
+				}
 				cairo_surface_flush(s);
 				w = cairo_image_surface_get_width(s);
 				h = cairo_image_surface_get_height(s);
@@ -928,6 +990,46 @@ addpin(const char *id)
 }
 
 static void forgetgridicons(void);
+
+/* The number in the config folder's file name, from lo to hi, or def. */
+static int
+readnumber(const char *name, int def, int lo, int hi)
+{
+	char path[PATH_MAX + 64], line[64], *end;
+	int n = def;
+	long v;
+	FILE *f;
+
+	snprintf(path, sizeof path, "%s/%s", confdir, name);
+	if (!(f = fopen(path, "r")))
+		return def;
+	if (fgets(line, sizeof line, f)) {
+		v = strtol(line, &end, 10);
+		if (end != line)
+			n = v < lo ? lo : v > hi ? hi : (int)v;
+	}
+	fclose(f);
+	return n;
+}
+
+/* Which of the n names the file has, or def. */
+static int
+readword(const char *name, const char **names, int n, int def)
+{
+	char path[PATH_MAX + 64], line[64];
+	int i, got = def;
+	FILE *f;
+
+	snprintf(path, sizeof path, "%s/%s", confdir, name);
+	if (!(f = fopen(path, "r")))
+		return def;
+	if (fgets(line, sizeof line, f))
+		for (i = 0; i < n; i++)
+			if (!strcmp(trim(line), names[i]))
+				got = i;
+	fclose(f);
+	return got;
+}
 
 static void
 loadconfig(void)
@@ -991,6 +1093,19 @@ loadconfig(void)
 		}
 		wantsize = size < minicon ? minicon : size > maxicon ? maxicon : size;
 
+		opacity = readnumber("opacity", shelfopacity, minopacity, 100);
+		blur = readnumber("blur", blurdefault, 1, DV_MAXBLUR);
+		shape = readword("shape", shapenames, LENGTH(shapenames), ShapeIsland);
+		padding = readnumber("padding", shelfpadding, 0, 20);
+		spacing = readnumber("spacing", iconspacing, 0, 32) / 2 * 2;
+		gap = readnumber("gap", shelfgap, 0, 40);
+		corners = readnumber("corners", -1, 0, 100);
+		outline = readword("outline", edgenames, LENGTH(edgenames), -1);
+		outlinewidth = readnumber("outline-width", 1, 1, 6);
+		outlinestrength = readnumber("outline-strength", -1, 5, 100);
+		i = magnify;
+		if ((magnify = readnumber("magnify", iconmagnify, 0, 40)) != (int)i)
+			forgeticons();
 		style = StyleGlass;
 		snprintf(path, sizeof path, "%s/style", confdir);
 		if ((f = fopen(path, "r"))) {
@@ -1010,8 +1125,19 @@ loadconfig(void)
 							want = i;
 				fclose(f);
 			}
-			if (want != iconstyle) {
+			double c[3];
+			int on = 0;
+
+			snprintf(path, sizeof path, "%s/tint", confdir);
+			if ((f = fopen(path, "r"))) {
+				if (fgets(line, sizeof line, f))
+					on = dv_parsehex(trim(line), c);
+				fclose(f);
+			}
+			if (want != iconstyle || on != tinted || (on && memcmp(c, tint, sizeof c))) {
 				iconstyle = want;
+				if ((tinted = on))
+					memcpy(tint, c, sizeof tint);
 				forgeticons();
 				forgetgridicons();
 				needgrid = 1;
@@ -1673,7 +1799,7 @@ readsettings(void)
 /* ---------------------------------------------------- placing and drawing */
 
 
-/* The apps button: nine rounded squares in the bar's text colour. */
+/* The apps button: nine rounded squares in the icons' colour. */
 static void
 drawgrid(cairo_t *cr)
 {
@@ -1681,7 +1807,7 @@ drawgrid(cairo_t *cr)
 	double r = fmax(1, round(sq * 0.2)), start = (iconsize - (3 * sq + 2 * gap)) / 2;
 	int i, j;
 
-	cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
+	cairo_set_source_rgb(cr, ink[0], ink[1], ink[2]);
 	for (i = 0; i < 3; i++)
 		for (j = 0; j < 3; j++)
 			dv_roundrect(cr, start + j * (sq + gap), start + i * (sq + gap), sq, sq, r);
@@ -1689,7 +1815,7 @@ drawgrid(cairo_t *cr)
 }
 
 /* Mission Control, as on the MacBook's F3 key: two windows side by side
- * over a wide one, outlined in the bar's text colour. */
+ * over a wide one, outlined in the icons' colour. */
 static void
 drawmission(cairo_t *cr)
 {
@@ -1699,7 +1825,7 @@ drawmission(cairo_t *cr)
 	double y = (iconsize - (top + gap + bottom)) / 2, half = (w - gap) / 2;
 	double r = fmax(1, round(iconsize * 0.05));
 
-	cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
+	cairo_set_source_rgb(cr, ink[0], ink[1], ink[2]);
 	cairo_set_line_width(cr, lw);
 	dv_roundrect(cr, x + lw / 2, y + lw / 2, half - lw, top - lw, r);
 	cairo_stroke(cr);
@@ -1718,12 +1844,12 @@ slotx(int i)
 	int d = 0, j;
 
 	if (!griddrag || i < FIXED)
-		return shelfpast + i * slot() + iconinset + (int)round(i >= FIXED ? shifts[i - FIXED] : 0);
+		return firstslot() + i * slot() + spacing / 2 + (int)round(i >= FIXED ? shifts[i - FIXED] : 0);
 	if (!strcmp(items[i - FIXED].key, griddrag))
 		return -1;
 	for (j = 0; j < i - FIXED; j++)
 		d += !!strcmp(items[j].key, griddrag);
-	return shelfpast + (FIXED + d + (incoming >= 0 && d >= incoming)) * slot() + iconinset;
+	return firstslot() + (FIXED + d + (incoming >= 0 && d >= incoming)) * slot() + spacing / 2;
 }
 
 static void present(int only);
@@ -1736,7 +1862,7 @@ iconat(cairo_t *cr, double x, double s)
 {
 	double ax, ay;
 
-	tophys(x + iconsize / 2.0, iconinset + iconsize, &ax, &ay);
+	tophys(x + iconsize / 2.0, headroom() + shelfinset + padding + iconsize, &ax, &ay);
 	cairo_translate(cr, ax, ay);
 	cairo_scale(cr, s, s);
 	switch (position) {
@@ -1806,43 +1932,607 @@ drawring(cairo_t *cr, double t)
 	cairo_restore(cr);
 }
 
+/* The wallpaper behind the dock, for the Frosted style and for a picked icon
+ * colour, which has to read on it: a strip along the whole edge, so the dock
+ * can grow, and as deep as the widest blur reaches, at half its pixels. On X
+ * it is the root's picture (_XROOTPMAP_ID, which feh sets), under dwl the
+ * copy dwl shows. */
+static cairo_surface_t *wallcrop, *soft, *frost;
+static int needwall = 1;                 /* a new wallpaper */
+static double cropx, cropy, softshrink;  /* the crop's corner on the screen, in pixels; soft's pixels to one of it */
+static int frostx, frosty;               /* the frost's corner on the screen, in units */
+
 static void
-draw(void)
+dropwall(void)
+{
+	cairo_surface_t **all[] = { &wallcrop, &soft, &frost };
+
+	for (unsigned int i = 0; i < LENGTH(all); i++) {
+		if (*all[i])
+			cairo_surface_destroy(*all[i]);
+		*all[i] = NULL;
+	}
+}
+
+static double wallscale(void) { return wl ? dsurf ? dv_wscale(dsurf) : 1 : xk; }
+
+static void
+readwall(void)
+{
+	double k = wallscale();
+	int w = (int)floor(sw * k + 0.5), h = (int)floor(sh * k + 0.5), x, y, cw, ch, depth;
+	cairo_surface_t *wall = NULL;
+	cairo_t *cr;
+
+	dropwall();
+	if (wl) {
+		wall = dv_wallcopy(w, h, NULL);
+	} else {
+		unsigned long n;
+		unsigned char *d = getprop(root, atom[XRootPmapId], XA_PIXMAP, &n);
+		Pixmap pm = d && n ? (Pixmap)*(unsigned long *)d : None;
+		unsigned int pw, ph, bw, pd;
+		Window r;
+
+		if (d)
+			XFree(d);
+		if (pm && XGetGeometry(dpy, pm, &r, &x, &y, &pw, &ph, &bw, &pd)
+			&& (int)pd == DefaultDepth(dpy, screen))
+			wall = cairo_xlib_surface_create(dpy, pm, DefaultVisual(dpy, screen), pw, ph);
+	}
+	if (!wall)
+		return;
+	depth = dv_pixels(dockh(), k) + (int)ceil(3 * dv_blurwidth(DV_MAXBLUR));
+	cw = vertical() ? MIN(depth, w) : w;
+	ch = vertical() ? h : MIN(depth, h);
+	cropx = position == PosRight ? w - cw : 0;
+	cropy = vertical() ? 0 : h - ch;
+	wallcrop = cairo_image_surface_create(CAIRO_FORMAT_RGB24, MAX(1, cw / 2), MAX(1, ch / 2));
+	cr = cairo_create(wallcrop);
+	cairo_scale(cr, 0.5, 0.5);
+	cairo_set_source_surface(cr, wall, -cropx, -cropy);
+	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	cairo_surface_destroy(wall);
+}
+
+/* A picture blurred to the amount set, small, its colours made vivid times
+ * as strong. share is how many of the screen's pixels one of its is, shrink becomes how
+ * many of its pixels one of the result is. */
+static cairo_surface_t *
+soften(cairo_surface_t *from, double share, double vivid, double *shrink)
+{
+	double sigma = dv_blurwidth(blur) / share, lum, c;
+	cairo_surface_t *to;
+	int w, h, x, y, i, stride;
+	unsigned char *p;
+	cairo_t *cr;
+
+	/* three passes of radius 2 are 2.45 pixels wide, of radius 1 1.41 */
+	*shrink = fmax(1, sigma / 2.45);
+	w = MAX(1, (int)ceil(cairo_image_surface_get_width(from) / *shrink));
+	h = MAX(1, (int)ceil(cairo_image_surface_get_height(from) / *shrink));
+	to = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+	cr = cairo_create(to);
+	cairo_scale(cr, 1 / *shrink, 1 / *shrink);
+	cairo_set_source_surface(cr, from, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+	cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	cairo_surface_flush(to);
+	stride = cairo_image_surface_get_stride(to);
+	for (i = 0; i < 3; i++)
+		dv_boxblur(cairo_image_surface_get_data(to), w, h, stride, sigma < 2 ? 1 : 2);
+	for (y = 0; y < h; y++)
+		for (x = 0; x < w; x++) {
+			p = cairo_image_surface_get_data(to) + y * stride + 4 * x;
+			lum = 0.0722 * p[0] + 0.7152 * p[1] + 0.2126 * p[2];
+			for (i = 0; i < 3; i++) {
+				c = lum + (p[i] - lum) * vivid;
+				p[i] = c < 0 ? 0 : c > 255 ? 255 : (unsigned char)lround(c);
+			}
+		}
+	cairo_surface_mark_dirty(to);
+	return to;
+}
+
+/* The softened picture stretched back: the part of the screen at x, y (units)
+ * w by h. px, py is its corner on the screen and each its pixels' size there,
+ * both in pixels. */
+static cairo_surface_t *
+spread(cairo_surface_t *from, double px, double py, double each, int x, int y, int w, int h)
+{
+	double k = wallscale();
+	cairo_surface_t *to = dv_scaledimage(CAIRO_FORMAT_RGB24, w, h, k);
+	cairo_t *cr = cairo_create(to);
+
+	cairo_translate(cr, px / k - x, py / k - y);
+	cairo_scale(cr, each / k, each / k);
+	cairo_set_source_surface(cr, from, 0, 0);
+	cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+	cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	return to;
+}
+
+/* The wallpaper's crop blurred (soft), and over the dock's edge (frost). */
+static void
+makefrost(void)
+{
+	int fw = vertical() ? dockh() : sw, fh = vertical() ? sh : dockh();
+
+	soft = soften(wallcrop, 2, frostvivid, &softshrink);
+	frostx = position == PosRight ? sw - fw : 0;
+	frosty = vertical() ? 0 : sh - fh;
+	frost = spread(soft, cropx, cropy, 2 * softshrink, frostx, frosty, fw, fh);
+}
+
+/* What is behind the dock, brought up to date: only while something needs it. */
+static void
+syncwall(void)
+{
+	static double seen[6];
+	double is[6] = { position, dockh(), sw, sh, wallscale(), 0 };
+	int picked = tinted && iconstyle != IconsColour && style != StyleSolid;
+
+	if (style != StyleFrosted && !picked) {
+		dropwall();
+		needwall = 1;
+		return;
+	}
+	if (needwall || memcmp(seen, is, 5 * sizeof *is)) {
+		needwall = 0;
+		readwall();
+	} else if (seen[5] != blur) {
+		if (soft)
+			cairo_surface_destroy(soft);
+		if (frost)
+			cairo_surface_destroy(frost);
+		soft = frost = NULL;
+	}
+	is[5] = blur;
+	memcpy(seen, is, sizeof seen);
+	if (wallcrop && !soft)
+		makefrost();
+}
+
+/* Whether the windows behind the Frosted shelf show in its blur: on X while a
+ * compositor keeps each one's picture (Behind the dock), under dwl always,
+ * which blurs behind the dock's picture itself (its config.h). */
+static int liveblur(void) { return style == StyleFrosted && (wl || composited); }
+
+/* ---------------------------------------------------------- behind the dock */
+
+/* On X the frosted dock puts together what lies under it: the wallpaper, then
+ * every window below it, from the pictures the compositor has the server keep
+ * (Composite), halved by the server until it is small, read, blurred here and
+ * drawn under the shelf. Damage says when a window there draws, and the
+ * root's events when one comes, goes or moves; nothing runs while they don't,
+ * nor while the dock is away. */
+typedef struct {
+	Window win;
+	Pixmap pix;
+	Picture pic;
+	Damage damage;
+	int x, y, w, h;   /* with its border, on the screen */
+	int over;         /* see-through: laid over what is below */
+	int slow;         /* ornaments that never rest: looked at seldom */
+	int seen;         /* its damage is to be taken off */
+} Under;
+
+static Under under[MAXUNDER];
+static int nunder, watching, damageevent = -1;
+static int needunder, needshot, needslow;   /* the windows, a picture, one for an ornament alone */
+static double lastshot = -1e9;
+static Window dockabove;                    /* what the dock lies right on */
+static int needshelf;                       /* what is behind changed: the shelf again, not the icons */
+static cairo_surface_t *behindsoft, *behind;
+static cairo_surface_t *iconlayer;          /* the icons alone, kept while the shelf changes under them */
+static int behindx, behindy;                /* behind's corner on the screen, in units */
+static Pixmap steps[5];                     /* what is behind, and each half of the one before */
+static Picture steppics[5];
+static int stepw, steph;
+
+static void
+dropunder(void)
+{
+	for (int i = 0; i < nunder; i++) {
+		XDamageDestroy(dpy, under[i].damage);
+		XRenderFreePicture(dpy, under[i].pic);
+		XFreePixmap(dpy, under[i].pix);
+	}
+	nunder = 0;
+}
+
+static void
+dropsteps(void)
+{
+	for (unsigned int i = 0; i < LENGTH(steps); i++)
+		if (steps[i]) {
+			XRenderFreePicture(dpy, steppics[i]);
+			XFreePixmap(dpy, steps[i]);
+			steps[i] = None;
+		}
+	stepw = steph = 0;
+}
+
+static void
+dropbehind(void)
+{
+	if (behindsoft)
+		cairo_surface_destroy(behindsoft);
+	if (behind)
+		cairo_surface_destroy(behind);
+	behindsoft = behind = NULL;
+}
+
+/* The windows below the dock that reach into the box, bottom to top. */
+static void
+listunder(int x, int y, int w, int h)
+{
+	Window r, p, *kids = NULL;
+	unsigned int n = 0, i;
+	XWindowAttributes wa;
+	XRenderPictFormat *f;
+	XClassHint ch;
+	Under *u;
+
+	dropunder();
+	if (!XQueryTree(dpy, root, &r, &p, &kids, &n))
+		return;
+	for (i = 0; i < n && kids[i] != dockwin; i++) {
+		if (kids[i] == zonewin || !XGetWindowAttributes(dpy, kids[i], &wa) || wa.class == InputOnly
+		|| wa.map_state != IsViewable)
+			continue;
+		wa.width += 2 * wa.border_width, wa.height += 2 * wa.border_width;
+		if (wa.x >= x + w || wa.y >= y + h || wa.x + wa.width <= x || wa.y + wa.height <= y
+		|| !(f = XRenderFindVisualFormat(dpy, wa.visual)))
+			continue;
+		if (nunder == MAXUNDER) { /* the lowest matters least */
+			XDamageDestroy(dpy, under[0].damage);
+			XRenderFreePicture(dpy, under[0].pic);
+			XFreePixmap(dpy, under[0].pix);
+			memmove(under, under + 1, --nunder * sizeof *under);
+		}
+		u = &under[nunder++];
+		*u = (Under){ .win = kids[i], .x = wa.x, .y = wa.y, .w = wa.width, .h = wa.height };
+		u->over = f->type == PictTypeDirect && f->direct.alphaMask;
+		if (XGetClassHint(dpy, u->win, &ch)) {
+			u->slow = ch.res_class && (!strcmp(ch.res_class, "sxn-frame") || !strcmp(ch.res_class, "sxn-rain"));
+			XFree(ch.res_name);
+			XFree(ch.res_class);
+		}
+		u->pix = XCompositeNameWindowPixmap(dpy, u->win);
+		u->pic = XRenderCreatePicture(dpy, u->pix, f, 0, NULL);
+		u->damage = XDamageCreate(dpy, u->win, XDamageReportBoundingBox);
+	}
+	if (kids)
+		XFree(kids);
+}
+
+/* What is in the box now, a 1/2^n of its size, which the box's divides by. */
+static cairo_surface_t *
+shoot(int x, int y, int w, int h, int n)
+{
+	static const XTransform half = { { { 2 << 16, 0, 0 }, { 0, 2 << 16, 0 }, { 0, 0, 1 << 16 } } };
+	XRenderPictFormat *f = XRenderFindVisualFormat(dpy, DefaultVisual(dpy, screen));
+	cairo_surface_t *from, *to;
+	unsigned long nitems;
+	unsigned char *d;
+	int i, first = 0;
+	cairo_t *cr;
+	GC gc;
+
+	if (w != stepw || h != steph) {
+		dropsteps();
+		stepw = w, steph = h;
+	}
+	for (i = 0; i <= n; i++) {
+		if (steps[i])
+			continue;
+		steps[i] = XCreatePixmap(dpy, root, MAX(1, w >> i), MAX(1, h >> i), DefaultDepth(dpy, screen));
+		steppics[i] = XRenderCreatePicture(dpy, steps[i], f, 0, NULL);
+		XRenderSetPictureTransform(dpy, steppics[i], (XTransform *)&half);
+		XRenderSetPictureFilter(dpy, steppics[i], FilterBilinear, NULL, 0);
+	}
+	for (i = 0; i < nunder; i++) /* the highest that hides all below it */
+		if (!under[i].over && under[i].x <= x && under[i].y <= y && under[i].x + under[i].w >= x + w
+		&& under[i].y + under[i].h >= y + h)
+			first = i;
+	gc = XCreateGC(dpy, steps[0], 0, NULL);
+	XFillRectangle(dpy, steps[0], gc, 0, 0, w, h);
+	if ((d = getprop(root, atom[XRootPmapId], XA_PIXMAP, &nitems))) {
+		if (nitems)
+			XCopyArea(dpy, (Pixmap)*(unsigned long *)d, steps[0], gc, x, y, w, h, 0, 0);
+		XFree(d);
+	}
+	XFreeGC(dpy, gc);
+	for (i = first; i < nunder; i++)
+		XRenderComposite(dpy, under[i].over ? PictOpOver : PictOpSrc, under[i].pic, None, steppics[0],
+			0, 0, 0, 0, under[i].x - x, under[i].y - y, under[i].w, under[i].h);
+	for (i = 1; i <= n; i++)
+		XRenderComposite(dpy, PictOpSrc, steppics[i - 1], None, steppics[i], 0, 0, 0, 0, 0, 0, w >> i, h >> i);
+	from = cairo_xlib_surface_create(dpy, steps[n], DefaultVisual(dpy, screen), w >> n, h >> n);
+	to = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w >> n, h >> n);
+	cr = cairo_create(to);
+	cairo_set_source_surface(cr, from, 0, 0);
+	cairo_paint(cr);
+	cairo_destroy(cr);
+	cairo_surface_destroy(from);
+	return to;
+}
+
+/* Whether two blurred pictures look the same. */
+static int
+alike(cairo_surface_t *a, cairo_surface_t *b)
+{
+	int w = cairo_image_surface_get_width(a), h = cairo_image_surface_get_height(a), x, y;
+	int stride = cairo_image_surface_get_stride(a);
+	const unsigned char *p = cairo_image_surface_get_data(a), *q = cairo_image_surface_get_data(b);
+
+	if (w != cairo_image_surface_get_width(b) || h != cairo_image_surface_get_height(b))
+		return 0;
+	for (y = 0; y < h; y++)
+		for (x = 0; x < 4 * w; x++)
+			if (x % 4 != 3 && abs(p[y * stride + x] - q[y * stride + x]) > 2)
+				return 0;
+	return 1;
+}
+
+/* What is behind the dock, brought up to date when it is due. Returns the ms
+ * until it is, or -1. */
+static double
+lookbehind(void)
+{
+	static int last[6];
+	int box[6], x, y, w, h, x2, y2, reach, n = 0, i;
+	double sigma = dv_blurwidth(blur), due, shrink;
+	cairo_surface_t *shot, *new;
+
+	if (wl)
+		return -1;
+	if (!liveblur() || !dockmapped || damageevent < 0) {
+		if (watching) {
+			watching = 0;
+			XSelectInput(dpy, root, ROOTEVENTS);
+			dropunder();
+			dropsteps();
+			dropbehind();
+			needdraw = 1;
+		}
+		return -1;
+	}
+	if (!watching) {
+		watching = needunder = 1;
+		XSelectInput(dpy, root, ROOTEVENTS | SubstructureNotifyMask);
+		lastshot = -1e9;
+	}
+	if (compgone)
+		return -1; /* no pictures of the windows until it is back */
+	edgerect(dockw(), dockh(), 0, sw, sh, &box[0], &box[1], &box[2], &box[3]);
+	box[4] = blur, box[5] = (int)lround(xk * 100);
+	if (memcmp(box, last, sizeof box)) {
+		memcpy(last, box, sizeof last);
+		needunder = 1;
+		lastshot = -1e9;
+	}
+	if (!needunder && !needshot && !needslow)
+		return -1;
+	due = lastshot + (needunder || needshot ? liveframe : slowframe) - now();
+	if (due > 0)
+		return due;
+	lastshot = now();
+
+	/* halved until two of the small picture's pixels are the blur's width */
+	while (n < (int)LENGTH(steps) - 1 && sigma / (2 << n) >= 2.45)
+		n++;
+	reach = (int)ceil(1.5 * sigma);
+	x = MAX(0, (int)floor(box[0] * xk) - reach), y = MAX(0, (int)floor(box[1] * xk) - reach);
+	x2 = MIN(DisplayWidth(dpy, screen), (int)ceil((box[0] + box[2]) * xk) + reach);
+	y2 = MIN(DisplayHeight(dpy, screen), (int)ceil((box[1] + box[3]) * xk) + reach);
+	w = MAX(1 << n, (x2 - x) >> n << n), h = MAX(1 << n, (y2 - y) >> n << n);
+	if (needunder)
+		listunder(x, y, w, h);
+	for (i = 0; i < nunder; i++)
+		if (under[i].seen) {
+			XDamageSubtract(dpy, under[i].damage, None, None);
+			under[i].seen = 0;
+		}
+	needunder = needshot = needslow = 0;
+	shot = shoot(x, y, w, h, n);
+	new = soften(shot, 1 << n, behindvivid, &shrink);
+	cairo_surface_destroy(shot);
+	if (behind && behindx == box[0] && behindy == box[1] && alike(new, behindsoft)) {
+		cairo_surface_destroy(new);
+		return -1;
+	}
+	dropbehind();
+	behindsoft = new;
+	behindx = box[0], behindy = box[1];
+	behind = spread(new, x, y, (1 << n) * shrink, box[0], box[1], box[2], box[3]);
+	needshelf = 1;
+	return -1;
+}
+
+/* A window drew, or the windows changed: 1 when the event was only for this. */
+static int
+underevent(XEvent *ev)
+{
+	if (damageevent >= 0 && ev->type == damageevent + XDamageNotify) {
+		XDamageNotifyEvent *de = (XDamageNotifyEvent *)ev;
+
+		for (int i = 0; i < nunder; i++)
+			if (under[i].damage == de->damage) {
+				under[i].seen = 1;
+				*(under[i].slow ? &needslow : &needshot) = 1;
+			}
+		return 1;
+	}
+	if (ev->xany.window != root)
+		return 0;
+	switch (ev->type) {
+	case ConfigureNotify:
+		if (ev->xconfigure.window == root)
+			return 0;
+		if (ev->xconfigure.window == dockwin) { /* raised over others, not only slid */
+			needunder |= ev->xconfigure.above != dockabove;
+			dockabove = ev->xconfigure.above;
+		} else if (ev->xconfigure.window != zonewin) {
+			needunder = 1;
+		}
+		return 1;
+	case MapNotify:
+	case UnmapNotify:
+	case CirculateNotify:
+		needunder = 1;
+		return 1;
+	case CreateNotify:
+	case DestroyNotify:
+	case ReparentNotify:
+	case GravityNotify:
+		return 1;
+	}
+	return 0;
+}
+
+/* How much of the theme's background the shelf has over what is behind it. */
+static double
+shelfalpha(void)
+{
+	return style == StyleSolid ? 1 : style == StyleMinimal ? 0
+		: opacity / 100.0 * (style == StyleFrosted && (frost || liveblur()) ? frosttint : 1);
+}
+
+/* The colour behind the icons, on average: the shelf over the wallpaper in
+ * the middle half of the dock's edge (not under the dock alone, or each app
+ * opened would move it). */
+static void
+backdrop(double out[3])
+{
+	double a = shelfalpha(), sum[3] = { 0, 0, 0 };
+	double k = wallscale(), len = vertical() ? sh : sw, u, v, px, py;
+	const int across = 4, along = 48;
+	const unsigned char *p;
+	int i, j, c, w, h, x, y;
+
+	memcpy(out, theme.bg, 3 * sizeof *out);
+	if (!soft || a >= 1)
+		return;
+	w = cairo_image_surface_get_width(soft), h = cairo_image_surface_get_height(soft);
+	for (i = 0; i < along; i++)
+		for (j = 0; j < across; j++) {
+			u = len * (0.25 + 0.5 * (i + 0.5) / along);
+			v = dockh() * (j + 0.5) / across;
+			px = position == PosBottom ? u : position == PosLeft ? v : sw - v;
+			py = position == PosBottom ? sh - v : u;
+			x = (int)((px * k - cropx) / 2 / softshrink);
+			y = (int)((py * k - cropy) / 2 / softshrink);
+			x = MIN(MAX(x, 0), w - 1), y = MIN(MAX(y, 0), h - 1);
+			p = cairo_image_surface_get_data(soft) + y * cairo_image_surface_get_stride(soft) + 4 * x;
+			for (c = 0; c < 3; c++)
+				sum[c] += p[2 - c] / 255.0;
+		}
+	for (c = 0; c < 3; c++)
+		out[c] = a * theme.bg[c] + (1 - a) * sum[c] / (along * across);
+}
+
+/* The icons' colour, and the repainted ones forgotten when it moves. */
+static void
+decideink(void)
+{
+	double old[3], behind[3];
+
+	memcpy(old, ink, sizeof old);
+	memcpy(ink, theme.fg, sizeof ink);
+	if (tinted && iconstyle != IconsColour) {
+		backdrop(behind);
+		dv_readable(tint, behind, iconcontrast, ink);
+	} else if (style == StyleFrosted) { /* the text's colour isn't chosen for a wallpaper */
+		backdrop(behind);
+		dv_readable(theme.fg, behind, iconcontrast, ink);
+	}
+	if (tinted && iconstyle == IconsTheme && memcmp(old, ink, sizeof ink))
+		forgeticons();
+}
+
+/* A stroke or fill of white from a at the top to b at the bottom: the light
+ * comes from above, whichever edge the dock is on. */
+static void
+whitefade(cairo_t *cr, double y, double h, double a, double b)
+{
+	cairo_pattern_t *p = cairo_pattern_create_linear(0, y, 0, y + h);
+
+	cairo_pattern_add_color_stop_rgba(p, 0, 1, 1, 1, a);
+	cairo_pattern_add_color_stop_rgba(p, 1, 1, 1, 1, b);
+	cairo_set_source(cr, p);
+	cairo_pattern_destroy(p);
+}
+
+/* The shelf's outline in from its edge by in. Against the screen's edge it
+ * runs on past it, so that side is square and has no line. */
+static void
+shelfpath(cairo_t *cr, double in)
+{
+	double r = shelfround(), past = shape == ShapeIsland ? 0 : r + outlinewidth + 1, ends = shape == ShapeFull ? past : 0;
+	double x, y, w, h;
+
+	physrect(-ends, headroom() + shelfinset, dockw() + 2 * ends, thick() + past, &x, &y, &w, &h);
+	dv_roundrect(cr, x + in, y + in, w - 2 * in, h - 2 * in, fmax(0, r - in));
+}
+
+/* The shelf: see-through (glass), what is behind it blurred under a sheen
+ * (frosted), opaque (solid), or none (minimal); then its outline. */
+static void
+drawshelf(cairo_t *cr)
+{
+	double rx, ry, rw, rh, a;
+	int see = style == StyleGlass || style == StyleFrosted, dx, dy, dw, dh;
+	int light = theme.bg[0] + theme.bg[1] + theme.bg[2] > theme.fg[0] + theme.fg[1] + theme.fg[2];
+	int kind = edgekind(outline, style);
+
+	physrect(0, headroom() + shelfinset, dockw(), thick(), &rx, &ry, &rw, &rh);
+	if (style != StyleMinimal) {
+		shelfpath(cr, 0);
+		if (style == StyleFrosted && !wl && (behind || frost)) { /* as it lies when the dock is out */
+			edgerect(dockw(), dockh(), 0, sw, sh, &dx, &dy, &dw, &dh);
+			if (behind)
+				cairo_set_source_surface(cr, behind, behindx - dx, behindy - dy);
+			else
+				cairo_set_source_surface(cr, frost, frostx - dx, frosty - dy);
+			cairo_fill_preserve(cr);
+		}
+		cairo_set_source_rgba(cr, theme.bg[0], theme.bg[1], theme.bg[2],
+			see && (composited || (style == StyleFrosted && frost)) ? shelfalpha() : 1);
+		cairo_fill_preserve(cr);
+		if (style == StyleFrosted) {
+			whitefade(cr, ry, rh, light ? 0.35 : 0.14, 0.02);
+			cairo_fill(cr);
+		}
+		cairo_new_path(cr);
+	}
+	if (kind == EdgeOff)
+		return;
+	a = edgestrength(outlinestrength, kind, outline) / 100.0;
+	shelfpath(cr, outlinewidth / 2.0);
+	if (kind == EdgeLight)
+		whitefade(cr, ry, rh, fmin(1, 2 * a * (light ? 0.85 : 0.45)), fmin(1, 2 * a * (light ? 0.35 : 0.12)));
+	else
+		dv_rgba(cr, kind == EdgeAccent ? theme.accent : theme.fg, a);
+	cairo_set_line_width(cr, outlinewidth);
+	cairo_stroke(cr);
+}
+
+/* The icons, over whatever is there. */
+static void
+drawicons(cairo_t *cr)
 {
 	int i, x;
-	double s, alpha, t = now(), rx, ry, rw, rh;
-	cairo_surface_t *img;
+	double s, alpha, t = now();
 	Icon *icon;
-	cairo_t *cr;
 	Item *it;
-
-	if (!wl)
-		publishicons();
-	if (!dockmapped)
-		return;
-	/* at the surface's scale, so it copies pixel for pixel */
-	img = dv_scaledimage(CAIRO_FORMAT_ARGB32, imgw(), imgh(), wl ? dsurf ? dv_wscale(dsurf) : 1 : xk);
-	cr = cairo_create(img);
-	if (!composited) {
-		cairo_set_source_rgb(cr, theme.bg[0], theme.bg[1], theme.bg[2]);
-		cairo_paint(cr);
-	}
-	/* the shelf: see-through (glass), opaque with a faint edge (solid), or
-	 * none (minimal) */
-	if (style != StyleMinimal) {
-		physrect(0, shelfinset, dockw(), slot() - 2 * shelfinset, &rx, &ry, &rw, &rh);
-		dv_roundrect(cr, rx, ry, rw, rh, round(slot() * 0.2));
-		cairo_set_source_rgba(cr, theme.bg[0], theme.bg[1], theme.bg[2],
-			composited && style == StyleGlass ? shelfalpha : 1);
-		cairo_fill_preserve(cr);
-		cairo_new_path(cr);
-		if (style == StyleSolid) {
-			dv_roundrect(cr, rx + 0.5, ry + 0.5, rw - 1, rh - 1, round(slot() * 0.2) - 0.5);
-			cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], solidedge);
-			cairo_set_line_width(cr, 1);
-			cairo_stroke(cr);
-		}
-	}
 
 	for (int pass = 0; pass < 2; pass++)
 	for (i = 0; i < nslots(); i++) {
@@ -1866,7 +2556,7 @@ draw(void)
 			if ((icon = geticon(it))) {
 				cairo_scale(cr, (double)iconsize / iconpx(), (double)iconsize / iconpx());
 				if (icon->mono) {
-					cairo_set_source_rgba(cr, theme.fg[0], theme.fg[1], theme.fg[2], alpha);
+					cairo_set_source_rgba(cr, ink[0], ink[1], ink[2], alpha);
 					cairo_mask_surface(cr, icon->surface, 0, 0);
 				} else {
 					cairo_set_source_surface(cr, icon->surface, 0, 0);
@@ -1880,12 +2570,53 @@ draw(void)
 		}
 		cairo_restore(cr);
 	}
+}
+
+static void
+draw(void)
+{
+	double k = wl ? dsurf ? dv_wscale(dsurf) : 1 : xk;
+	cairo_surface_t *img;
+	cairo_t *cr;
+
+	syncwall();
+	decideink();
+	if (!wl)
+		publishicons();
+	if (!dockmapped)
+		return;
+	/* at the surface's scale, so it copies pixel for pixel */
+	img = dv_scaledimage(CAIRO_FORMAT_ARGB32, imgw(), imgh(), k);
+	cr = cairo_create(img);
+	if (!composited) {
+		cairo_set_source_rgb(cr, theme.bg[0], theme.bg[1], theme.bg[2]);
+		cairo_paint(cr);
+	}
+	drawshelf(cr);
+	if (iconlayer && (needdraw || !behind)) {
+		cairo_surface_destroy(iconlayer);
+		iconlayer = NULL;
+	}
+	if (behind) {
+		if (!iconlayer) {
+			cairo_t *own;
+
+			iconlayer = dv_scaledimage(CAIRO_FORMAT_ARGB32, imgw(), imgh(), k);
+			own = cairo_create(iconlayer);
+			drawicons(own);
+			cairo_destroy(own);
+		}
+		cairo_set_source_surface(cr, iconlayer, 0, 0);
+		cairo_paint(cr);
+	} else {
+		drawicons(cr);
+	}
 	cairo_destroy(cr);
 	if (dockimg)
 		cairo_surface_destroy(dockimg);
 	dockimg = img;
 	present(0);
-	needdraw = 0;
+	needdraw = needshelf = 0;
 }
 
 /* Puts the dock on screen with the playing apps' rings over it: all of it,
@@ -1922,7 +2653,7 @@ present(int only)
 			continue;
 		/* drawn in memory, the slot and the room a hovered icon grows into,
 		 * then sent as one square */
-		physrect(x - iconinset, 0, iconsize + 2 * iconinset, dockh(), &rx, &ry, &rw, &rh);
+		physrect(x - spacing / 2, 0, slot(), dockh(), &rx, &ry, &rw, &rh);
 		dv_snap(cr, &rx, &ry);
 		sq = dv_scaledimage(CAIRO_FORMAT_ARGB32, (int)rw, (int)rh, xk);
 		sc = cairo_create(sq);
@@ -1994,9 +2725,9 @@ placedock(void)
 static void
 zonerect(int big, int scrw, int scrh, int *x, int *y, int *w, int *h)
 {
-	int margin = (slot() + edgegap + 1) / 2;
+	int margin = (slot() + edgegap() + 1) / 2;
 
-	edgerect(dockslots() * slot() + 2 * margin, big ? edgegap + slot() + margin : (edgegap + 2) * 2, 0,
+	edgerect(shape == ShapeFull ? dockw() : dockslots() * slot() + 2 * margin, big ? dockh() + margin : zonestrip, 0,
 		scrw, scrh, x, y, w, h);
 }
 
@@ -2065,11 +2796,11 @@ settuck(double to, int animate)
 static void
 fiticons(void)
 {
-	int len = vertical() ? sh - 2 * (dv_px(26) + edgegap) : sw - 2 * edgegap;
+	int len = vertical() ? sh - 2 * (dv_px(26) + edgegap()) : sw - 2 * edgegap();
 	int n = nslots() + (griddrag != NULL), size = wantsize;
 
 	if (sw > 0 && sh > 0)
-		while (size > 16 && n * (size + 2 * iconinset) + 2 * shelfpast > len)
+		while (size > 16 && n * (size + spacing) + 2 * endpad(size) > len)
 			size--;
 	if (size == iconsize)
 		return;
@@ -2095,7 +2826,10 @@ update(void)
 		occupied = woccupied;
 		fullscreen = wfullscreen;
 	} else {
-		composited = XGetSelectionOwner(dpy, XInternAtom(dpy, "_NET_WM_CM_S0", False)) != None;
+		if (XGetSelectionOwner(dpy, XInternAtom(dpy, "_NET_WM_CM_S0", False)) != None)
+			compgone = 0, composited = 1;
+		else
+			composited = compgone > 0;
 		occupied = fullscreen = 0;
 	}
 	for (i = 0; i < nclients && !wl; i++)
@@ -2454,8 +3188,10 @@ gridiconof(Entry *e)
 	ic->key = xstrdup(e->id);
 	ic->surface = s; /* none is remembered too, so it isn't looked for again */
 	ic->mono = iconstyle != IconsTheme && tinticons && s && dv_iconmono(s);
-	if (iconstyle == IconsTheme && s)
-		dv_icontheme(s, &theme);
+	if (iconstyle == IconsTheme && s) {
+		DvTheme t = icontheme(theme.bg);
+		dv_icontheme(s, &t);
+	}
 	ic->next = gicons;
 	gicons = ic;
 	return ic;
@@ -2484,7 +3220,12 @@ painticon(cairo_t *cr, Entry *e, double x, double y)
 	if (!ic->surface)
 		return;
 	if (ic->mono) {
-		cairo_set_source_rgb(cr, theme.fg[0], theme.fg[1], theme.fg[2]);
+		double c[3];
+
+		memcpy(c, theme.fg, sizeof c);
+		if (tinted && iconstyle == IconsMono)
+			dv_readable(tint, theme.bg, iconcontrast, c);
+		cairo_set_source_rgb(cr, c[0], c[1], c[2]);
 		cairo_mask_surface(cr, ic->surface, x, y);
 	} else {
 		cairo_set_source_surface(cr, ic->surface, x, y);
@@ -2759,12 +3500,13 @@ menuact(int row)
 static void
 dockincoming(double x, double y)
 {
-	int n = kept(), base = (FIXED + n) * slot() + 2 * shelfpast, left = ((vertical() ? sh : sw) - base) / 2, to = -1;
+	int n = kept(), base = (FIXED + n) * slot(), pad = endpad(iconsize) + slot(), to = -1;
+	int left = shape == ShapeFull && vertical() ? sh - (fulllength() + base) / 2 : ((vertical() ? sh : sw) - base) / 2;
 	double a = vertical() ? y : x; /* along the dock's edge, and how far from it */
 	double off = position == PosLeft ? x : position == PosRight ? sw - x : sh - y;
 
-	if (off <= dockh() + slot() / 2 && a >= left - slot() && a < left + base + slot()) {
-		to = (int)floor((a - left - shelfpast - FIXED * slot()) / slot() + 0.5);
+	if (off <= dockh() + slot() / 2 && a >= left - pad && a < left + base + pad) {
+		to = (int)floor((a - left - FIXED * slot()) / slot() + 0.5);
 		to = to < 0 ? 0 : to > n ? n : to;
 	}
 	if (to != incoming) {
@@ -3099,9 +3841,9 @@ slotat(int x, int y)
 {
 	int i;
 
-	if (x < shelfpast || x >= dockw() - shelfpast || y < 0 || y >= dockh())
+	if (x < firstslot() || y < 0 || y >= dockh())
 		return -1;
-	i = (x - shelfpast) / slot();
+	i = (x - firstslot()) / slot();
 	return i < nslots() ? i : -1;
 }
 
@@ -3227,6 +3969,15 @@ handle(XEvent *ev)
 {
 	int i, u, v;
 
+	if (fixesevent >= 0 && ev->type == fixesevent + XFixesSelectionNotify) {
+		if (((XFixesSelectionNotifyEvent *)ev)->owner == None && composited)
+			compgone = now() + compwait;
+		else
+			needupdate = needunder = 1; /* the windows' pictures are new ones */
+		return;
+	}
+	if (underevent(ev))
+		return;
 	dv_xunits(ev, xk);
 	if (ev->xany.window == gridwin && ev->type != PropertyNotify) {
 		gridhandle(ev);
@@ -3311,6 +4062,8 @@ handle(XEvent *ev)
 				}
 				if (shown)
 					raisedock();
+			} else if (ev->xproperty.atom == atom[XRootPmapId]) {
+				needwall = needdraw = needshot = 1; /* a new wallpaper */
 			} else if (ev->xproperty.atom == atom[SxnScale]) {
 				if (dv_xscale(dpy) != xk) {
 					dv_xpointersize(xk, dv_xscale(dpy));
@@ -3386,7 +4139,7 @@ tick(void)
 		}
 	}
 	for (i = 0; i < nslots(); i++) {
-		target = i == hover || (dragkey && i - FIXED == dragslot) ? hoverscale : 1;
+		target = i == hover || (dragkey && i - FIXED == dragslot) ? hoverscale() : 1;
 		if (hoverscales[i] != target) {
 			hoverscales[i] += (target - hoverscales[i]) * k;
 			if (fabs(hoverscales[i] - target) < 0.002)
@@ -3484,12 +4237,27 @@ setup(void)
 		CWOverrideRedirect | CWEventMask, &wa);
 	XSetClassHint(dpy, zonewin, &ch);
 
-	XSelectInput(dpy, root, PropertyChangeMask | StructureNotifyMask);
+	if (!XDamageQueryExtension(dpy, &damageevent, &i) || !XCompositeQueryExtension(dpy, &i, &i))
+		damageevent = -1;
+	XSelectInput(dpy, root, ROOTEVENTS);
 
 	commonsetup();
 	curdesk = getcardinal(root, atom[NetCurrentDesktop], 0);
 	updateclients();
 	rebuild();
+}
+
+/* The folder and those it is in. */
+static void
+makedirs(char *path)
+{
+	for (char *p = path + 1; *p; p++)
+		if (*p == '/') {
+			*p = '\0';
+			mkdir(path, 0755);
+			*p = '/';
+		}
+	mkdir(path, 0755);
 }
 
 /* What both sessions start with: the config folder, the theme, the apps and
@@ -3504,13 +4272,7 @@ commonsetup(void)
 		snprintf(confdir, sizeof confdir, "%s/scionux/dock", cfg);
 	else
 		snprintf(confdir, sizeof confdir, "%s/.config/scionux/dock", home ? home : "");
-	for (char *p = confdir + 1; *p; p++)
-		if (*p == '/') {
-			*p = '\0';
-			mkdir(confdir, 0755);
-			*p = '/';
-		}
-	mkdir(confdir, 0755);
+	makedirs(confdir);
 
 	for (i = 0; i <= MAXITEMS; i++)
 		hoverscales[i] = 1;
@@ -3756,7 +4518,7 @@ static double
 frame(void)
 {
 	int i, moving;
-	double wake;
+	double wake, look;
 
 	if (needrescan) {
 		/* the app grid stays on the app in focus, if it's still there */
@@ -3782,9 +4544,14 @@ frame(void)
 		needrebuild = 0;
 	}
 	moving = tick();
+	if (compgone && now() >= compgone) {
+		compgone = 0;
+		needupdate = 1;
+	}
 	if (needupdate)
 		update();
-	if (needdraw)
+	look = lookbehind();
+	if (needdraw || needshelf)
 		draw();
 	else if (needring)
 		present(1);
@@ -3800,6 +4567,12 @@ frame(void)
 		wake = fmax(1, ringframe - (now() - lastring));
 	if (hidedeadline) {
 		double left = fmax(0, hidedeadline - now());
+		wake = wake < 0 ? left : fmin(wake, left);
+	}
+	if (look >= 0)
+		wake = wake < 0 ? look : fmin(wake, look);
+	if (compgone) {
+		double left = fmax(0, compgone - now());
 		wake = wake < 0 ? left : fmin(wake, left);
 	}
 	return wake;
@@ -3827,6 +4600,9 @@ readfds(int ino, int confwd, int inoready, int menuready, int vscanready, int se
 						forgetgridicons();
 						needdraw = needgrid = 1;
 					}
+				} else if (ie->wd == wallwd) {
+					if (ie->len && endswith(ie->name, ".xrgb"))
+						needwall = needdraw = 1;
 				} else if (ie->len && endswith(ie->name, ".desktop"))
 					needrescan = 1;
 			}
@@ -3880,6 +4656,10 @@ wmain(int argc)
 	/* the theme, as dwl and the bar follow it */
 	snprintf(path, sizeof path, "%s/.local/state/scionux", home ? home : "");
 	themewd = inotify_add_watch(ino, path, IN_MOVED_TO | IN_CLOSE_WRITE);
+	/* and the wallpaper's copies, as dwl does */
+	snprintf(path, sizeof path, "%s", dv_walldir());
+	makedirs(path);
+	wallwd = inotify_add_watch(ino, path, IN_MOVED_TO);
 
 	for (;;) {
 		if (!dsurf && !gridopen) { /* after its output went away */

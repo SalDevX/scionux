@@ -777,6 +777,30 @@ loadtheme(void)
  * ~/.local/state/scionux/blur: off, soft or deep, and its amount, 1 to 20.
  * Each amount is about as wide as picom's at that strength, measured across
  * an edge (the library's dv_blurwidth has the widths). */
+static int termblur, dockglass;   /* the terminals have it; the dock does (its style is frosted) */
+static float termstrength = 1, dockstrength = 1;   /* of blur_data, which is the wider of the two */
+
+/* The first line of a file in the dock's settings folder. */
+static void
+docksetting(const char *name, char *line, int size)
+{
+	const char *config = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+	char path[PATH_MAX];
+	FILE *f;
+
+	line[0] = '\0';
+	if (config && *config)
+		snprintf(path, sizeof(path), "%s/scionux/dock/%s", config, name);
+	else
+		snprintf(path, sizeof(path), "%s/.config/scionux/dock/%s", home ? home : "", name);
+	if (!(f = fopen(path, "r")))
+		return;
+	if (!fgets(line, size, f))
+		line[0] = '\0';
+	fclose(f);
+	line[strcspn(line, "\n")] = '\0';
+}
+
 static void
 loadblur(void)
 {
@@ -786,25 +810,48 @@ loadblur(void)
 	};
 	const char *home = getenv("HOME");
 	char path[PATH_MAX], word[8] = "";
-	int amount = 0;
+	char line[32];
+	int amount = 0, term = 0, dock = 0, size[2] = { 0, 0 };
 	FILE *f;
 
-	blur_data.num_passes = 0;
-	if (!home)
-		return;
-	snprintf(path, sizeof(path), "%s/.local/state/scionux/blur", home);
-	if (!(f = fopen(path, "r")))
-		return;
-	if (fscanf(f, "%7s %d", word, &amount) >= 1 && (!strcmp(word, "soft") || !strcmp(word, "deep"))) {
+	termblur = 0;
+	docksetting("style", line, sizeof(line));
+	if ((dockglass = !strcmp(line, "frosted"))) {
+		docksetting("blur", line, sizeof(line));
+		amount = atoi(line);
+		if (amount < 1 || amount > (int)LENGTH(widths))
+			amount = 12;
+		dock = amount;
+	}
+	snprintf(path, sizeof(path), "%s/.local/state/scionux/blur", home ? home : "");
+	f = fopen(path, "r");
+	amount = 0;
+	if (f && fscanf(f, "%7s %d", word, &amount) >= 1 && (!strcmp(word, "soft") || !strcmp(word, "deep"))) {
 		if (amount < 1 || amount > (int)LENGTH(widths))
 			amount = strcmp(word, "deep") ? 8 : 14;
-		blur_data.num_passes = widths[amount - 1][0];
-		blur_data.radius = widths[amount - 1][1];
+		termblur = 1;
+		term = amount;
 	}
-	fclose(f);
+	if (f)
+		fclose(f);
+
+	/* SceneFX has one amount for the scene: it is the wider one's, and the
+	 * other is a share of it (how far a blur reaches: radius times 2 to the
+	 * passes and one). */
+	amount = term > dock ? term : dock;
+	blur_data.num_passes = amount ? widths[amount - 1][0] : 0;
+	if (!amount)
+		return;
+	blur_data.radius = widths[amount - 1][1];
+	if (term)
+		size[0] = widths[term - 1][1] << (widths[term - 1][0] + 1);
+	if (dock)
+		size[1] = widths[dock - 1][1] << (widths[dock - 1][0] + 1);
+	termstrength = !term || term >= dock ? 1 : (float)size[0] / (float)size[1];
+	dockstrength = !dock || dock >= term ? 1 : (float)size[1] / (float)size[0];
 }
 
-/* Only the terminals (foot, and sxn-ui term's names for it) have the blur:
+/* Of the windows only the terminals (foot, and sxn-ui term's names for it) have the blur:
  * behind any other app it would be work for nothing. resize() in dwl.c asks. */
 static inline const char *client_get_appid(Client *c);   /* client.h comes after this */
 static int
@@ -815,7 +862,7 @@ blurred(Client *c)
 	const char *id;
 	size_t i;
 
-	if (!blur_data.num_passes || c->isfullscreen || !(id = client_get_appid(c)))
+	if (!termblur || c->isfullscreen || !(id = client_get_appid(c)))
 		return 0;
 	for (i = 0; i < LENGTH(glass); i++)
 		if (!strcmp(id, glass[i]))
@@ -823,9 +870,120 @@ blurred(Client *c)
 	return 0;
 }
 
+/* resize() in dwl.c has a tiled terminal show the wallpaper's blur, made once
+ * at the scene's amount. While the dock's is wider the terminals need one of
+ * their own. */
+static void
+blurlayer(struct wlr_scene_blur *blur, int wallpaper)
+{
+	wlr_scene_blur_set_strength(blur, termstrength);
+	wlr_scene_blur_set_should_only_blur_bottom_layer(blur, wallpaper && termstrength >= 1);
+}
+
+/* The frosted dock: a blur of all that is behind its surface, windows too,
+ * shown only where the dock's own picture is (its shelf's round corners, its
+ * slide). dwl.c knows nothing of it: a listener after its own on the layer
+ * shell, set from the idle callback that makes the request FIFO. */
+typedef struct {
+	struct wl_list link;
+	struct wlr_layer_surface_v1 *surface;
+	struct wlr_scene_blur *blur;
+	struct wl_listener commit, destroy;
+} DockGlass;
+static struct wl_list dockglasses;
+
+static void
+firstbuffer(struct wlr_scene_buffer *buffer, int sx, int sy, void *data)
+{
+	struct wlr_scene_buffer **first = data;
+
+	if (!*first)
+		*first = buffer;
+}
+
+static void
+placedockglass(DockGlass *g)
+{
+	struct wlr_surface *surface = g->surface->surface;
+	struct wlr_scene_buffer *buffer = NULL;
+	int on = dockglass && surface->mapped;
+
+	wlr_scene_node_set_enabled(&g->blur->node, on);
+	if (!on)
+		return;
+	wlr_scene_node_for_each_buffer(&g->blur->node.parent->node, firstbuffer, &buffer);
+	if (wlr_scene_blur_get_transparency_mask_source(g->blur) != buffer)
+		wlr_scene_blur_set_transparency_mask_source(g->blur, buffer);
+	wlr_scene_blur_set_strength(g->blur, dockstrength);
+	wlr_scene_blur_set_size(g->blur, surface->current.width, surface->current.height);
+}
+
+static void
+dockcommit(struct wl_listener *listener, void *data)
+{
+	DockGlass *g = wl_container_of(listener, g, commit);
+	placedockglass(g);
+}
+
+static void
+dockgone(struct wl_listener *listener, void *data)
+{
+	DockGlass *g = wl_container_of(listener, g, destroy);
+
+	wl_list_remove(&g->link);
+	wl_list_remove(&g->commit.link);
+	wl_list_remove(&g->destroy.link);
+	free(g);   /* the node goes with the surface's tree */
+}
+
+static void
+newdock(struct wl_listener *listener, void *data)
+{
+	struct wlr_layer_surface_v1 *surface = data;
+	DockGlass *g;
+	struct wlr_scene_tree *tree;
+
+	/* dwl's own listener has run: data is its LayerSurface, or none when it
+	 * had no output to put it on */
+	if (!surface->data || !surface->namespace || strcmp(surface->namespace, "sxn-dock"))
+		return;
+	tree = ((LayerSurface *)surface->data)->scene;
+	g = ecalloc(1, sizeof(*g));
+	g->surface = surface;
+	g->blur = wlr_scene_blur_create(tree, 0, 0);
+	wlr_scene_node_lower_to_bottom(&g->blur->node);
+	wlr_scene_node_set_enabled(&g->blur->node, 0);
+	wlr_scene_blur_set_should_only_blur_bottom_layer(g->blur, 0);
+	g->commit.notify = dockcommit;
+	wl_signal_add(&surface->surface->events.commit, &g->commit);
+	g->destroy.notify = dockgone;
+	wl_signal_add(&surface->events.destroy, &g->destroy);
+	wl_list_insert(&dockglasses, &g->link);
+}
+
+static struct wl_listener docklistener = { .notify = newdock };
+static struct wl_listener shelllistener;
+
+/* wlroots wants nothing listening to a layer shell that goes. */
+static void
+shellgone(struct wl_listener *listener, void *data)
+{
+	wl_list_remove(&docklistener.link);
+	wl_list_remove(&shelllistener.link);
+}
+
+static void
+setupdockglass(void)
+{
+	wl_list_init(&dockglasses);
+	wl_signal_add(&layer_shell->events.new_surface, &docklistener);
+	LISTEN(&layer_shell->events.destroy, &shelllistener, shellgone);
+}
+
 static void
 blurchanged(void)
 {
+	DockGlass *g;
 	Client *c;
 	Monitor *m;
 
@@ -837,7 +995,62 @@ blurchanged(void)
 		wlr_scene_optimized_blur_mark_dirty(m->blur);
 	}
 	wl_list_for_each(c, &clients, link)
-		wlr_scene_node_set_enabled(&c->blur->node, blurred(c));
+		resize(c, c->geom, 0);   /* which asks blurred() and blurlayer() */
+	if (dockglasses.next)
+		wl_list_for_each(g, &dockglasses, link)
+			placedockglass(g);
+}
+
+#define wlr_scene_blur_set_should_only_blur_bottom_layer(blur, wallpaper) blurlayer(blur, wallpaper)
+
+/* The dock's settings folder: its style or blur changed. */
+static int
+dockchanged(int fd, uint32_t mask, void *data)
+{
+	char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+	const struct inotify_event *event;
+	int changed = 0;
+	ssize_t len;
+	char *p;
+
+	while ((len = read(fd, buf, sizeof(buf))) > 0)
+		for (p = buf; p < buf + len; p += sizeof(*event) + event->len) {
+			event = (const struct inotify_event *)p;
+			changed |= event->len && (!strcmp(event->name, "style") || !strcmp(event->name, "blur"));
+		}
+	if (changed)
+		blurchanged();
+	return 0;
+}
+
+/* Follows it; the dock makes the folder, so this does too when it's first. */
+static void
+watchdock(struct wl_event_loop *loop)
+{
+	const char *config = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+	char path[PATH_MAX], *p;
+	int fd;
+
+	if (config && *config)
+		snprintf(path, sizeof(path), "%s/scionux/dock", config);
+	else if (home)
+		snprintf(path, sizeof(path), "%s/.config/scionux/dock", home);
+	else
+		return;
+	for (p = path + 1; *p; p++)
+		if (*p == '/') {
+			*p = '\0';
+			mkdir(path, 0755);
+			*p = '/';
+		}
+	mkdir(path, 0755);
+	if ((fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC)) < 0)
+		return;
+	if (inotify_add_watch(fd, path, IN_MOVED_TO | IN_CLOSE_WRITE | IN_DELETE) < 0) {
+		close(fd);
+		return;
+	}
+	wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, dockchanged, NULL);
 }
 
 static int
@@ -888,6 +1101,7 @@ setuptheme(struct wl_event_loop *loop)
 	loadtheme();
 	loadblur();
 	loadscale();
+	watchdock(loop);
 	if (!home)
 		return;
 	snprintf(path, sizeof(path), "%s/.local/state/scionux", home);
@@ -2789,6 +3003,7 @@ setuprequests(void *data)
 	/* the cursor exists by now, as it doesn't when setuptheme() runs */
 	setupgestures();
 	setupfilms();
+	setupdockglass();
 	setupgrounds(data);
 	if (!run || !display || strchr(display, '/'))
 		return;

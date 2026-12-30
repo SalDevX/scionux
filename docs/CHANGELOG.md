@@ -2,6 +2,20 @@
 
 Decisions and milestones, newest first, with the reason when it isn't obvious. Add an entry when something lands or a direction changes.
 
+## 2026-12-30
+
+- **A frosted dock, and icon colours from the wallpaper** (the user: "we need to implement glass morfic dock stile too. And some more feature like color picker from the wall paper for the icons"). Dock Settings has a fourth style, Frosted: what is behind the dock blurred, with a sheen and a lit rim. New sliders: opacity (Glass and Frosted) and blur (Frosted). Silhouettes and theme icons can take a colour from the wallpaper, a swatch or any point of its picture, made lighter or darker where it couldn't be read.
+  - Checked on hidden X screens at 1 and 1.5 and in a headless dwl at 1: three themes, one light, four wallpapers, the three edges, a wallpaper changed under it, the panel's clicks, drags and keys. Glass, Solid and Minimal are pixel for pixel as before. Not tried: the real desktop, dwl at 1.5.
+
+- **Frosted blurs the windows behind the dock, at its own amount** (the user: "has to blur the windows behind not honly the wallpaper"). The first one, the same day, blurred only the wallpaper: over a window it looked wrong, and on a dark wallpaper like nothing at all. Then picom did it, and that was wrong too: it has one amount for everything, so the dock's slider was first missing and then moved the terminals' blur, and picom flashes the whole screen whenever its settings change. Now the dock takes the picture of what is behind it and blurs that itself, as the bar does the wallpaper; picom isn't asked. In dwl SceneFX does it, the dock and the terminals each at their own amount.
+  - `hold/sxn-hold` (new) keeps the screen's picture up while picom rereads its settings, so the terminals' blur amount in Theme Settings no longer flashes it (about 0.4 s of bare windows, measured on a hidden screen): the screen stands still for half a second instead.
+  - picom was lost when the last blur was turned off at a scale of 1: `sxn-dwm-scale` deleted the settings picom was running on, and it quit before it could be started again.
+  - Checked on hidden X screens at 1 and 1.5 and in a headless dwl at 1: windows under the dock, moved, raised over it, closed, always changing, picom started again, two edges, amounts from 1 to 20 against the terminals'. Something always moving behind the dock costs it 3 to 5% of a core, nothing moving none. Glass, Solid and Minimal are pixel for pixel as before. Not measured: the real desktop.
+
+- **The dock's size, shape and outline** (the user: "more fine grane settings like the size and shape of the dock and outlining styles, outline off and so on"). Dock Settings has three pages. Layout: an island, attached to the edge, or full along it, with the padding, spacing and distance from the edge. Style: roundness from square to a pill, and an outline that is off, lit, a line or the accent, with its width and strength (Minimal can have one alone). Icons: how much one grows under the pointer. A button puts a page's settings back. What isn't set is as it was, pixel for pixel, but for large icons, which were cut off as they grew.
+  - In dwm picom now always runs on the session's copy of its settings, which leaves the dock out of picom's rounding: a square or attached dock lost its corners to it. The user's own `picom.conf` is untouched.
+  - Checked on hidden X screens at 1 and 1.5 and in a headless dwl at 1: eight combinations on the three edges, the panel by pointer and keys, the hidden dock coming out. Not tried: the real desktop.
+
 ## 2026-12-24
 
 - **The other text at shutdown** (the user: "still getting tty text"): logind's announcement, "Broadcast message from ... The system will power off now!", written on tty2, the desktop's own console. When SDDM stalls (it begins a new login screen as it is told to stop, then waits 5 s for it) the console is bare meanwhile. Our menus ask with `--no-wall`; SDDM's unit turns logind's announcements off as it starts, for Xfce, which asks logind itself (`systemctl poweroff` turns them on again), clears tty1 and tty2 as it stops, and has 2 s to stop.

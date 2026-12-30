@@ -61,6 +61,13 @@ int dv_fromlab(const double lab[3], double rgb[3]);
 /* "#rrggbb" into rgb; returns 0, and leaves rgb, if s isn't one. */
 int dv_parsehex(const char *s, double rgb[3]);
 
+/* The contrast between two colours, 1 to 21, as WCAG counts it. */
+double dv_contrast(const double a[3], const double b[3]);
+
+/* c made lighter or darker, whichever is nearer, its hue kept, until its contrast with ground is
+ * at least ratio (or as near as the screen has); c itself when it is. */
+void dv_readable(const double c[3], const double ground[3], double ratio, double out[3]);
+
 /* ------------------------------------------------------------------- time */
 
 /* Milliseconds since t, on the monotonic clock (negative if t is ahead). */
@@ -282,6 +289,23 @@ void dv_icontheme(cairo_surface_t *s, const DvTheme *t);
  * libjpeg's scales that still covers minw x minh. NULL if it can't be read.
  * Needs libjpeg and libwebp. */
 cairo_surface_t *dv_image(const char *path, int minw, int minh);
+
+/* ------------------------------------------------------------- wallpaper.c */
+
+/* The folder of the wallpaper's copies, one at each display's size
+ * (sxn-display --wallpaper): a program follows it with inotify, each copy
+ * being moved onto its name. */
+const char *dv_walldir(void);
+
+/* The copy w by h pixels, RGB24, mapped rather than read; w or h 0 is
+ * whichever there is, and picture, unless NULL, the file it must have been
+ * made from. NULL when there is none. */
+cairo_surface_t *dv_wallcopy(int w, int h, const char *picture);
+
+/* Up to max colours the picture (RGB24 or ARGB32) is made of, unlike one
+ * another, its largest and most vivid first; returns how many. Quick on a
+ * picture a few hundred pixels wide: shrink a large one first. */
+int dv_swatches(cairo_surface_t *s, double rgb[][3], int max);
 
 /* ---------------------------------------------------------------- models.c */
 

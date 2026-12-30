@@ -112,12 +112,22 @@ pointers() {
   done < <(xinput list --short 2>/dev/null | sed -n '/slave  *pointer/{/XTEST/d;s/.*id=\([0-9]*\).*/\1/p}')
 }
 
+# A command that has picom set itself up anew, without the screen flashing.
+held() {
+  local hold
+  hold="$(dirname "$(readlink -f "$0")")/../hold/sxn-hold"
+  if [[ -x $hold ]]; then "$hold" "$@"; else "$@"; fi
+}
+
 # picom rounds the windows' corners in pixels. Your own picom.conf, which Xfce
 # uses too, stays as it is; above scale 1 picom runs on a copy with those
-# sizes multiplied. In the dwm session the copy has the blur's settings in
-# place of yours while that is on (sxn-blur).
+# sizes multiplied. The dwm session always runs it on a copy: the dock cuts its
+# own corners there (Dock Settings), so it is left out of the rounding, and the
+# blur's settings are in place of yours while that is on (sxn-blur).
 compositor() {
-  local conf="" f blur="" copy="$run/sxn-picom-${DISPLAY//[^0-9]/_}.conf"
+  local conf="" f blur="" dock="" copy="$run/sxn-picom-${DISPLAY//[^0-9]/_}.conf"
+  exec 9>"$copy.lock"   # one at a time: a slider can ask again before the last is done
+  flock -w 5 9
   for f in "${XDG_CONFIG_HOME:-$HOME/.config}"/{picom.conf,picom/picom.conf}; do
     [[ -f $f ]] && { conf=$f; break; }
   done
@@ -126,11 +136,11 @@ compositor() {
     conf=/dev/null
     blur="backend = \"glx\";"$'\n'"$blur"
   fi
-  if [[ -z $conf ]] || { (( $1 == 100 )) && [[ -z $blur ]]; }; then
-    rm -f "$copy"
-    return 1
+  [[ ${XDG_CURRENT_DESKTOP:-} == dwm ]] && dock="class_g = 'sxn-dock'"
+  if [[ -z $conf ]] || { (( $1 == 100 )) && [[ -z $dock ]]; }; then
+    return 1   # the old copy stays for now: a picom still on it quits when it goes
   fi
-  awk -v k="$1" -v blur="$blur" '
+  awk -v k="$1" -v blur="$blur" -v dock="$dock" '
     # a setting of yours the blur has its own of, to the ; that ends it
     blur != "" && !skip && /^[ \t]*(blur-|transparent-clipping)[a-z-]*[ \t]*[=:]/ { skip = 1 }
     skip { line = $0; sub(/#.*/, "", line); if (line ~ /;[ \t]*$/) skip = 0; next }
@@ -139,9 +149,21 @@ compositor() {
       n = substr($0, RSTART, RLENGTH) * k / 100
       $0 = substr($0, 1, RSTART - 1) int(n + (n < 0 ? -0.5 : 0.5)) substr($0, RSTART + RLENGTH)
     }
+    dock != "" && /^[ \t]*rounded-corners-exclude[ \t]*[=:][ \t]*\[/ {
+      sub(/\[/, "[ \"" dock "\",")
+      dock = ""
+    }
     { print }
-    END { if (blur != "") print blur }' "$conf" >"$copy.new"
-  mv "$copy.new" "$copy"   # whole at once: a picom running on it reads it again
+    END {
+      if (dock != "") print "rounded-corners-exclude = [ \"" dock "\" ];"
+      if (blur != "") print blur
+    }' "$conf" >"$copy.new"
+  if cmp -s "$copy.new" "$copy"; then   # the same: no new read
+    rm -f "$copy.new"
+    echo "$copy"
+    return
+  fi
+  held mv "$copy.new" "$copy"   # whole at once: a picom running on it reads it again
   echo "$copy"
 }
 
@@ -611,7 +633,8 @@ case ${1:-} in
           tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | grep -qxF "$conf" && exit 0
         done
       fi
-      exec "$0" picom restart
+      held "$0" picom restart
+      exit
     fi
     if [[ ${2:-} == restart ]]; then
       pids=()
@@ -628,6 +651,7 @@ case ${1:-} in
     if conf=$(compositor "$(current)"); then
       exec picom --config "$conf"
     fi
+    rm -f "$run/sxn-picom-${DISPLAY//[^0-9]/_}.conf"
     exec picom
     ;;
   *)
