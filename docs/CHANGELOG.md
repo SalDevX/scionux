@@ -2,6 +2,10 @@
 
 Decisions and milestones, newest first, with the reason when it isn't obvious. Add an entry when something lands or a direction changes.
 
+## 2026-12-31
+
+- **The resize arrow no longer stays on the bar** (the user: moving from a window's edge onto the bar, "the resize pointer hangs"). In the gap between tiled windows dwm gives the root window the arrow, and a window without a pointer of its own shows the root's; nothing put it back on the way out. dwm does now, as the pointer leaves the root (`rootcursor()`), and the bar has its own.
+
 ## 2026-12-30
 
 - **System Info in the system menu** (the user: "something like our own neofetch with our own distro logo", then "the cyber punk version of it" and "all the hardware info u can gather"). A card for each part under the logo, whose colours shift with a short glitch every 7 s, the text deciphered as it opens and again every 9 s: `session/sxn-info` gathers the rows and `info/sxn-info` (C, nothing but libm) draws them in a terminal, sending only the characters that changed. `sxn-info` alone prints them once, the mark in block characters beside them (`brand/mark.txt`, from `tools/logo --text`). Memory modules come from udev, so nothing needs root.

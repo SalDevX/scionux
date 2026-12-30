@@ -2494,10 +2494,26 @@ titleenter(XEvent *e)
 	}
 }
 
+/* The pointer's shape over the root, which every window without one of its own
+ * shows too. */
+static void
+rootcursor(Cursor cur)
+{
+	static Cursor shown;
+
+	if (cur != shown) {
+		XDefineCursor(dpy, root, cur);
+		shown = cur;
+	}
+}
+
 static void
 titleleave(XEvent *e)
 {
 	titlehover(e);
+	/* off the gap onto a window: the arrow that resizes must not go along */
+	if (e->xcrossing.window == root)
+		rootcursor(cursor[CurNormal]->cursor);
 }
 
 /* The choice of title bars or none, kept for the next login. */
@@ -2592,9 +2608,7 @@ edgebuttonpress(XEvent *e)
 static void
 edgemotion(XEvent *e)
 {
-	static Cursor shown;
 	XMotionEvent *ev = &e->xmotion;
-	Cursor cur;
 	int edges = 0;
 
 	if (titlehover(e))
@@ -2603,11 +2617,7 @@ edgemotion(XEvent *e)
 	if (ev->window != root)
 		return;
 	edgeat(ev->x_root, ev->y_root, &edges);
-	cur = edgecursor(edges);
-	if (cur != shown) {
-		XDefineCursor(dpy, root, cur);
-		shown = cur;
-	}
+	rootcursor(edgecursor(edges));
 }
 
 static void consolemaprequest(XEvent *e);

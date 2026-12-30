@@ -65,6 +65,7 @@
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/cursorfont.h>
 #include <cairo-xlib.h>
 #include <cairo.h>
 #include <glib-unix.h>
@@ -1878,6 +1879,8 @@ setup(void)
 	barwin = dv_xpopup(dpy, screen, &vis, 0, 0, sw, barheight, xk, "sxn-bar", "DOCK");
 	XSelectInput(dpy, barwin, ExposureMask | ButtonPressMask | PointerMotionMask | EnterWindowMask
 		| LeaveWindowMask);
+	/* its own, or it would show whatever dwm last gave the root */
+	XDefineCursor(dpy, barwin, XCreateFontCursor(dpy, XC_left_ptr));
 	XChangeProperty(dpy, barwin, atom[ComptonShadow], XA_CARDINAL, 32, PropModeReplace,
 		(unsigned char *)&noshadow, 1);
 	surface = dv_xsurface(dpy, barwin, vis.visual, sw, barheight, xk);
