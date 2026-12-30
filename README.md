@@ -73,7 +73,7 @@ Each program is a folder of its own, in C on the shared library in `lib/`, with 
 | `wm/` | Our changes to dwm, dwl and Folio, kept here because their folders are other people's repositories |
 | `lib/` | libscionux, what the C programs share: the theme, drawing helpers, the easing curves, the icon theme, pictures (JPEG, WebP and PNG, read by their first bytes), what's playing as the media daemon publishes it, the panels' controls (buttons, switch, text field, tooltip), and both kinds of window: X11's (popups, grabs, monitors, the session's scale) and Wayland's (layer surfaces, panels, the session lock, input, the displays and their scale). Linked into each statically |
 | `bar/` | The top bar, in C, for both sessions (a layer surface under dwl, in place of dwlb); its layout and glyphs are in `bar/config.h` |
-| `dock/` | The dock and the app grid, in C, for both sessions, and `sxn-dock-settings`, its settings panel; their sizes and pins are in `dock/config.h` |
+| `dock/` | The dock and the app grid, in C, for both sessions; their sizes and pins are in `dock/config.h` |
 | `lock/` | The lock screen, in C, for both sessions (ext-session-lock under dwl); its sizes and text are in `lock/config.h` |
 | `menu/` | The menus and launcher of both sessions, in C, in place of dmenu and fuzzel; its sizes are in `menu/config.h` |
 | `keys/` | Every shortcut by category in large text, with what the one chosen does, to find and run (`Super + K`), in C; its sizes are in `keys/config.h` |
@@ -107,7 +107,7 @@ Each program is a folder of its own, in C on the shared library in `lib/`, with 
 | `themes/`, `themed/` | Palettes as `colors.toml` files, and the templates rendered from them |
 | `frame/` | The colours moving round the focused window, in the dwm session |
 | `hold/` | Holds the screen's picture while picom rereads its settings, so it doesn't flash |
-| `appearance/` | Appearance: theme, wallpaper and windows in one window, with a small desktop that shows them |
+| `appearance/` | Appearance: theme, wallpaper, windows, dock and bar in one window, with a small desktop that shows them |
 | `rain/` | Digital rain over the wallpaper, and living wallpapers drawn by the GPU, in the dwm session |
 | `palette/` | Makes the `wallpaper` theme: a palette from the current wallpaper, followed as it changes |
 | `models/catalog` | The local models that fit this machine |

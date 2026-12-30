@@ -21,7 +21,7 @@ esac
 
 case $module:$button in
   # A right click on the bar's own space: its settings.
-  bar:3) exec sxn-panel bar ;;
+  bar:3) exec sxn-appearance panel bar ;;
 
   menu:1) exec sxn-dwm-menu ;;  # the system menu
   menu:3) exec sxn-ui term ;;

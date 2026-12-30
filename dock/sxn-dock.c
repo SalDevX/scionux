@@ -8,7 +8,7 @@
  * its window forward (again: the next one), or opens it; the middle button
  * opens another window; the right button offers to keep it in the dock, take
  * it out, or quit it, and every right-button menu ends with Dock Settings…,
- * the settings panel (sxn-dock-settings: the edge, the icons' size, when
+ * the settings (Appearance's Dock section: the edge, the icons' size, when
  * it shows, its style). On the dock's own buttons it is the only row. Dragging
  * an app along the dock moves it there and keeps it in the dock in that
  * place.
@@ -1762,10 +1762,10 @@ readmenu(void)
 		hidedeadline = now() + hidedelay;
 }
 
-/* The settings panel (sxn-dock-settings, beside the dock's own binary),
- * opened from the right button's menu, in the middle of the screen where
- * the menu was. The dock stays out while it's open: the panel holds a
- * pipe's end, which closes with it. */
+/* The settings: Appearance at its Dock section, opened from the right
+ * button's menu. The dock stays out while it's open: the window holds a
+ * pipe's end, which closes with it. (It says so by dv_dockhold too, but only
+ * once it is up, and the dock would slide away and back meanwhile.) */
 static void
 opensettings(void)
 {
@@ -1782,7 +1782,10 @@ opensettings(void)
 	path[n] = '\0';
 	if (!(slash = strrchr(path, '/')))
 		return;
-	strcpy(slash + 1, "sxn-dock-settings");
+	*slash = '\0';
+	if (!(slash = strrchr(path, '/')))
+		return;
+	strcpy(slash, "/session/sxn-appearance");
 	if (pipe2(p, O_CLOEXEC))
 		return;
 	if ((settings.pid = fork()) == 0) {
@@ -1791,7 +1794,7 @@ opensettings(void)
 			fcntl(3, F_SETFD, 0);
 		else
 			dup2(p[1], 3);
-		execl(path, path, (char *)NULL);
+		execl(path, path, "panel", "dock", (char *)NULL);
 		_exit(127);
 	}
 	close(p[1]);

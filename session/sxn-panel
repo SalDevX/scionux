@@ -20,9 +20,10 @@ declare -A panels=(
   [colab]=colab/sxn-colab
   [media]=media/sxn-media
   [elsewhen]=elsewhen/sxn-elsewhen
-  [bar]=bar/sxn-bar-settings
 )
 kind=${1:-}
+# the bar's own settings are a section of Appearance
+[[ $kind == bar ]] && exec sxn-appearance panel bar
 if [[ -z $kind || -z ${panels[$kind]:-} ]]; then
   echo "usage: sxn-panel audio|network|bluetooth|power|calendar|display|agents|colab|media|elsewhen|bar [x]" >&2
   exit 1

@@ -1,14 +1,14 @@
 /* sxn-appearance: Appearance, one window for how the session looks.
  *
- *   sxn-appearance [theme|wallpaper|windows]
+ *   sxn-appearance [theme|wallpaper|windows|dock|bar]
  *                       (session/sxn-appearance opens and closes it)
  *
  * The sections are down the left; right of them a small desktop shows what is
  * chosen (preview.c), and under it are the section's settings. The dock's and
- * the bar's still have panels of their own, which their sections open. Every
- * choice is made at once by session/sxn-appearance, which the menus use too;
- * the window reads the files that leaves behind, and follows them. Escape or
- * a click outside closes it. */
+ * the bar's are written to their own files as they are chosen (parts.h);
+ * every other choice is made at once by session/sxn-appearance, which the
+ * menus use too. The window reads the files all of it leaves behind, and
+ * follows them. Escape or a click outside closes it. */
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
@@ -24,6 +24,7 @@
 #include <sys/stat.h>
 
 #include "scionux.h"
+#include "parts.h"
 #include "preview.h"
 
 static const char *font = "JetBrainsMono Nerd Font"; /* the bar's, as every panel uses */
@@ -35,7 +36,7 @@ static const int optionsh = 400;                        /* what the settings wan
 enum { SecTheme, SecWallpaper, SecWindows, SecDock, SecBar, NSECS };
 static const struct { const char *word, *label, *glyph; } secs[NSECS] = {
 	{ "theme", "Theme", "\U000f03d8" }, { "wallpaper", "Wallpaper", "\U000f02e9" },
-	{ "windows", "Windows", "\U000f05b2" }, { "dock", "Dock\u2026", "\U000f10a9" }, { "bar", "Bar\u2026", "\U000f1513" },
+	{ "windows", "Windows", "\U000f05b2" }, { "dock", "Dock", "\U000f10a9" }, { "bar", "Bar", "\U000f1513" },
 };
 static int sec;
 
@@ -91,6 +92,23 @@ static GThreadPool *pool;
 static DvRect grid;
 static double scrolled, gridh;       /* how far, and how high they all are */
 
+/* The dock's page, the sliders of the dock's and the bar's settings as drawn,
+ * and the one held (-1: none). A part is its index in dockparts, or past them
+ * in barparts. */
+static int page;
+static DvRect knobs[NDOCK + NBAR];
+static int held = -1;
+
+/* The wallpaper to pick the icons' colour from, the swatches found in it, and
+ * where the pointer is on it. */
+#define MAXSWATCHES 7
+static const int pickw = 208, pickh = 130;
+static cairo_surface_t *picture;
+static double swatches[MAXSWATCHES][3];
+static int nswatches, pickasked, picking, overpicture;
+static DvRect picturebox;
+static double overx, overy, over[3];
+
 static Display *dpy;
 static int screen;
 static Window root, win;
@@ -101,14 +119,15 @@ static cairo_surface_t *surface;
 static int winx, winy, cardw, winh, grabbed, picdirty = 1;
 static Preview now;
 static double ox, oy;
-static guint redrawid, rereadid;
+static guint redrawid, rereadid, partsid;
 static Atom themeatom;
 static DvWl *wl;
 static DvWsurface *wsurf;
 
 /* What can be chosen, as last drawn: a section, a row's button, the slider, a
- * theme or a wallpaper. The cursor and the pointer are each on one. */
-enum { OnNothing, OnSection, OnRow, OnSlider, OnTheme, OnWall };
+ * theme or a wallpaper; of the dock's and the bar's, a page, a part's button
+ * or slider, a swatch, the reset. The cursor and the pointer are each on one. */
+enum { OnNothing, OnSection, OnRow, OnSlider, OnTheme, OnWall, OnPage, OnPart, OnKnob, OnSwatch, OnReset };
 typedef struct { int kind, a, b; } On;
 static struct { On on; DvRect box; } stops[768];
 static int nstops, cursoron;
@@ -237,12 +256,15 @@ readstate(void)
 	g_strfreev(lines);
 	picdirty = 1;
 	rows[RowRain].labels[1] = strcmp(themenow, "wallpaper") ? "Theme" : "Wallpaper";
-	readdesk(&now);
+	dockparts[DockIcons].labels[1] = rows[RowRain].labels[1];
+	dockread();
+	barread();
 }
 
 /* ------------------------------------------------------------ the pictures */
 
-typedef struct { int wall, w, h; char *path; cairo_surface_t *s; } Job;     /* wall -1: the small desktop's */
+/* wall -1 is the small desktop's, -2 the one to pick colours from */
+typedef struct { int wall, w, h; char *path; cairo_surface_t *s; double swatches[MAXSWATCHES][3]; int n; } Job;
 
 /* The picker's copy of a wallpaper, when it has made one (it does at login). */
 static cairo_surface_t *
@@ -273,10 +295,17 @@ loaded(gpointer data)
 
 	if (j->wall >= 0) {
 		walls[j->wall].thumb = j->s;
+	} else if (j->wall == -2 && !strcmp(j->path, wallnow)) {
+		if (picture)
+			cairo_surface_destroy(picture);
+		picture = j->s;
+		nswatches = j->n;
+		memcpy(swatches, j->swatches, sizeof swatches);
 	} else if (!strcmp(j->path, wallnow) && j->s) {
 		if (now.wall)
 			cairo_surface_destroy(now.wall);
 		now.wall = j->s;
+		now.wallno++;
 		picdirty = 1;
 	} else if (j->s) {
 		cairo_surface_destroy(j->s);    /* another has been picked since */
@@ -307,6 +336,12 @@ load(gpointer data, gpointer unused)
 		cairo_paint(cr);
 		cairo_destroy(cr);
 		cairo_surface_destroy(src);
+		cairo_surface_flush(j->s);
+		if (j->wall == -2)
+			j->n = dv_swatches(j->s, j->swatches, MAXSWATCHES);
+		for (int i = 0; i < j->n; i++)
+			for (int c = 0; c < 3; c++)     /* as the file will have it */
+				j->swatches[i][c] = lround(j->swatches[i][c] * 255) / 255.0;
 	}
 	g_idle_add(loaded, j);
 }
@@ -348,14 +383,39 @@ filechanged(GFileMonitor *m, GFile *f, GFile *o, GFileMonitorEvent e, gpointer d
 	changed();
 }
 
+static gboolean
+rereadparts(gpointer data)
+{
+	partsid = 0;
+	dockread();
+	barread();
+	picdirty = 1;
+	redraw();
+	return G_SOURCE_REMOVE;
+}
+
+/* The dock's and the bar's: read here, without the script, since a slider
+ * writes one at every step. The icons are part of the look, which it says. */
 static void
-follow(const char *dir)
+partchanged(GFileMonitor *m, GFile *f, GFile *o, GFileMonitorEvent e, gpointer data)
+{
+	char *a = g_file_get_basename(f), *b = o ? g_file_get_basename(o) : NULL;
+
+	if (!strcmp(a, "icons") || (b && !strcmp(b, "icons")))
+		changed();
+	else if (!partsid)
+		partsid = g_timeout_add(60, rereadparts, NULL);
+	g_free(a), g_free(b);
+}
+
+static void
+follow(const char *dir, void (*then)(GFileMonitor *, GFile *, GFile *, GFileMonitorEvent, gpointer))
 {
 	GFile *f = g_file_new_for_path(dir);
 	GFileMonitor *m = g_file_monitor_directory(f, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
 
 	if (m)
-		g_signal_connect(m, "changed", G_CALLBACK(filechanged), NULL);
+		g_signal_connect(m, "changed", G_CALLBACK(then), NULL);
 	g_object_unref(f);
 }
 
@@ -386,17 +446,30 @@ run(const char *word, const char *choice)
 	g_spawn_async(NULL, argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL);
 }
 
+static Part *
+partof(int a)
+{
+	return a < NDOCK ? &dockparts[a] : &barparts[a - NDOCK];
+}
+
+static void
+setpart(int a, int v)
+{
+	if (a < NDOCK)
+		dockset(a, v);
+	else
+		barset(a - NDOCK, v);
+	picdirty = 1;
+	redraw();
+}
+
 static void
 act(On on)
 {
 	switch (on.kind) {
 	case OnSection:
-		if (on.a >= SecDock) {
-			run("open", secs[on.a].word);
-			quit();         /* their panels take the keyboard */
-		}
 		if (sec != on.a)
-			sec = on.a, scrolled = -1;
+			sec = on.a, scrolled = -1, picdirty = 1;
 		break;
 	case OnRow:
 		choose(on.a, on.b);
@@ -411,8 +484,23 @@ act(On on)
 		if (strcmp(wallnow, walls[on.a].path)) {
 			run("wallpaper", walls[on.a].path);
 			g_strlcpy(wallnow, walls[on.a].path, sizeof wallnow);
-			now.asked = 0;
+			now.asked = pickasked = 0;
 		}
+		break;
+	case OnPage:
+		page = on.a;
+		picdirty = 1;
+		break;
+	case OnPart:
+		setpart(on.a, on.b);
+		break;
+	case OnSwatch:
+		docktint(on.a ? swatches[on.a - 1] : NULL);
+		picdirty = 1;
+		break;
+	case OnReset:
+		dockreset(page);
+		picdirty = 1;
 		break;
 	}
 	redraw();
@@ -561,6 +649,223 @@ pairs(cairo_t *cr, double x, double y, double w, const int *list, int n, int dra
 	return h;
 }
 
+/* A button of the dock's or the bar's own rows. */
+static void
+button(cairo_t *cr, DvRect b, const char *glyph, const char *label, On on, int chosen)
+{
+	int state = DV_BORDERED | (chosen ? DV_ACTIVE : 0) | place(on.kind, on.a, on.b, b);
+
+	dv_glyphbutton(cr, &theme, font, b, glyph, DV_TITLE, label, DV_BODYSMALL, state);
+}
+
+/* One of the dock's or the bar's settings, w wide; returns its height. */
+static double
+partrow(cairo_t *cr, double x, double y, double w, int a)
+{
+	const Part *p = partof(a);
+	double headh = dv_header(cr, &theme, font, NULL, 0, 0) + 10, h = headh + DV_SLIDERH;
+	int idle = a < NDOCK ? dockidle(a) : baridle(a - NDOCK);
+	char text[24];
+
+	if (idle)
+		cairo_push_group(cr);
+	dv_header(cr, &theme, font, p->title, x, y);
+	if (p->n) {
+		double cell = (w - 6 * (p->n - 1)) / p->n;
+
+		h = headh + dv_glyphbuttonheight(cr, font, DV_TITLE, DV_BODYSMALL, DV_PADY + 2);
+		for (int i = 0; i < p->n; i++)
+			button(cr, (DvRect){ x + i * (cell + 6), y + headh, cell, h - headh }, p->glyphs[i], p->labels[i],
+				(On){ OnPart, a, i }, i == *p->value);
+		if (p->notes) {
+			dv_rgba(cr, theme.fg, 0.6);
+			dv_label(cr, font, p->notes[*p->value], DV_CAPTION, PANGO_WEIGHT_NORMAL, x, y + h + 8, w, DV_LEFT);
+			h += 8 + dv_textheight(cr, font, DV_CAPTION);
+		}
+	} else {
+		double at = (double)(*p->value - p->lo) / (p->hi - p->lo);
+		int hold;
+
+		snprintf(text, sizeof text, "%d%s", *p->value, p->unit);
+		dv_rgba(cr, theme.fg, 0.6);
+		dv_label(cr, font, text, DV_CAPTION, PANGO_WEIGHT_NORMAL, x + w, y, 0, DV_RIGHT);
+		knobs[a] = (DvRect){ x, y + headh, w, DV_SLIDERH };
+		hold = place(OnKnob, a, 0, (DvRect){ x - 6, y + headh - 6, w + 12, DV_SLIDERH + 12 }) || held == a;
+		if (p->ticks)
+			dv_sliderticks(cr, &theme, knobs[a], at, hold, (p->hi - p->lo) / p->step + 1);
+		else
+			dv_slider(cr, &theme, knobs[a], at, hold);
+	}
+	if (idle) {
+		cairo_pop_group_to_source(cr);
+		cairo_paint_with_alpha(cr, 0.45);
+	}
+	return h;
+}
+
+/* Two by two from y, as pairs(); returns where the next begins. */
+static double
+partpairs(cairo_t *cr, double x, double y, double w, const int *list, int n)
+{
+	double half = (w - 22) / 2, h = 0;
+
+	for (int i = 0; i < n; i++) {
+		double one = list[i] < 0 ? 0 : partrow(cr, x + i % 2 * (half + 22), y, half, list[i]);
+
+		h = MAX(h, one);
+		if (i % 2)
+			y += h + 14, h = 0;
+	}
+	return y;
+}
+
+/* Which swatch is the colour set: 0 the theme's, then the wallpaper's; -1
+ * one picked from the picture, or from another wallpaper. */
+static int
+swatchset(void)
+{
+	if (!dock.tinted)
+		return 0;
+	for (int i = 0; i < nswatches; i++) {
+		int same = 1;
+
+		for (int c = 0; c < 3; c++)
+			same &= lround(swatches[i][c] * 255) == lround(dock.tint[c] * 255);
+		if (same)
+			return i + 1;
+	}
+	return -1;
+}
+
+/* The silhouettes' or the theme icons' colour: the wallpaper to pick from,
+ * beside it the theme's own and the wallpaper's as swatches, and the colour
+ * set (or under the pointer). */
+static void
+tintrow(cairo_t *cr, double x, double y, double w)
+{
+	const double side = 30, gap = 10;
+	const double *own = dock.icons ? theme.accent : theme.fg;
+	int set = swatchset(), idle = dock.icons == 2;
+	double headh = dv_header(cr, &theme, font, NULL, 0, 0) + 10, c[3];
+	char text[16];
+
+	if (!pickasked) {
+		pickasked = 1;
+		want(-2, wallnow, pickw, pickh);
+	}
+	if (idle)       /* icons in their own colours take none */
+		cairo_push_group(cr);
+	dv_header(cr, &theme, font, "ICON COLOUR", x, y);
+	y += headh;
+	picturebox = idle ? (DvRect){ 0 } : (DvRect){ x, y, pickw, pickh };
+	cairo_save(cr);
+	dv_roundrect(cr, x, y, pickw, pickh, 6);
+	cairo_clip(cr);
+	dv_rgba(cr, theme.fg, 0.08);
+	cairo_paint(cr);
+	if (picture) {
+		cairo_translate(cr, x, y);
+		cairo_scale(cr, (double)pickw / cairo_image_surface_get_width(picture),
+			(double)pickh / cairo_image_surface_get_height(picture));
+		cairo_set_source_surface(cr, picture, 0, 0);
+		cairo_paint(cr);
+	}
+	cairo_restore(cr);
+	if (overpicture && picture) {   /* the point, in the colour under it */
+		cairo_new_path(cr);
+		cairo_arc(cr, overx, overy, 7, 0, 2 * M_PI);
+		cairo_set_source_rgba(cr, 0, 0, 0, 0.6);
+		cairo_set_line_width(cr, 4);
+		cairo_stroke_preserve(cr);
+		cairo_set_source_rgb(cr, 1, 1, 1);
+		cairo_set_line_width(cr, 2);
+		cairo_stroke(cr);
+	}
+	x += pickw + 18;
+	for (int i = 0; i <= nswatches; i++) {
+		DvRect b = { x + i * (side + gap), y, side, side };
+		int lit = idle ? 0 : place(OnSwatch, i, 0, b);
+
+		dv_roundrect(cr, b.x + 4, b.y + 4, side - 8, side - 8, 5);
+		dv_rgba(cr, i ? swatches[i - 1] : own, 1);
+		cairo_fill_preserve(cr);
+		dv_rgba(cr, theme.fg, 0.25);    /* a colour like the window's still shows */
+		cairo_set_line_width(cr, 1);
+		cairo_stroke(cr);
+		if (i == set || lit) {
+			dv_roundrect(cr, b.x + 1, b.y + 1, side - 2, side - 2, 8);
+			dv_rgba(cr, i == set ? theme.accent : theme.fg, i == set ? 1 : 0.5);
+			cairo_set_line_width(cr, 2);
+			cairo_stroke(cr);
+		}
+		if (!i) {       /* the theme's own */
+			dv_readable(own, own, 7, c);
+			dv_rgba(cr, c, 1);
+			dv_label(cr, font, "A", DV_BODYSMALL, PANGO_WEIGHT_BOLD, b.x + side / 2,
+				b.y + (side - dv_textheight(cr, font, DV_BODYSMALL)) / 2, 0, DV_CENTER);
+		}
+	}
+	y += side + 16;
+	memcpy(c, overpicture && picture ? over : dock.tinted ? dock.tint : own, sizeof c);
+	dv_roundrect(cr, x + 4.5, y + 0.5, 72, 48, 6);
+	dv_rgba(cr, c, 1);
+	cairo_fill_preserve(cr);
+	dv_rgba(cr, theme.fg, 0.25);
+	cairo_set_line_width(cr, 1);
+	cairo_stroke(cr);
+	snprintf(text, sizeof text, "#%02x%02x%02x", (int)lround(c[0] * 255), (int)lround(c[1] * 255), (int)lround(c[2] * 255));
+	dv_rgba(cr, theme.fg, 1);
+	dv_label(cr, font, text, DV_BODY, PANGO_WEIGHT_NORMAL, x + 90, y + 5, 0, DV_LEFT);
+	dv_rgba(cr, theme.fg, 0.6);
+	dv_label(cr, font, idle ? "Icons have their own colours." : overpicture && picture ? "Click to set it."
+		: set > 0 ? "From the wallpaper." : set ? "Picked from a wallpaper." : "The theme's. Click a swatch or the picture for another.",
+		DV_CAPTION, PANGO_WEIGHT_NORMAL, x + 90, y + 27, w - pickw - 108, DV_LEFT);
+	if (idle) {
+		cairo_pop_group_to_source(cr);
+		cairo_paint_with_alpha(cr, 0.45);
+	}
+}
+
+static void
+dockpane(cairo_t *cr, double x, double y, double w)
+{
+	static const char *labels[] = { "Layout", "Style", "Icons" }, *glyphs[] = { "\U000f056e", "\U000f03d8", "\U000f003b" };
+	static const char *resets[] = { "Reset sizes", "Reset style" };
+	static const int shapes[] = { DockPosition, DockShape, DockSize, DockPadding, DockSpacing, DockGap },
+		styles[] = { DockStyle, DockOutline, DockOpacity, DockWidth, DockBlur, DockStrength, DockCorners, -1 },
+		icons[] = { DockIcons, DockMagnify };
+	double bh = dv_glyphbuttonheight(cr, font, DV_TITLE, DV_BODYSMALL, DV_PADY + 2), cell = 118;
+
+	for (int i = 0; i < NPAGES; i++)
+		button(cr, (DvRect){ x + i * (cell + 6), y, cell, bh }, glyphs[i], labels[i], (On){ OnPage, i, 0 }, i == page);
+	if (page != PageIcons)
+		button(cr, (DvRect){ x + w - 150, y, 150, bh }, "\U000f099b", resets[page], (On){ OnReset, page, 0 }, 0);
+	y += bh + 14;
+	dv_separator(cr, &theme, x, y - 7, w);
+	y += 7;
+	switch (page) {
+	case PageLayout:
+		y = partpairs(cr, x, y, w, shapes, 6);
+		partrow(cr, x, y, w, DockShow);
+		break;
+	case PageStyle:
+		partpairs(cr, x, y, w, styles, 8);
+		break;
+	case PageIcons:
+		tintrow(cr, x, partpairs(cr, x, y, w, icons, 2), w);
+		break;
+	}
+}
+
+static void
+barpane(cairo_t *cr, double x, double y, double w)
+{
+	static const int others[] = { NDOCK + BarCorners, NDOCK + BarText, NDOCK + BarOpacity, NDOCK + BarBlur };
+
+	y += partrow(cr, x, y, w, NDOCK + BarStyle) + 14;
+	partpairs(cr, x, y, w, others, 4);
+}
+
 /* A theme as a card in its own colours, or a wallpaper. */
 static void
 themecard(cairo_t *cr, DvRect b, int i)
@@ -671,6 +976,7 @@ desktop(cairo_t *cr, double x, double y, double w, double h)
 		now.frame = rows[RowFrame].current;
 		now.titles = rows[RowTitles].current == 0;
 		now.blur = rows[RowBlur].current > 0 ? amount : 0;
+		now.growing = sec == SecDock && page == PageIcons;
 		drawdesk(pic, &now, w, h, xk);
 		picdirty = 0;
 	}
@@ -692,7 +998,7 @@ layout(cairo_t *cr)
 	double headh = dv_header(cr, &theme, font, NULL, 0, 0) + 10, h;
 
 	nstops = 0;
-	grid = sliderhit = (DvRect){ 0 };
+	grid = sliderhit = picturebox = (DvRect){ 0 };
 	for (int i = 0; i < NSECS; i++) {
 		DvRect b = { ox, oy + i * (navrow + 4), navwidth, navrow };
 		int state = place(OnSection, i, 0, b) | (i == sec ? DV_CHOSEN : 0);
@@ -726,6 +1032,12 @@ layout(cairo_t *cr)
 			pairs(cr, x, y, w, winrows + 2, 2, 1);
 		else
 			pairs(cr, x, y, w, winrows, 4, 1);
+		break;
+	case SecDock:
+		dockpane(cr, x, y, w);
+		break;
+	case SecBar:
+		barpane(cr, x, y, w);
 		break;
 	}
 }
@@ -849,7 +1161,7 @@ walk(int dx, int dy)
 	if (cursor.kind == OnSection && dx)
 		cursor.a = sec;
 	reveal(best);
-	if (cursor.kind == OnSection && dy && cursor.a < SecDock)
+	if (cursor.kind == OnSection && dy)
 		act(cursor);
 }
 
@@ -906,6 +1218,13 @@ keyact(KeySym sym, int shift)
 			setamount(amount + dx);
 		else if (dx < 0)
 			walk(dx, 0);
+	} else if (dx && cursor.kind == OnKnob) {
+		const Part *p = partof(cursor.a);
+
+		if (dx < 0 && *p->value <= p->lo)
+			walk(dx, 0);
+		else
+			setpart(cursor.a, *p->value + dx * p->step);
 	} else {
 		walk(dx, dy);
 	}
@@ -923,6 +1242,26 @@ under(double x, double y)
 	return (On){ 0 };
 }
 
+/* The picture's colour at x, y of the window, over a few pixels. */
+static void
+colourat(double x, double y, double rgb[3])
+{
+	int w = cairo_image_surface_get_width(picture), h = cairo_image_surface_get_height(picture), n = 0;
+	int stride = cairo_image_surface_get_stride(picture), sum[3] = { 0, 0, 0 };
+	int px = CLAMP((int)((x - picturebox.x) / picturebox.w * w), 0, w - 1);
+	int py = CLAMP((int)((y - picturebox.y) / picturebox.h * h), 0, h - 1);
+
+	for (int j = MAX(0, py - 1); j <= MIN(h - 1, py + 1); j++)
+		for (int i = MAX(0, px - 1); i <= MIN(w - 1, px + 1); i++, n++) {
+			const unsigned char *p = cairo_image_surface_get_data(picture) + j * stride + 4 * i;
+
+			for (int c = 0; c < 3; c++)
+				sum[c] += p[2 - c];
+		}
+	for (int c = 0; c < 3; c++)
+		rgb[c] = lround((double)sum[c] / n) / 255.0;    /* as the file will have it */
+}
+
 static void
 motion(double x, double y)
 {
@@ -931,6 +1270,30 @@ motion(double x, double y)
 	if (sliding) {
 		setamount(1 + (int)lround(dv_sliderat(sliderbox, x) * (MAXAMOUNT - 1)));
 		return;
+	}
+	if (held >= 0) {
+		const Part *p = partof(held);
+
+		setpart(held, p->lo + (int)lround(dv_sliderat(knobs[held], x) * (p->hi - p->lo)));
+		return;
+	}
+	if (picture && (picking || dv_in(picturebox, x, y))) {
+		overpicture = 1;
+		overx = CLAMP(x, picturebox.x, picturebox.x + picturebox.w - 1);
+		overy = CLAMP(y, picturebox.y, picturebox.y + picturebox.h - 1);
+		colourat(overx, overy, over);
+		if (picking) {
+			docktint(over);
+			picdirty = 1;
+		}
+		hot.kind = OnNothing;
+		cursoron = 0;
+		redraw();
+		return;
+	}
+	if (overpicture) {
+		overpicture = 0;
+		redraw();
 	}
 	on = under(x, y);
 	if (!same(on, hot)) {
@@ -944,6 +1307,8 @@ motion(double x, double y)
 static void
 press(int x, int y, unsigned int button)
 {
+	On on;
+
 	if (x < 0 || y < 0 || x >= cardw || y >= winh) {
 		quit();
 		return;
@@ -955,24 +1320,39 @@ press(int x, int y, unsigned int button)
 			scrolled = MAX(0, scrolled + (button == Button4 ? -40 : 40));
 			hot.kind = OnNothing;
 			redraw();
+		} else if ((on = under(x, y)).kind == OnKnob) {
+			const Part *p = partof(on.a);
+
+			setpart(on.a, *p->value + (button == Button4 ? 1 : -1) * p->step);
 		}
 	}
 	if (button != Button1)
 		return;
+	on = under(x, y);
+	if (on.kind == OnKnob || (picture && dv_in(picturebox, x, y))) {
+		if (on.kind == OnKnob)
+			held = on.a;
+		else
+			picking = 1;
+		motion(x, y);
+		redraw();
+		return;
+	}
 	if (dv_in(sliderhit, x, y)) {
 		sliding = 1;
 		motion(x, y);
 		redraw();
 		return;
 	}
-	act(under(x, y));
+	act(on);
 }
 
 static void
 release(unsigned int button)
 {
-	if (button == Button1 && sliding) {
-		sliding = 0;
+	if (button == Button1 && (sliding || held >= 0 || picking)) {
+		sliding = picking = 0;
+		held = -1;
 		redraw();
 	}
 }
@@ -980,7 +1360,10 @@ release(unsigned int button)
 static void
 leave(void)
 {
-	if (hot.kind) {
+	if (picking)
+		return;
+	if (hot.kind || overpicture) {
+		overpicture = 0;
 		hot.kind = OnNothing;
 		redraw();
 	}
@@ -1074,7 +1457,7 @@ main(int argc, char *argv[])
 	int mx, my, mw, mh;
 
 	ox = oy = DV_POPUPBORDER + DV_POPUPPAD;
-	for (int i = 0; argc > 1 && i < SecDock; i++)
+	for (int i = 0; argc > 1 && i < NSECS; i++)
 		if (!strcmp(argv[1], secs[i].word))
 			sec = i;
 	pool = g_thread_pool_new(load, NULL, 2, FALSE, NULL);
@@ -1084,14 +1467,14 @@ main(int argc, char *argv[])
 	readthemes();
 	readwalls();
 	snprintf(dir, sizeof dir, "%s/.local/state/scionux", home ? home : "");
-	follow(dir);
+	follow(dir, filechanged);
 	if (cfg && *cfg)
 		snprintf(dir, sizeof dir, "%s/scionux/dock", cfg);
 	else
 		snprintf(dir, sizeof dir, "%s/.config/scionux/dock", home ? home : "");
-	follow(dir);
+	follow(dir, partchanged);
 	strcpy(strrchr(dir, '/'), "/bar");
-	follow(dir);
+	follow(dir, partchanged);
 	g_unix_signal_add(SIGTERM, stop, NULL);
 	g_unix_signal_add(SIGINT, stop, NULL);
 

@@ -49,15 +49,10 @@ static const int gridcolumns    = 7;    /* at most */
 static const int gridrows       = 4;    /* on show before it scrolls */
 static const double scrimalpha  = 0.5;
 
-/* The settings panel (sxn-dock-settings), on the right button over the
- * dock anywhere but an app. */
-static const int settingswidth  = 420;  /* the card's whole width */
-static const int settingsgap    = 8;    /* between the dock and the card */
-static const int settingsedge   = 8;    /* how close the card comes to the screen's sides */
-static const int sizestep       = 4;    /* the size slider's step, from minicon to maxicon */
-static const int minopacity     = 5;    /* the opacity slider's least and step */
+/* The settings' sliders (Appearance's Dock section). */
+static const int sizestep       = 4;    /* the icons' size, from minicon to maxicon */
+static const int minopacity     = 5;    /* the opacity's least and step */
 static const int opacitystep    = 5;
-#define settingsbar dv_px(26)           /* dwm's barheight: the card keeps below the bar */
 
 /* Pinned until ~/.config/scionux/dock/pins says otherwise: files, the browser,
  * a terminal, the coding agent and the calculator. */

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Appearance (appearance/sxn-appearance), and each of its choices on its own.
 #
-#   sxn-appearance [panel theme|wallpaper|windows]  open it, or close it
+#   sxn-appearance [panel theme|wallpaper|windows|dock|bar]  open it there, or close it
 #   sxn-appearance look new|classic|toggle      the icons and the window frame together
 #   sxn-appearance apps dark|light|toggle|more  the theme of ordinary apps, browsers too (sxn-apptheme)
 #   sxn-appearance theme <name>                 a theme's colours; the wallpaper stays
@@ -15,7 +15,6 @@
 #   sxn-appearance rain off|theme|green         over the wallpaper (dwm)
 #   sxn-appearance pattern alive|still         a living wallpaper's (dwm)
 #   sxn-appearance under on|off                  the rain, behind the blurred terminals too (dwm)
-#   sxn-appearance open dock|bar                their own settings
 #   sxn-appearance themes|wallpapers            those there are, a line each
 #   sxn-appearance state                        what each is now, a line each
 
@@ -25,7 +24,7 @@ state="$HOME/.local/state/scionux"
 dock="${XDG_CONFIG_HOME:-$HOME/.config}/scionux/dock"
 export PATH="$here:$PATH"
 
-usage() { sed -n '4,20s/^# *//p' "$0" >&2; exit 2; }
+usage() { sed -n '4,19s/^# *//p' "$0" >&2; exit 2; }
 
 geticons() {
   local now
@@ -99,14 +98,6 @@ case ${1:-panel} in
     # dwm keeps it, and has a key for it: press that when it isn't so already.
     [[ ${2:-} == on || ${2:-} == off ]] || usage
     [[ $(gettitles) == "$2" || -n ${WAYLAND_DISPLAY:-} ]] || xprop -root -f _SXN_KEY 8s -set _SXN_KEY "64 d"
-    ;;
-  open)
-    sleep 0.2   # once the window has let the keyboard go
-    case ${2:-} in
-      dock) exec "$root/dock/sxn-dock-settings" ;;
-      bar) exec sxn-panel bar ;;
-      *) usage ;;
-    esac
     ;;
   wallpapers) sxn-background list ;;
   # A theme's name, background, text, accent and second colour; the

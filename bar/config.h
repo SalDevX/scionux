@@ -10,7 +10,7 @@
 static int barheight  = 26;
 static int sidemargin = 8;
 
-/* Its look is the user's, from the Bar Settings panel (sxn-bar-settings:
+/* Its look is the user's, from its settings (Appearance's Bar section:
  * the files style, text, opacity and blur in ~/.config/scionux/bar): Auto
  * (the default), Glass, Blur, Solid or Minimal, and the text Auto, Light or Dark.
  * Auto keeps the wallpaper when the text is readable on it and adds the
@@ -78,9 +78,3 @@ static const char *trayglyph = ""; /* the chevron */
 
 static const char *statuscmd = "sxn-bar-status";
 static const char *actioncmd = "sxn-bar-action";
-
-/* The Bar Settings panel (sxn-bar-settings), which a right click on an
- * empty part of the bar opens under the pointer. */
-static const int settingswidth = 470;  /* the card's whole width: five buttons with their labels */
-static const int settingsgap   = 4;    /* between the bar and the card, as the other panels */
-static const int settingsedge  = 8;    /* how close the card comes to the screen's sides */

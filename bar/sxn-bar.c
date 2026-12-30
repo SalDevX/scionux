@@ -10,7 +10,7 @@
  * behind a chevron until the pointer comes to it, then Bluetooth, audio,
  * network, display and battery.
  *
- * Its look is the user's (the Bar Settings panel, sxn-bar-settings, which a
+ * Its look is the user's (Appearance's Bar section, which a
  * right click on an empty part of the bar opens): Auto, Glass, Blur, Solid or
  * Minimal, its corners Square or Round (drawn here: picom's config leaves
  * the bar out of its rounding), the text Auto, Light or Dark, Glass's

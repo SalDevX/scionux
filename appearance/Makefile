@@ -6,8 +6,10 @@ CFLAGS  += -std=gnu99 -Wall -Wextra -Wno-unused-parameter $(shell pkg-config --c
 LDLIBS  = $(shell pkg-config --libs $(PKGS)) -lm
 include ../lib/lib.mk
 
-sxn-appearance: sxn-appearance.c preview.c preview.h $(SXN)
-	$(CC) $(CFLAGS) -o $@ sxn-appearance.c preview.c $(LDLIBS)
+SRC = sxn-appearance.c preview.c parts.c dock.c bar.c
+
+sxn-appearance: $(SRC) preview.h parts.h ../dock/config.h ../dock/look.h ../bar/config.h $(SXN)
+	$(CC) $(CFLAGS) -o $@ $(SRC) $(LDLIBS)
 
 clean:
 	rm -f sxn-appearance

@@ -32,8 +32,8 @@ after they log out and back in. Their sizes and colours are the library's
   `scionux-make-bar-plugin` skill. A plugin lives in
   `~/.config/scionux/bar/plugins/<name>/` and needs no rebuild.
 - The clock's formats, the font and sizes and the tray drawer are in
-  `bar/config.h`. The bar's look is the user's, not config.h's: Bar Settings
-  (`sxn-panel bar`, or a right click on an empty part of the bar) writes
+  `bar/config.h`. The bar's look is the user's, not config.h's: Appearance's
+  Bar section (`sxn-appearance panel bar`, or a right click on an empty part of the bar) writes
   `style` (auto, glass, blur, solid, minimal), `corners` (square, round), `text`
   (auto, light, dark), `opacity` (10 to 100, Glass's and Blur's) and `blur`
   (1 to 20, how wide Blur's is) in
@@ -65,8 +65,8 @@ after they log out and back in. Their sizes and colours are the library's
   every icon repainted in the theme's colours, `colour`) and `tint`
   (`#rrggbb`, the colour `mono` and `theme` icons are drawn in, or `auto`,
   the theme's; made lighter or darker where it couldn't be read).
-  The settings panel (`dock/sxn-dock-settings`, Dock Settings… at the
-  end of the dock's right-button menu) writes them all, and picks the tint from the
+  Appearance's Dock section (`sxn-appearance panel dock`, or Dock Settings… at
+  the end of the dock's right-button menu) writes them all, and picks the tint from the
   wallpaper.
   When it shows: `~/.config/scionux/dock/visibility`, one of `always`,
   `first-app` (the default: out on an empty workspace, hidden once a window is
