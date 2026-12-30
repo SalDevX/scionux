@@ -1,0 +1,126 @@
+#!/bin/bash
+# The theme of ordinary apps, dark or light: GTK's (Adwaita, or any installed),
+# and what browsers and other apps that follow the system are told. The
+# desktop's own colours are sxn-theme's and stay as they are.
+#   sxn-apptheme dark|light|toggle   the theme's own other half (Arc and
+#                                    Arc-Dark), else Adwaita's
+#   sxn-apptheme theme <name>        one by name
+#   sxn-apptheme menu                pick one
+#   sxn-apptheme list                those installed
+#   sxn-apptheme state               dark, light, or unset
+#   sxn-apptheme name                the theme's name
+#   sxn-apptheme start               at login: as it was left
+#   sxn-apptheme release             at logout
+#
+# Until one is picked nothing is touched. Apps learn it three ways: browsers,
+# GTK 4 and Electron from the desktop portal, which reads GNOME's color-scheme
+# setting; GTK on Wayland from GNOME's gtk-theme; GTK on X from an XSETTINGS
+# manager (apptheme/sxn-xsettings), which dwm lacks. Xfce shares the two GNOME
+# settings, so what they were is kept, and comes back at logout. A GTK_THEME in
+# the environment (~/.xprofile) wins over all of this.
+
+root="$(dirname "$(readlink -f "$0")")/.."
+state="${XDG_STATE_HOME:-$HOME/.local/state}/scionux"
+choice="$state/apptheme"
+schema=org.gnome.desktop.interface
+
+usage() { sed -n '5,14s/^# *//p' "$0" >&2; exit 2; }
+
+current() { cat "$choice" 2>/dev/null; }
+
+list() {
+  {
+    printf '%s\n' Adwaita Adwaita-dark   # GTK's own
+    find -L /usr/share/themes "${XDG_DATA_HOME:-$HOME/.local/share}/themes" "$HOME/.themes" \
+      -mindepth 3 -maxdepth 3 -path '*/gtk-3.0/gtk.css' -printf '%P\n' 2>/dev/null | cut -d/ -f1
+  } | sort -u
+}
+installed() { list | grep -qxF -- "$1"; }
+
+# By its name, as themes say it. A "darker" one is light with a dark title bar.
+tone_of() {
+  local name=${1,,}
+  [[ $name != *darker* && $name =~ dark|black|night ]] && echo dark || echo light
+}
+tone() { [[ -n $(current) ]] && tone_of "$(current)" || echo unset; }
+
+# The theme's other half, dark or light.
+partner() {
+  local now=$1 want=$2 name
+  local -a names
+  if [[ $want == dark ]]; then
+    names=("${now/Light/Dark}" "${now/light/dark}" "$now-Dark" "$now-dark")
+  else
+    names=("${now/Dark/Light}" "${now/dark/light}" "${now/-Dark/}" "${now/-dark/}")
+  fi
+  for name in "${names[@]}"; do
+    [[ $(tone_of "$name") == "$want" ]] && installed "$name" && echo "$name" && return
+  done
+  [[ $want == dark ]] && echo Adwaita-dark || echo Adwaita
+}
+
+ours() { [[ ${XDG_CURRENT_DESKTOP:-} == dwm || ${XDG_CURRENT_DESKTOP:-} == dwl ]]; }
+
+# A GNOME setting, what it was kept the first time.
+tell() {
+  local key=$1 value=$2 before=$3 was
+  was="$(gsettings get "$schema" "$key" 2>/dev/null)" || return
+  [[ -f $before ]] || printf '%s\n' "$was" >"$before"
+  [[ $was == "'$value'" ]] || gsettings set "$schema" "$key" "$value"
+}
+tell_apps() {
+  ours || return
+  tell gtk-theme "$(current)" "$state/gtk-theme.before"
+  tell color-scheme "prefer-$(tone)" "$state/scheme.before"
+}
+put_back() {
+  [[ -f $2 ]] && gsettings set "$schema" "$1" "$(<"$2")" && rm -f "$2"
+}
+
+# This display's, never another session's.
+running() {
+  local pid
+  for pid in $(pgrep -u "$USER" -x sxn-xsettings); do
+    tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | grep -qx "DISPLAY=$DISPLAY" && echo "$pid"
+  done
+}
+on_x() { ours && [[ -n ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} && -x $root/apptheme/sxn-xsettings ]]; }
+
+pick() {
+  installed "$1" || { echo "sxn-apptheme: no GTK theme named $1" >&2; return 1; }
+  mkdir -p "$state" && printf '%s\n' "$1" >"$choice.tmp" && mv "$choice.tmp" "$choice" || return
+  tell_apps
+  # It follows the file; the first pick of a session starts it.
+  on_x && [[ -z $(running) ]] && setsid -f "$root/apptheme/sxn-xsettings" "$choice" </dev/null >/dev/null 2>&1
+  return 0
+}
+
+case ${1:-} in
+  dark|light|toggle)
+    want=$1
+    [[ $want == toggle ]] && { [[ $(tone) == dark ]] && want=light || want=dark; }
+    if [[ $(tone) == "$want" ]]; then pick "$(current)"; else pick "$(partner "$(current)" "$want")"; fi
+    ;;
+  theme) [[ -n ${2:-} ]] || usage; pick "$2" ;;
+  menu)
+    name="$(list | sxn-ui menu "App theme ($(current || echo unset)):")"
+    [[ -z $name ]] || pick "$name"
+    ;;
+  list) list ;;
+  state) tone ;;
+  name) current ;;
+  start)
+    [[ -n $(current) ]] || exit 0
+    tell_apps
+    on_x && exec "$root/apptheme/sxn-xsettings" "$choice"
+    exit 0
+    ;;
+  release)
+    for pid in $(running); do kill "$pid"; done
+    ours || exit 0
+    put_back gtk-theme "$state/gtk-theme.before"
+    put_back color-scheme "$state/scheme.before"
+    exit 0
+    ;;
+  *) usage ;;
+esac

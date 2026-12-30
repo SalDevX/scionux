@@ -1,0 +1,37 @@
+#!/bin/bash
+# Folio as the file manager of the Scionux sessions, for other apps too: a
+# folder one of them opens, and "show in folder" in a browser
+# (files/sxn-fileshow). Xfce keeps its own.
+#   sxn-fileshow start      at login; stays until quit
+#   sxn-fileshow quit       at logout
+
+root="$(dirname "$(readlink -f "$0")")/.."
+
+case ${1:-} in
+  start)
+    [[ -x $root/folio/build/folio && -x $root/files/sxn-fileshow ]] || exit 0
+    # What opens a folder in this desktop alone: a mimeapps.list named after
+    # it is read before the shared one. One you set there yourself stays.
+    if [[ $XDG_CURRENT_DESKTOP == dwm || $XDG_CURRENT_DESKTOP == dwl ]]; then
+      list="${XDG_CONFIG_HOME:-$HOME/.config}/$XDG_CURRENT_DESKTOP-mimeapps.list"
+      if ! grep -qs '^inode/directory=' "$list"; then
+        mkdir -p "$(dirname "$list")"
+        if grep -qsxF '[Default Applications]' "$list"; then
+          sed -i '0,/^\[Default Applications\]$/s//&\ninode\/directory=sxn-files.desktop/' "$list"
+        else
+          printf '[Default Applications]\ninode/directory=sxn-files.desktop\n' >>"$list"
+        fi
+      fi
+    fi
+    # A Thunar left running by Xfce keeps the name and wouldn't hand it over.
+    owner="$(busctl --user status org.freedesktop.FileManager1 2>/dev/null | sed -n 's/^Comm=//p')"
+    [[ ${owner,,} == thunar ]] && timeout 5 thunar --quit >/dev/null 2>&1
+    exec "$root/files/sxn-fileshow" "$root/session/sxn-files"
+    ;;
+  quit)
+    for pid in $(pgrep -u "$USER" -x sxn-fileshow); do
+      [[ $(readlink "/proc/$pid/exe") == */files/sxn-fileshow* ]] && kill "$pid"
+    done
+    ;;
+  *) echo "usage: sxn-fileshow start|quit" >&2; exit 2 ;;
+esac

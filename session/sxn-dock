@@ -22,7 +22,7 @@ cat >"$apps/sxn-files.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Files
-Exec=sxn-files %U
+Exec=$root/session/sxn-files %U
 Icon=$root/dock/icons/files.svg
 StartupWMClass=folio
 NoDisplay=true

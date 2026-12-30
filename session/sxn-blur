@@ -41,6 +41,8 @@ turn() { # off, or a choice and its amount
   keep blur "$1"
   [[ $was == "${1% *}" ]] || "$here/sxn-theme" again
   picom
+  # the rain falls behind them only while they are glass
+  if [[ $was == off || $1 == off ]]; then "$here/sxn-rain" again; fi
 }
 keep() { mkdir -p "$state" && echo "$2" >"$state/$1.tmp" && mv "$state/$1.tmp" "$state/$1"; }
 
@@ -82,14 +84,15 @@ case ${1:-} in
     # blur costs nothing for any other app (the user's call), and those that
     # draw see-through shadows round themselves would blur as a box. What lies under a terminal is
     # left out, so it is the wallpaper that shows: its title bar's frame and
-    # the colours round it are windows right behind it.
+    # the colours round it are windows right behind it. Not so where the rain
+    # falls behind one (sxn-rain under), which it marks itself.
     glass="class_g ~= '^(sxn-terminal|sxn-agent|sxn-calc|sxn-console|sxn-ask|Alacritty)\$'"
     cat <<CONF
 blur-method = "dual_kawase";
 blur-strength = $strength;
 blur-background-exclude = [ "!($glass)" ];
 transparent-clipping = true;
-transparent-clipping-exclude = [ "!($glass)" ];
+transparent-clipping-exclude = [ "!($glass)", "_SXN_RAINED@ = 1" ];
 CONF
     ;;
   *) echo "usage: sxn-blur off|soft|deep|amount [1-20]|toggle|state|alpha|picom" >&2; exit 2 ;;

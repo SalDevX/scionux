@@ -9,6 +9,9 @@
 #   sxn-rain alive|still       a living wallpaper's pattern (rain/live.c), alive
 #                              unless told to be still
 #   sxn-rain pattern           alive or still
+#   sxn-rain under on|off      behind the blurred terminals too, off unless told
+#   sxn-rain under             on or off
+#   sxn-rain again             after the blur was turned on or off
 #   sxn-rain pause|resume      around the lock screen
 #   sxn-rain quit              at logout
 
@@ -35,9 +38,14 @@ state() {
 keep() { mkdir -p "$(dirname "$choice")" && echo "$1" >"$choice.tmp" && mv "$choice.tmp" "$choice"; }
 pattern="$choice-pattern"
 pattern() { [[ $(cat "$pattern" 2>/dev/null) == still ]] && echo still || echo alive; }
+under="$choice-under"
+under() { [[ $(cat "$under" 2>/dev/null) == on ]] && echo on || echo off; }
+# Rain, terminals to see it through, and asked to.
+falls_under() { [[ $(state) != off && $(under) == on && $("$root/session/sxn-blur" state) != off ]]; }
 args() {
   case $(state) in green) echo --green ;; off) echo --dry ;; esac
   [[ $(pattern) == still ]] && echo --still
+  falls_under && echo --under
 }
 # There is something to do: rain, or a wallpaper that could live.
 needed() {
@@ -69,10 +77,22 @@ case ${1:-} in
     apply
     ;;
   pattern) pattern ;;
+  under)
+    case ${2:-} in
+      "") under ;;
+      on|off)
+        [[ $(under) == "$2" ]] && exit
+        choice="$under" keep "$2"
+        [[ $(state) == off ]] || apply
+        ;;
+      *) echo "usage: sxn-rain under [on|off]" >&2; exit 2 ;;
+    esac
+    ;;
+  again) [[ $(under) == on && $(state) != off ]] && apply ;;
   toggle) if [[ $(state) == off ]]; then "$0" theme; else "$0" off; fi ;;
   state) state ;;
   quit) tell TERM ;;   # at logout: the choice stays
   pause) tell USR1 ;;
   resume) tell USR2 ;;
-  *) echo "usage: sxn-rain start|theme|green|off|toggle|state|alive|still|pattern|pause|resume|quit" >&2; exit 2 ;;
+  *) echo "usage: sxn-rain start|theme|green|off|toggle|state|alive|still|pattern|under [on|off]|again|pause|resume|quit" >&2; exit 2 ;;
 esac

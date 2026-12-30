@@ -1,0 +1,18 @@
+#!/bin/bash
+# xdg-open for the Scionux sessions, whose PATH has this folder first: a folder
+# opens in this desktop's own file manager (sxn-fileshow), and all the rest is
+# the system's xdg-open, as it was. That one takes this for Xfce (the login's
+# DESKTOP_SESSION) and opens folders in Thunar; told otherwise, it picks other
+# apps for pictures, films and PDFs than it did.
+
+path=${1:-}
+if [[ $path == file://* ]]; then
+  path=${path#file://}
+  path=/${path#*/}                          # without a host
+  path=${path//\\/\\\\}
+  printf -v path '%b' "${path//%/\\x}"
+fi
+if (( $# == 1 )) && [[ -d $path ]]; then
+  exec gio open "$path"
+fi
+exec /usr/bin/xdg-open "$@"

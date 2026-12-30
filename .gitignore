@@ -24,6 +24,8 @@
 /hold/sxn-hold
 /rain/sxn-rain
 /appearance/sxn-appearance
+/apptheme/sxn-xsettings
+/files/sxn-fileshow
 /polkit/sxn-polkit
 /osd/sxn-osd
 /lock/sxn-lock

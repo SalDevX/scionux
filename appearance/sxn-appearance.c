@@ -28,7 +28,7 @@
 static const char *font = "JetBrainsMono Nerd Font"; /* the bar's, as every panel uses */
 static const int cardwidth = 420;
 
-enum { RowLook, RowColours, RowIcons, RowBlur, RowAmount, RowFrame, RowRain, RowPattern, NROWS };
+enum { RowLook, RowApps, RowColours, RowIcons, RowBlur, RowAmount, RowFrame, RowRain, RowUnder, RowPattern, NROWS };
 #define MAXCHOICES 3
 
 /* Each row: its word for session/sxn-appearance, its choices' words, labels
@@ -40,6 +40,8 @@ static struct {
 } rows[NROWS] = {
 	[RowLook] = { "look", "LOOK", { "new", "classic" }, { "New", "Classic" }, { "\U000f0e0c", "\U000f0301" },
 		{ "Coloured icons and moving window colours.", "Silhouette icons and plain window borders." }, 2, -1, {{ 0 }} },
+	[RowApps] = { "apps", "APPS AND BROWSER", { "dark", "light", "more" }, { "Dark", "Light", "More\u2026" }, { "\U000f0594", "\U000f0599", "\U000f03d8" },
+		{ NULL }, 3, -1, {{ 0 }} },
 	[RowColours] = { "colours", "COLOURS", { "wallpaper", "before", "more" }, { "Wallpaper", "Theme", "More\u2026" },
 		{ "\U000f02e9", "\U000f03d8", "\U000f0dd8" }, { NULL }, 3, -1, {{ 0 }} },
 	[RowIcons] = { "icons", "ICONS", { "mono", "theme", "colour" }, { "Silhouette", "Theme", "Own" },
@@ -57,6 +59,9 @@ static struct {
 		{ "\U000f0e0a", "\U000f02e9", "\U000f0597" },
 		{ "The wallpaper as it is.", "Falls over the wallpaper. Uses more power.",
 		  "Falls over the wallpaper. Uses more power." }, 3, -1, {{ 0 }} },
+	[RowUnder] = { "under", "RAIN BEHIND TERMINALS", { "off", "on" }, { "Off", "On" },
+		{ "\U000f0e0a", "\U000f0597" },
+		{ "Only the wallpaper shows through them.", "Falls behind blurred ones too. Uses more power." }, 2, -1, {{ 0 }} },
 	[RowPattern] = { "pattern", "LIVING WALLPAPER", { "alive", "still" }, { "Alive", "Still" },
 		{ "\U000f024a", "\U000f03e4" },
 		{ "Light moves in wallpapers made for it. Uses more power.", "Every wallpaper stands still." }, 2, -1, {{ 0 }} },
@@ -65,6 +70,7 @@ static int amount = 8, sliding;      /* the blur's, 1 to MAXAMOUNT, as picom's s
 #define MAXAMOUNT 20
 static guint amountid;               /* a new one, not kept yet */
 static DvRect sliderbox, sliderhit;
+static int nonotes;                  /* the screen is too low for the lines under the rows */
 static int nrows = NROWS;            /* dwl has none of ours from the frame on */
 static char before[24];              /* the theme used before the wallpaper's, as shown */
 
@@ -198,7 +204,7 @@ choose(int r, int i)
 		return;
 	argv[2] = (char *)rows[r].names[i];
 	g_spawn_async(NULL, argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL);
-	if (r == RowColours && i == 2)
+	if ((r == RowColours || r == RowApps) && i == 2)
 		quit();   /* the picker takes the keyboard */
 	rows[r].current = i;   /* at once; the files say the same soon */
 	redraw();
@@ -277,13 +283,18 @@ drawrow(cairo_t *cr, double y, int draw, int r)
 {
 	double headh = dv_header(cr, &theme, font, NULL, 0, 0) + 10;
 	double bh = dv_glyphbuttonheight(cr, font, DV_TITLE, DV_BODYSMALL, DV_PADY + 2);
-	double noteh = rows[r].notes[0] ? 8 + dv_textheight(cr, font, DV_CAPTION) : 0;
+	double noteh = rows[r].notes[0] && !nonotes ? 8 + dv_textheight(cr, font, DV_CAPTION) : 0;
 	double cell = (cw - 6 * (rows[r].n - 1)) / MAX(1, rows[r].n);
+
+	/* it needs both the rain and the glass to see it through */
+	int idle = r == RowUnder && (rows[RowRain].current < 1 || rows[RowBlur].current < 1);
 
 	if (r == RowAmount)
 		return amountrow(cr, y, draw);
 	if (!draw)
 		return headh + bh + noteh;
+	if (idle)
+		cairo_push_group(cr);
 	dv_header(cr, &theme, font, rows[r].title, ox, y);
 	for (int i = 0; i < rows[r].n; i++) {
 		int state = DV_BORDERED;
@@ -300,6 +311,10 @@ drawrow(cairo_t *cr, double y, int draw, int r)
 		dv_rgba(cr, theme.fg, 0.6);
 		dv_label(cr, font, rows[r].current >= 0 ? rows[r].notes[rows[r].current] : "Your own mix.", DV_CAPTION,
 			PANGO_WEIGHT_NORMAL, ox, y + headh + bh + 8, cw, DV_LEFT);
+	}
+	if (idle) {
+		cairo_pop_group_to_source(cr);
+		cairo_paint_with_alpha(cr, 0.45);
 	}
 	return headh + bh + noteh;
 }
@@ -333,6 +348,16 @@ measure(void)
 	cairo_destroy(cr);
 	cairo_surface_destroy(tmp);
 	return h;
+}
+
+/* The card's height on a screen h high, without the notes where it's too low. */
+static int
+fit(int h)
+{
+	int full = measure();
+
+	nonotes = full > h - 16;
+	return nonotes ? measure() : full;
 }
 
 static gboolean
@@ -626,8 +651,8 @@ main(void)
 	root = RootWindow(dpy, screen);
 	xk = dv_xscale(dpy);
 	themeatom = XInternAtom(dpy, "_SXN_THEME", False);
-	winh = measure();
 	dv_xmonitor(dpy, screen, xk, &mx, &my, &mw, &mh);
+	winh = fit(mh);
 	winx = mx + (mw - cardwidth) / 2;
 	winy = my + (mh - winh) / 2;
 	dv_xvisual(dpy, screen, &vis);

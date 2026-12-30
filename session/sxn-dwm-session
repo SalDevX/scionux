@@ -144,6 +144,7 @@ start() {
   "$@" </dev/null >/dev/null 2>&1 &
   pids+=($!)
 }
+start sxn-apptheme start       # ordinary apps and the browser, dark or light, if picked
 start sxn-dwm-scale picom      # your own ~/.config/picom.conf, as in Xfce, its corners at the scale
 # Notifications: our own (notify/), dunst if it isn't built. A dunst left by
 # a session killed from a console still holds the notification bus name.
@@ -173,6 +174,7 @@ else
 fi
 start sxn-dwm-bar               # the top bar
 start sxn-dock                  # the dock
+start sxn-fileshow start        # folders other apps open, and "show in folder": Folio
 start sxn-rain start            # digital rain over the wallpaper, if turned on
 start sxn-frame start           # colours moving round the focused window, unless turned off
 start sxn-osd daemon            # the OSD, for the volume and brightness keys
@@ -208,6 +210,8 @@ printf '%s off\n' "$(date +%s)" >>"$screenlog"
 kill "${pids[@]}" 2>/dev/null
 pkill -u "$USER" -x xss-lock   # sxn-dwm-toggle may have restarted it
 sxn-nightlight stop
+sxn-fileshow quit              # Thunar's again in Xfce
+sxn-apptheme release           # what apps are told, as Xfce had it
 sxn-rain quit
 sxn-frame quit                 # turned off and on since, it isn't one of the pids above
 systemctl --user unset-environment DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XCURSOR_THEME XCURSOR_SIZE

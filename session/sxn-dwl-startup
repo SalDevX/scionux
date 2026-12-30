@@ -23,6 +23,7 @@ if [[ -x $root/display/sxn-display ]]; then
   setsid -f "$root/display/sxn-display" --keep </dev/null >/dev/null 2>&1
 fi
 sxn-theme restore
+sxn-apptheme start &   # ordinary apps and the browser, dark or light, if picked
 # dwl already shows the wallpaper's copy; this brings the copies up to date
 sxn-background restore
 # Notifications: our own (notify/), mako if it isn't built. A mako left from
@@ -53,6 +54,7 @@ setsid -f sxn-models remote leftover >/dev/null 2>&1
   | setsid -f nice -n 19 "$root/picker/sxn-picker" --cache >/dev/null 2>&1
 # the dock and its app grid (dock/, layer surfaces)
 [[ -x $root/dock/sxn-dock ]] && setsid -f sxn-dock >/dev/null 2>&1
+setsid -f sxn-fileshow start >/dev/null 2>&1   # folders other apps open, and "show in folder": Folio
 # The polkit dialog: our own (polkit/, a layer surface), polkit-gnome's if it
 # isn't built.
 if [[ -x $root/polkit/sxn-polkit ]]; then

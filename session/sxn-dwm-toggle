@@ -1,6 +1,6 @@
 #!/bin/bash
 # The toggle menu (Super + Ctrl + O), and each toggle on its own.
-#   sxn-dwm-toggle [menu|nightlight|idle|silence|frame|rain|look]
+#   sxn-dwm-toggle [menu|nightlight|idle|silence|frame|rain|look|apps]
 
 state() { pgrep -u "$USER" -x "$1" >/dev/null && echo on || echo off; }
 
@@ -39,6 +39,9 @@ rain() { sxn-rain toggle; }
 # The icons and the window frame together, new or classic.
 look() { sxn-appearance look toggle; }
 
+# Ordinary apps and the browser, dark or light.
+apps() { sxn-apptheme toggle; }
+
 case ${1:-menu} in
   nightlight) nightlight ;;
   idle) idle ;;
@@ -46,17 +49,19 @@ case ${1:-menu} in
   frame) frame ;;
   rain) rain ;;
   look) look ;;
+  apps) apps ;;
   menu)
     choice="$(printf '%s\n' "Nightlight ($(sxn-nightlight state))" "Locking on idle ($(state xss-lock))" \
       "Silence notifications ($(sxn-notify quiet))" "Window colours ($(sxn-frame state))" \
       "Digital rain ($(sxn-rain state))" \
-      "Look ($(sxn-appearance state | sed -n 's/^look //p'))" "Theme settings" | sxn-ui menu "Toggle:")"
+      "App theme ($(sxn-apptheme state))" "Look ($(sxn-appearance state | sed -n 's/^look //p'))" "Theme settings" | sxn-ui menu "Toggle:")"
     case $choice in
       Nightlight*) nightlight ;;
       "Locking on idle"*) idle ;;
       "Silence notifications"*) silence ;;
       "Window colours"*) frame ;;
       "Digital rain"*) rain ;;
+      "App theme"*) apps ;;
       "Look"*) look ;;
       "Theme settings") sxn-appearance ;;
     esac

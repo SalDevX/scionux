@@ -48,6 +48,9 @@ if (( status != 0 )) && grep -q 'Software rendering detected' "$log"; then
   status=$?
 fi
 
+sxn-fileshow quit   # Thunar's again in Xfce
+sxn-apptheme release   # what apps are told, as Xfce had it
+
 # The systemd user manager outlives this session and is shared with Xfce. Left
 # behind, dwl's display would be handed to services started later, such as
 # bamfdaemon, which then crash on a display that is gone.

@@ -1,9 +1,10 @@
 #define _GNU_SOURCE
 /* sxn-rain: digital rain falling over the wallpaper.
  *
- *   sxn-rain [--green|--dry] [--still]
+ *   sxn-rain [--green|--dry] [--still] [--under]
  *       in the theme's colours, the classic green, or no rain; --still keeps
- *       a living wallpaper's pattern still
+ *       a living wallpaper's pattern still, --under rains behind the blurred
+ *       terminals too
  *   sxn-rain --film <w>x<h> <seconds> <scale> [the same options]
  *       frames of the current wallpaper alive, as raw RGBA on stdout
  *
@@ -15,6 +16,10 @@
  * brightness, into a sheet the X server keeps; a frame only copies the cells
  * that changed from it. Cells wholly under a window are left out, so it falls in
  * the gaps too, and with no wallpaper in view, or no compositor, nothing runs.
+ *
+ * With --under a tiled terminal with only the wallpaper beneath it doesn't cover
+ * its cells, and has _SXN_RAINED on it (a CARDINAL, 1), by which picom shows what
+ * lies under it (session/sxn-blur); under the others it leaves that out.
  *
  * A wallpaper can keep the rain off a part of it: a picture named after it,
  * ~/.config/scionux/rain/<its name without the extension>.png, black where
@@ -70,16 +75,16 @@ static Window root, win, livewin;
 static DvVisual vis;
 static GC gc;
 static Pixmap sheet;
-static Atom themeatom, scaleatom, cmatom, clientsatom, pictureatom;
+static Atom themeatom, scaleatom, cmatom, clientsatom, tiledatom, rainedatom, pictureatom;
 static double xk = 1;
-static int cw, ch, top, cols, rows, barrows, usegreen, dry, stillpattern;
+static int cw, ch, top, cols, rows, barrows, usegreen, dry, stillpattern, under;
 static int live;                    /* the wallpaper lives: live.c draws it all */
 static Cell *cells;
 static Area *seen, monitors[16];
 static int nseen, nmonitors;
 static Drop *drops;
 static unsigned *shown;             /* each cell as it is on the window, 0 when clear */
-static unsigned char *glyphs, *covered, *kept;
+static unsigned char *glyphs, *covered, *kept, *frosted;   /* a byte a cell; frosted: behind a terminal */
 static int composited, falling;
 static int wakefd[2];
 static volatile sig_atomic_t paused, ending;
@@ -210,12 +215,15 @@ makeglyphs(void)
 	cairo_surface_destroy(s);
 }
 
-/* ---- the sheet: a row for each hue's brightness, a column a glyph */
+/* ---- the sheet: a row for each hue's brightness, a column a glyph; under
+ * them the hues again with a glow, for behind the terminals: blurred, a glyph's
+ * thin lines are all but gone */
 
 static void
 makesheet(void)
 {
 	double hues[HUES][3], light[3];
+	int nh = under ? 2 * HUES : HUES;
 	cairo_surface_t *s;
 	cairo_t *cr;
 	PangoLayout *lay;
@@ -223,25 +231,31 @@ makesheet(void)
 	gethues(hues);
 	if (sheet)
 		XFreePixmap(dpy, sheet);
-	sheet = XCreatePixmap(dpy, root, cw * GLYPHS, ch * HUES * (HEAD + 1), vis.depth);
-	s = cairo_xlib_surface_create(dpy, sheet, vis.visual, cw * GLYPHS, ch * HUES * (HEAD + 1));
+	sheet = XCreatePixmap(dpy, root, cw * GLYPHS, ch * nh * (HEAD + 1), vis.depth);
+	s = cairo_xlib_surface_create(dpy, sheet, vis.visual, cw * GLYPHS, ch * nh * (HEAD + 1));
 	cr = cairo_create(s);
 	cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
 	cairo_paint(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 	lay = glyphlayout(cr);
-	for (int h = 0; h < HUES; h++)
+	for (int h = 0; h < nh; h++)
 		for (int l = 1; l <= HEAD; l++)
 			for (int g = 0; g < GLYPHS; g++) {
 				double k = fmin(1, l / (double)LEVELS);
 				int x = g * cw, y = (h * (HEAD + 1) + l) * ch;
 
 				for (int c = 0; c < 3; c++)   /* the head nearly white, the hue still in it */
-					light[c] = l == HEAD ? 0.8 + 0.2 * hues[h][c] : hues[h][c] + (1 - hues[h][c]) * whiter;
+					light[c] = l == HEAD ? 0.8 + 0.2 * hues[h % HUES][c]
+						: hues[h % HUES][c] + (1 - hues[h % HUES][c]) * whiter;
+				if (h >= HUES) {
+					cairo_rectangle(cr, x + cw * (1 - glowwidth) / 2, y, cw * glowwidth, ch);
+					dv_rgba(cr, light, glow * k);
+					cairo_fill(cr);
+				}
 				cairo_save(cr);
 				aim(cr, lay, g, x, y);
 				cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-				for (int e = 1; e <= 2; e++) {   /* wide and faint, then narrow */
+				for (int e = 1; e <= 2 && h < HUES; e++) {   /* wide and faint, then narrow */
 					cairo_move_to(cr, 0, 0);
 					pango_cairo_layout_path(cr, lay);
 					cairo_set_source_rgba(cr, 0, 0, 0, shade * k * e / 2);
@@ -331,7 +345,7 @@ fall(double dt)
 				l = LEVELS;
 			if (r < barrows)
 				l = MIN(l, behindbar);
-			put(c, r, CELL(MAX(1, l), d->hue, glyphs[i]));
+			put(c, r, CELL(MAX(1, l), d->hue + (frosted[i] ? HUES : 0), glyphs[i]));
 		}
 		if (d->row - d->length >= rows)
 			newdrop(d, 0);
@@ -442,21 +456,131 @@ clearall(void)
 	XClearWindow(dpy, win);
 }
 
+/* A window's CARDINAL, 0 without it. */
+static unsigned long
+cardinal(Window w, Atom a)
+{
+	Atom type;
+	int format;
+	unsigned long n, after, v = 0;
+	unsigned char *data = NULL;
+
+	if (XGetWindowProperty(dpy, w, a, 0, 1, False, XA_CARDINAL, &type, &format, &n, &after, &data) == Success
+	    && data) {
+		if (format == 32 && n == 1)
+			v = *(unsigned long *)(void *)data;
+		XFree(data);
+	}
+	return v;
+}
+
+/* One of the terminals the blur is behind: sxn-blur's names for them. */
+static int
+isglass(Window w)
+{
+	static const char *const names[] = { "sxn-terminal", "sxn-agent", "sxn-calc", "sxn-console", "sxn-ask", "Alacritty" };
+	XClassHint h = { 0 };
+	int is = 0;
+
+	if (!XGetClassHint(dpy, w, &h))
+		return 0;
+	for (size_t i = 0; i < sizeof names / sizeof *names; i++)
+		is |= h.res_class && !strcmp(h.res_class, names[i]);
+	XFree(h.res_name);
+	XFree(h.res_class);
+	return is;
+}
+
+/* Whether it rains behind the n-th window: a tiled terminal with no other
+ * window beneath it. A floating one has its title bar's frame there. all[]
+ * is bottom to top, at[] where each is, no width for those out of view. */
+static int
+rained(const Window *all, const XRectangle *at, int n)
+{
+	int is;
+
+	if (!isglass(all[n]))
+		return 0;
+	XSelectInput(dpy, all[n], PropertyChangeMask);   /* for when it floats or is tiled */
+	is = cardinal(all[n], tiledatom) != 0;
+	for (int i = 0; i < n && is; i++)
+		is = !at[i].width || at[i].x >= at[n].x + at[n].width || at[i].x + at[i].width <= at[n].x
+			|| at[i].y >= at[n].y + at[n].height || at[i].y + at[i].height <= at[n].y;
+	return is;
+}
+
+/* Tells picom, only when it changes. */
+static void
+mark(Window w, int is)
+{
+	unsigned long one = 1;
+
+	if (is == (cardinal(w, rainedatom) == 1))
+		return;
+	if (is)
+		XChangeProperty(dpy, w, rainedatom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&one, 1);
+	else
+		XDeleteProperty(dpy, w, rainedatom);
+}
+
+/* The windows as they lie, bottom to top, by the server: the window manager's
+ * own list has the focus' order. free it. */
+static Window *
+windows(unsigned long *n)
+{
+	Atom type;
+	Window r, parent, *all = NULL, *mine = NULL, *list = NULL;
+	int format;
+	unsigned int na = 0;
+	unsigned long nl = 0, after;
+	unsigned char *data = NULL;
+
+	*n = 0;
+	if (XGetWindowProperty(dpy, root, clientsatom, 0, 4096, False, XA_WINDOW, &type, &format, &nl, &after, &data)
+	    == Success && data && format == 32 && nl && XQueryTree(dpy, root, &r, &parent, &all, &na)
+	    && (mine = malloc(nl * sizeof *mine))) {
+		list = (Window *)(void *)data;
+		for (unsigned int i = 0; i < na && *n < nl; i++)
+			for (unsigned long j = 0; j < nl; j++)
+				if (all[i] == list[j]) {
+					mine[(*n)++] = all[i];
+					break;
+				}
+	}
+	if (all)
+		XFree(all);
+	if (data)
+		XFree(data);
+	return mine;
+}
+
+/* At the end nothing falls behind them any more. */
+static void
+unmark(void)
+{
+	unsigned long n;
+	Window *all = windows(&n);
+
+	for (unsigned long i = 0; i < n; i++)
+		XDeleteProperty(dpy, all[i], rainedatom);
+	free(all);
+}
+
 /* Which cells the windows in view cover, and whether to rain at all. */
 static void
 look(void)
 {
-	Atom type;
-	int format, was = falling;
-	unsigned long n = 0, after, open = 0;
-	unsigned char *data = NULL;
+	int was = falling;
+	unsigned long n = 0, open = 0;
+	Window *all = windows(&n);
+	XRectangle *at = calloc(n + 1, sizeof *at);
 	XWindowAttributes a;
 
 	memset(covered, 0, (size_t)cols * rows);
-	if (XGetWindowProperty(dpy, root, clientsatom, 0, 4096, False, XA_WINDOW, &type, &format, &n, &after, &data)
-	    == Success && data && format == 32)
+	memset(frosted, 0, (size_t)cols * rows);
+	if (all && at)
 		for (unsigned long i = 0; i < n; i++) {
-			if (!XGetWindowAttributes(dpy, ((Window *)(void *)data)[i], &a) || a.map_state != IsViewable)
+			if (!XGetWindowAttributes(dpy, all[i], &a) || a.map_state != IsViewable)
 				continue;
 			int right = a.x + a.width + 2 * a.border_width, bottom = a.y + a.height + 2 * a.border_width;
 			/* the cells wholly inside it; the screen's last ones may reach past it */
@@ -465,12 +589,22 @@ look(void)
 
 			if (right <= 0 || bottom <= 0 || a.x >= sw || a.y >= sh)
 				continue;
+			at[i] = (XRectangle){ a.x, a.y, right - a.x, bottom - a.y };
+			if (under) {
+				int is = rained(all, at, i);
+
+				mark(all[i], is);
+				for (int r = y0; is && r < y1; r++)
+					memset(frosted + r * cols + x0, 1, MAX(0, x1 - x0));
+				if (is)
+					continue;
+			}
 			for (int r = y0; r < y1; r++)
 				for (int c = x0; c < x1; c++)
 					covered[r * cols + c] = 1;
 		}
-	if (data)
-		XFree(data);
+	free(all);
+	free(at);
 	for (int i = 0; i < cols * rows; i++)
 		open += !covered[i];
 	falling = !paused && open && (live || (composited && !dry));
@@ -515,6 +649,7 @@ makecells(void)
 	free(shown);
 	free(glyphs);
 	free(covered);
+	free(frosted);
 	free(kept);
 	free(cells);
 	free(seen);
@@ -522,10 +657,11 @@ makecells(void)
 	shown = calloc((size_t)cols * rows, sizeof *shown);
 	glyphs = calloc(cols, rows);
 	covered = calloc(cols, rows);
+	frosted = calloc(cols, rows);
 	kept = calloc(cols, rows);
 	cells = calloc((size_t)cols * rows, sizeof *cells);
 	seen = calloc((size_t)cols * rows, sizeof *seen);
-	if (!drops || !shown || !glyphs || !covered || !kept || !cells || !seen) {
+	if (!drops || !shown || !glyphs || !covered || !frosted || !kept || !cells || !seen) {
 		fputs("sxn-rain: out of memory\n", stderr);
 		exit(1);
 	}
@@ -687,11 +823,12 @@ main(int argc, char *argv[])
 		usegreen |= !strcmp(argv[i], "--green");
 		dry |= !strcmp(argv[i], "--dry");
 		stillpattern |= !strcmp(argv[i], "--still");
+		under |= !strcmp(argv[i], "--under");
 	}
 	if (argc > 1 && !strcmp(argv[1], "--film"))
 		return film(argc, argv);
-	if (argc - 1 != usegreen + dry + stillpattern) {
-		fputs("usage: sxn-rain [--green|--dry] [--still]\n", stderr);
+	if (argc - 1 != usegreen + dry + stillpattern + under) {
+		fputs("usage: sxn-rain [--green|--dry] [--still] [--under]\n", stderr);
 		return 2;
 	}
 	if (!(dpy = XOpenDisplay(NULL))) {
@@ -733,6 +870,8 @@ main(int argc, char *argv[])
 	themeatom = XInternAtom(dpy, "_SXN_THEME", False);
 	scaleatom = XInternAtom(dpy, "_SXN_SCALE", False);
 	clientsatom = XInternAtom(dpy, "_NET_CLIENT_LIST", False);
+	tiledatom = XInternAtom(dpy, "_SXN_TILED", False);
+	rainedatom = XInternAtom(dpy, "_SXN_RAINED", False);
 	pictureatom = XInternAtom(dpy, "_XROOTPMAP_ID", False);
 	snprintf(name, sizeof name, "_NET_WM_CM_S%d", screen);
 	cmatom = XInternAtom(dpy, name, False);
@@ -741,6 +880,8 @@ main(int argc, char *argv[])
 		| XFixesSelectionWindowDestroyNotifyMask | XFixesSelectionClientCloseNotifyMask);
 	composited = XGetSelectionOwner(dpy, cmatom) != None;
 	setup();
+	if (!under)
+		unmark();   /* one that was killed left them */
 	look();
 
 	while (!ending) {
@@ -770,7 +911,7 @@ main(int argc, char *argv[])
 					setup();
 				} else if (ev.xproperty.atom == pictureatom) {
 					wake();
-				} else if (ev.xproperty.atom != clientsatom) {
+				} else if (ev.xproperty.atom != clientsatom && !(under && ev.xproperty.atom == tiledatom)) {
 					continue;
 				}
 				again = 1;
@@ -824,6 +965,8 @@ main(int argc, char *argv[])
 			next = MAX(next + beat, t + 0.5 * beat);
 		}
 	}
+	if (under)
+		unmark();
 	endlive();
 	XCloseDisplay(dpy);
 	return 0;
