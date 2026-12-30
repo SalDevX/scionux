@@ -12,7 +12,7 @@ dest=${1:-$root/_site}
 
 rm -rf "$dest"
 mkdir -p "$dest"/{brand,shots,themes,docs,media}
-cp "$root"/site/{index.html,style.css,site.js,packages.txt} "$dest/"
+cp "$root"/site/{index.html,appearance.html,style.css,site.js,packages.txt} "$dest/"
 # How many packages the ISO has, to the hundred below, from the list it carries
 # (arch/pkglist.x86_64.txt on it: copy that here for each release).
 count=$(($(wc -l <"$root/site/packages.txt") / 100))

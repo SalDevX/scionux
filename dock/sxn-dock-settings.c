@@ -1172,6 +1172,7 @@ wmain(void)
 	dv_winput(wl, winput, NULL);
 	dv_wwatch(wl);
 	wsurf = dv_wpanel(wl, "sxn-dock-settings", wconfigure, NULL);
+	dv_dockhold();
 	g_unix_signal_add(SIGTERM, stop, NULL);
 	g_unix_signal_add(SIGINT, stop, NULL);
 	g_main_loop_run(g_main_loop_new(NULL, FALSE));
@@ -1233,6 +1234,7 @@ main(int argc, char *argv[])
 		return 1;
 	}
 
+	dv_dockhold();  /* the dock knows of the one it opened, not of Appearance's */
 	dv_xwatch(dpy, xevent, NULL);
 	g_unix_signal_add(SIGTERM, stop, NULL);
 	g_unix_signal_add(SIGINT, stop, NULL);

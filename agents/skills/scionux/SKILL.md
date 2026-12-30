@@ -126,7 +126,7 @@ sxn-apptheme [dark|light|toggle|theme <name>|list|state]  ordinary apps' GTK the
 sxn-background [menu|list|current|set <file>]  wallpapers
 sxn-dwm-menu [id]                              the system menu (Super + Escape at system)
 sxn-dwm-toggle [menu|nightlight|idle|silence|frame|rain|look|apps]  the toggles beside the clock
-sxn-appearance [look|colours|icons|frame ...]  Theme Settings, or one of its choices (look new|classic|toggle)
+sxn-appearance [look|theme|wallpaper|titles|frame ...]  Appearance, or one of its choices (look new|classic|toggle)
 sxn-rain [off|theme|green|toggle|state]        digital rain over the wallpaper (dwm)
 sxn-rain under [on|off]                        the rain behind the blurred terminals too (dwm)
 sxn-rain [alive|still|pattern]                 living wallpapers' moving light (dwm)

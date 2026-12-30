@@ -182,3 +182,65 @@ dv_runsend(const char *name, const char *line)
 	close(fd);
 	return n == (ssize_t)len ? 0 : -1;
 }
+
+/* The display's own, on X too, where there is no folder for it. */
+static int
+dockhold(int flags)
+{
+	const char *wayland = getenv("WAYLAND_DISPLAY"), *run = getenv("XDG_RUNTIME_DIR"), *x = getenv("DISPLAY");
+	char path[PATH_MAX + 64];
+
+	if (wayland && *wayland) {
+		if (!dv_rundir())
+			return -1;
+		snprintf(path, sizeof path, "%s/dock-hold", dv_rundir());
+	} else {
+		char display[64];
+
+		if (!run || !*run || !x)
+			return -1;
+		snprintf(display, sizeof display, "%s", x);
+		display[strcspn(display, "./")] = '\0';    /* :0.0 is :0 */
+		snprintf(path, sizeof path, "%s/sxn-dock-hold%s", run, display);
+	}
+	/* one left by an earlier dock is kept: a window may be holding it */
+	if (flags == O_RDONLY && mkfifo(path, 0600) < 0 && errno != EEXIST)
+		return -1;
+	return open(path, flags | O_NONBLOCK | O_CLOEXEC);
+}
+
+void
+dv_dockhold(void)
+{
+	static int fd = -1;
+
+	/* the byte wakes the dock; the end of the file, as this closes, lets go */
+	if (fd < 0 && (fd = dockhold(O_WRONLY)) >= 0 && write(fd, "\n", 1) < 0) {
+		close(fd);
+		fd = -1;
+	}
+}
+
+int
+dv_dockfifo(void)
+{
+	return dockhold(O_RDONLY);
+}
+
+int
+dv_dockheld(int *fd)
+{
+	char buf[64];
+	ssize_t n;
+
+	if (*fd < 0)
+		return 0;
+	while ((n = read(*fd, buf, sizeof buf)) > 0)
+		;
+	if (n < 0)
+		return errno == EAGAIN;     /* open somewhere, with nothing to say */
+	/* ended: opened again, or it would read as ended for ever */
+	close(*fd);
+	*fd = dv_dockfifo();
+	return 0;
+}

@@ -13,17 +13,13 @@ root="$(dirname "$(readlink -f "$0")")/.."
 # codepoints.
 rows='
 apps|\U000f003b|Apps|sxn-dock apps|
-appearance|\U000f03d8|Appearance||
+appearance|\U000f03d8|Appearance|sxn-appearance|
 trigger|\U000f14de|Trigger||
 setup|\U0000e615|Setup||
 install|\U000f0249|Install||
 remove|\U000f0b4c|Remove||compgen -G "${XDG_DATA_HOME:-$HOME/.local/share}/applications/sxn-webapp-*.desktop"
 learn|\U000f09d1|Learn||
 system|\U0000f011|System||
-
-appearance.theme|\U000f0e0c|Theme|sxn-theme menu|
-appearance.settings|\U000f0493|Theme Settings|sxn-appearance|
-appearance.background|\U0000f03e|Background|sxn-background menu|
 
 trigger.capture|\U0000f030|Capture||
 trigger.capture.screenshot|\U0000f030|Screenshot|sxn-dwm-capture screenshot|

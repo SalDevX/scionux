@@ -447,6 +447,15 @@ int dv_runlock(const char *name);
 int dv_runfifo(const char *name);
 int dv_runsend(const char *name, const char *line);
 
+/* Keeping the dock out while a window about the look is open, whatever its
+ * setting: dv_dockhold holds it until the program ends (nothing happens
+ * without a dock). The dock opens dv_dockfifo, readable when that changes,
+ * and asks dv_dockheld, which opens it afresh once nobody holds it. On X and
+ * Wayland alike. */
+void dv_dockhold(void);
+int dv_dockfifo(void);
+int dv_dockheld(int *fd);
+
 /* ---------------------------------------------------------------- Wayland */
 
 /* The Wayland half (wl.c), declared without Wayland's types: layer-shell

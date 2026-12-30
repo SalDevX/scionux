@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Appearance, to try: Scionux</title>
+<meta name="description" content="Scionux's Appearance window in the browser: theme, wallpaper, windows, dock and bar, with a small desktop that follows every choice.">
+<link rel="icon" href="brand/icon.svg" type="image/svg+xml">
+<style>
+body{margin:0}
+:root{--bg:#1a1b26;--ink:#e0e0e0;--ac:#33ccff;--on:#0e0f16;--dim:color-mix(in srgb,var(--ink) 72%,var(--bg));--line:color-mix(in srgb,var(--ink) 24%,var(--bg));--fill:color-mix(in srgb,var(--ink) 6%,var(--bg));--sel:color-mix(in srgb,var(--ink) 18%,var(--bg));--mono:"JetBrains Mono","JetBrainsMono Nerd Font",ui-monospace,monospace}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Geist","Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;overflow-x:clip;transition:background .25s}
+.band{padding-block:clamp(24px,3vw,44px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.in{max-width:1080px;margin:auto}
+h1{font-size:clamp(30px,4.2vw,44px);line-height:1.05;font-weight:800;margin:0 0 10px;text-wrap:balance}
+h2{font-size:26px;line-height:1.15;font-weight:800;margin:0 0 16px}
+p{margin:0 0 12px;max-width:68ch}.lead{color:var(--dim);margin-bottom:22px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+a{color:var(--ac)}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+#win{font:13px/1.4 var(--mono);border:2px solid var(--ac);border-radius:14px;overflow:hidden;background:var(--bg);display:grid;grid-template-columns:176px 1fr;box-shadow:0 24px 60px #0006}
+nav{padding:14px 10px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
+nav button{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border-radius:9px;text-align:left}
+nav button:hover{background:var(--fill)}nav [aria-current=true]{background:var(--sel);font-weight:700}
+nav svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
+nav .low{margin-top:auto;color:var(--dim)}
+#pane{padding:14px;display:grid;gap:16px;align-content:start}
+#desk{position:relative;aspect-ratio:16/7;border-radius:10px;overflow:hidden;container-type:inline-size;background:#222}
+#desk>svg{position:absolute;inset:0;width:100%;height:100%}
+#desk div{position:absolute}
+#rain{inset:0;overflow:hidden;font:700 1.5cqw/1.15 var(--mono)}
+#rain i{position:absolute;top:0;font-style:normal;white-space:pre;animation:fall linear infinite paused;-webkit-mask:linear-gradient(#0000,#000);mask:linear-gradient(#0000,#000)}
+@keyframes fall{from{transform:translateY(-100%)}to{transform:translateY(46cqw)}}
+#bar{left:0;right:0;top:0;height:2.9cqw;display:flex;justify-content:space-between;align-items:center;padding:0 1.4cqw;font:700 1.25cqw/1 var(--mono);z-index:3}
+.w{border-radius:1cqw;overflow:hidden;font:1.25cqw/1.6 var(--mono)}
+#term{left:14%;top:14%;width:35%;height:58%;padding:1.4cqw}
+#web{left:51%;top:14%;width:35%;height:58%}
+#web b{display:block;height:3cqw;padding:.6cqw 1.2cqw;font-weight:400}#web p{margin:1.4cqw;font:800 2cqw/1.2 system-ui,sans-serif}#web s{display:block;height:.7cqw;margin:0 1.4cqw .8cqw;border-radius:1cqw;background:currentColor;opacity:.25}
+#dock{display:flex;align-items:center;z-index:3}
+#dock i{display:block;flex:none;border-radius:28%;transition:transform .12s}
+#rows{display:grid;grid-template-columns:1fr 1fr;gap:18px 22px;align-items:start}
+.row.wide{grid-column:1/-1}.row h3{font:700 13px/1.4 var(--mono);margin:0 0 8px;display:flex;justify-content:space-between}
+.row small{display:block;font-size:13px;color:var(--dim);margin-top:6px}
+.off{opacity:.4;pointer-events:none}
+.ch{display:flex;gap:6px;flex-wrap:wrap}.ch button{flex:1 1 72px;min-height:44px;padding:4px 8px;border:1px solid var(--line);border-radius:9px;background:var(--fill)}
+.ch button:hover{border-color:var(--dim)}.ch [aria-pressed=true]{background:var(--sel);border-color:transparent;font-weight:700;box-shadow:inset 0 -3px var(--ac)}
+input[type=range]{width:100%;height:44px;margin:-6px 0;accent-color:var(--ac)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px}
+.cards button{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;padding:0;border:2px solid var(--line);border-radius:10px;overflow:hidden;text-align:left}
+.cards [aria-pressed=true]{border-color:var(--ac)}.cards span{display:block;padding:7px 9px}.cards svg{display:block;width:100%;height:62px}
+.tc{height:46px;display:flex;align-items:center;gap:6px;padding:0 9px}.tc u{width:16px;height:16px;border-radius:50%}
+.foot{display:flex;gap:8px;justify-content:flex-end;border-top:1px solid var(--line);padding-top:12px}.foot button{min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:9px}.foot button:disabled{opacity:.4}
+.alt{background:var(--fill)}
+.map{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:26px 32px}.map h3{margin:0 0 6px;font-size:19px}.map ul,ol{margin:0;padding-left:1.1em}.map li,ol li{margin-bottom:5px}
+.new{color:var(--bg);background:var(--ac);border-radius:5px;padding:0 6px;font-size:13px;font-weight:600;white-space:nowrap}
+@media(max-width:760px){#win{grid-template-columns:1fr}nav{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line)}nav button{flex:none}nav .low{margin:0}#rows{grid-template-columns:1fr}#desk{aspect-ratio:16/9}}
+@media(prefers-reduced-motion:reduce){*{animation-play-state:paused!important;transition:none!important}#rain i{transform:translateY(8cqw)}}
+</style>
+</head>
+<body>
+<div class="band"><div class="in">
+<p><a href="./#themes">Scionux</a></p>
+<h1>One window for the whole look</h1>
+<p class="lead">Appearance, to try here: every option changes the small desktop, and themes recolour this page too. It is a sketch of the real window, where the dock and the bar still have panels of their own. The wallpapers are drawn for this page.</p>
+<div id="win"><nav id="nav" aria-label="Sections"></nav><div id="pane">
+<div id="desk" role="img" aria-label="Small desktop showing the current choices"></div>
+<div id="rows"></div>
+<div class="foot"><button id="undo">Undo</button><button id="reset">Reset this page</button></div>
+</div></div></div></div>
+
+<script>{
+const T={Scionux:['#1a1b26','#e0e0e0','#33ccff','#bb9af7'],Catppuccin:['#1e1e2e','#cdd6f4','#89b4fa','#f5c2e7'],Gruvbox:['#282828','#d4be98','#7daea3','#d8a657'],Nord:['#2e3440','#d8dee9','#81a1c1','#a3be8c'],Everforest:['#2d353b','#d3c6aa','#7fbbb3','#a7c080'],'Rosé Pine':['#faf4ed','#575279','#56949f','#b4637a']};
+const P={Dunes:[['#f3b27a','#e27d60'],'#ffe3b0',['#c65d47','#8f3f45','#52283b'],['#24141c','#f3ded2','#f09a72','#e8c07a']],Fjord:[['#9fd0dc','#e6efe4'],'#ffffff',['#6fa3b3','#3d7288','#1c4257'],['#0f1f29','#d5e8ec','#7cc4d8','#b9d7a8']],Dusk:[['#3b2a6b','#d8688a'],'#ffd9a8',['#6b3a78','#40285f','#1f1839'],['#1b1430','#ebdcf0','#e58bb0','#a99af0']],Pines:[['#dbe6c4','#8fb78a'],'#fbf6d2',['#6c9a72','#3d6e54','#1b3f37'],['#12231f','#dcebd9','#8fca9a','#dccb7d']]};
+const D={sec:'Theme',tab:'Layout',look:'New',colours:'Scionux',apps:'Dark',wall:'Dusk',rain:'Off',under:'Off',living:'Alive',frame:'Still',tblur:'Soft',tamt:8,titles:'On',pos:'Bottom',shape:'Island',size:44,pad:8,space:10,gap:8,show:'Always',dstyle:'Frosted',dop:45,dblur:10,round:60,outline:'Light',owidth:1,ostr:40,icons:'Theme',grow:20,tint:'Auto',bstyle:'Glass',bop:55,bblur:8,corners:'Square',btext:'Auto'};
+let s={...D},past=[];
+const $=q=>document.querySelector(q),wide=1;
+const ic={Theme:'M12 3a9 9 0 1 0 0 18c2 0 1.500-2 1-3s0-2 2-2h3c2 0 3-1.500 3-4 0-5-4-9-9-9M7.500 11h.01M11 7.500h.01M16 9h.01',Wallpaper:'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 5M16 9h.01',Windows:'M3 5h12v10H3zM9 15v4h12V9h-6',Dock:'M3 5h18v14H3zM7 16h10',Bar:'M3 5h18v14H3zM3 9h18'};
+const C=(k,t,o,x={})=>({k,t,o,...x}),R=(k,t,a,b,u,x={})=>({k,t,a,b,u,...x});
+const rows=()=>({
+Theme:[C('look','Look',['New','Classic'],{n:'New: coloured icons and window colours. Classic: silhouettes and plain borders.'}),C('apps','Apps and browser',['Dark','Light'],{n:'Adwaita, or another GTK theme.'}),{t:'Colours',cards:'t'}],
+Wallpaper:[{t:'Pictures',cards:'w'},C('rain','Digital rain',['Off','Theme','Green'],{n:'Uses more power while on.'}),C('under','Rain behind terminals',['Off','On'],{off:s.rain=='Off'||s.tblur=='Off',n:'Needs the rain and the terminal blur.'}),C('living','Living wallpaper',['Alive','Still'],{n:'Only for wallpapers made for it.'})],
+Windows:[C('frame','Window frame',['Moving','Still','Plain']),C('titles','Title bars',['On','Off'],{n:'On floating windows. Super + D does the same.'}),C('tblur','Terminal blur',['Off','Soft','Deep']),R('tamt','Blur amount',1,20,'',{off:s.tblur=='Off'})],
+Dock:[C('tab','',['Layout','Style','Icons'],{w:1}),...({Layout:[C('pos','Position',['Left','Bottom','Right']),C('shape','Shape',['Island','Attached','Full']),R('size','Size',24,64,' px'),R('pad','Padding',0,20,' px'),R('space','Spacing',0,32,' px'),R('gap','From the edge',0,40,' px',{off:s.shape!='Island'}),C('show','Show',['Always','Empty','Hidden'],{w:1,n:{Always:'Always out.',Empty:'Out on an empty workspace, away once a window opens.',Hidden:'Away until the pointer reaches its edge.'}[s.show]})],
+Style:[C('dstyle','Style',['Glass','Frosted','Solid','Minimal'],{w:1}),R('dop','Opacity',10,100,' %',{off:!/Gl|Fr/.test(s.dstyle)}),R('dblur','Blur',1,20,'',{off:s.dstyle!='Frosted'}),R('round','Roundness',0,100,' %',{off:s.shape=='Full'}),C('outline','Outline',['Off','Light','Line','Accent']),R('owidth','Outline width',1,6,' px',{off:s.outline=='Off'}),R('ostr','Outline strength',5,100,' %',{off:s.outline=='Off'})],
+Icons:[C('icons','Icons',['Silhouette','Theme','Colour']),R('grow','Grow under the pointer',0,40,' %'),C('tint','Icon colour',['Auto','Accent','Second'],{off:s.icons=='Colour',w:1,n:'Or any colour picked from the wallpaper.'})]})[s.tab]],
+Bar:[C('bstyle','Style',['Auto','Glass','Blur','Solid','Minimal'],{w:1,n:{Auto:'Readable on any wallpaper: a backdrop only if needed.',Glass:"The theme's background, see-through.",Blur:'Glass over the wallpaper, blurred.',Solid:"The theme's background.",Minimal:'No backdrop: the wallpaper as it is.'}[s.bstyle]}),R('bop','Opacity',10,100,' %',{off:!/Gl|Bl/.test(s.bstyle)}),R('bblur','Blur amount',1,20,'',{off:s.bstyle!='Blur'}),C('corners','Corners',['Square','Round']),C('btext','Text',['Auto','Light','Dark'])]}[s.sec]);
+const scene=n=>{const[a,sun,h]=P[n],id='g'+n+Math.random().toString(36).slice(2,6);return `<svg viewBox="0 0 800 350" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="${id}" x2="0" y2="1"><stop stop-color="${a[0]}"/><stop offset="1" stop-color="${a[1]}"/></linearGradient></defs><path fill="url(#${id})" d="M0 0h800v350H0z"/><circle cx="560" cy="120" r="52" fill="${sun}"/><path fill="${h[0]}" d="M0 210C120 130 210 150 300 200S520 120 640 170 760 190 800 160V350H0z"/><path fill="${h[1]}" d="M0 260C100 230 180 190 290 240S480 290 590 220 740 230 800 250V350H0z"/><path fill="${h[2]}" d="M0 310C140 250 260 300 380 300S620 250 800 310V350H0z"/></svg>`};
+const pal=()=>s.colours=='From wallpaper'?P[s.wall][3]:T[s.colours];
+const lum=c=>{const n=parseInt(c.slice(1),16);return (n>>16)*.3+(n>>8&255)*.59+(n&255)*.11};
+const mix=(c,p)=>`color-mix(in srgb,${c} ${p}%,transparent)`;
+function desk(){
+ const[bg,fg,ac,a2]=pal(),d=$('#desk'),px=v=>(v*.092).toFixed(2)+'cqw',dark=s.apps=='Dark';
+ const fr=s.frame=='Plain'?`border:.22cqw solid ${ac}`:`border:.3cqw solid transparent;background-origin:border-box`;
+ const ring=s.frame=='Plain'?'':`linear-gradient(120deg,${ac},${a2},${ac}) border-box`;
+ const ta=s.tblur=='Off'?100:s.tblur=='Soft'?72:45;
+ const rc=s.rain=='Green'?'#5dff8a':ac,rain=s.rain=='Off'?'':[...Array(26)].map((_,i)=>`<i style="left:${i*4+.6}%;color:${rc};animation-duration:${5+i*7%6}s;animation-delay:-${i*3.7%9}s">${[...Array(12)].map((_,j)=>'01アカサタナハ7<>+'[(i*5+j*3)%12]).join('\n')}</i>`).join('');
+ const v=s.pos!='Bottom',full=s.shape=='Full',is=s.shape=='Island',edge=is?px(s.gap):'0';
+ let st=`gap:${px(s.space)};padding:${px(s.pad)};flex-direction:${v?'column':'row'};justify-content:center;`;
+ st+=v?`${s.pos.toLowerCase()}:${edge};`+(full?'top:2.9cqw;bottom:0;':'top:53%;transform:translateY(-50%);'):`bottom:${edge};`+(full?'left:0;right:0;':'left:50%;transform:translateX(-50%);');
+ const r=full?0:(s.size+2*s.pad)*.5*s.round/100,rr=px(r);st+=`border-radius:${is||full?rr:s.pos=='Bottom'?`${rr} ${rr} 0 0`:s.pos=='Left'?`0 ${rr} ${rr} 0`:`${rr} 0 0 ${rr}`};`;
+ const op={Glass:s.dop,Frosted:s.dop,Solid:100,Minimal:0}[s.dstyle];st+=`background:${mix(bg,op)};`+(s.dstyle=='Frosted'?`backdrop-filter:blur(${s.dblur}px);-webkit-backdrop-filter:blur(${s.dblur}px);`:'');
+ if(s.outline!='Off')st+=`box-shadow:inset 0 0 0 ${px(s.owidth*1.6)} ${mix({Light:'#ffffff',Line:fg,Accent:ac}[s.outline],s.ostr)};`;
+ if(s.show=='Hidden'||s.show=='Empty')st+='opacity:.28;';
+ const tint=s.tint=='Accent'?ac:s.tint=='Second'?a2:fg,own=['#4f8df7','#f2b134','#ef6351','#37b38a','#a06bf0','#e8e8ec','#f27fb2'];
+ const icons=own.map((c,i)=>`<i style="width:${px(s.size)};height:${px(s.size)};background:${s.icons=='Colour'?c:s.icons=='Theme'?`linear-gradient(145deg,${s.tint=='Auto'?[ac,a2][i%2]:tint},color-mix(in srgb,${[ac,a2][i%2]} 55%,${bg}))`:tint}"></i>`).join('');
+ const bo={Auto:35,Glass:s.bop,Blur:s.bop,Solid:100,Minimal:0}[s.bstyle],bi=s.btext=='Auto'?fg:s.btext=='Light'?'#fff':'#111';
+ d.innerHTML=scene(s.wall)+`<div id="rain">${rain}</div>
+<div id="bar" style="color:${bi};background:${mix(bg,bo)};${s.bstyle=='Blur'?`backdrop-filter:blur(${s.bblur}px);-webkit-backdrop-filter:blur(${s.bblur}px);`:''}${s.corners=='Round'?'border-radius:0 0 1.2cqw 1.2cqw':''}"><span>1&nbsp; 2&nbsp; 3&nbsp; 4&nbsp; 5</span><span>Wed 14:20</span><span>Wi-Fi &nbsp;82%</span></div>
+<div id="term" class="w" style="color:${fg};${fr};background:${ring?`linear-gradient(${mix(bg,ta)},${mix(bg,ta)}) padding-box`:mix(bg,ta)};${ring?`box-shadow:0 0 0 .25cqw ${ac},0 0 0 .4cqw ${a2};`:''}${ta<100?`backdrop-filter:blur(${s.tamt*(s.tblur=='Soft'?.7:.5)}px);-webkit-backdrop-filter:blur(${s.tamt*(s.tblur=='Soft'?.7:.5)}px)`:''}">${s.titles=='On'?`<span style="float:right;opacity:.7">– □ ×</span>`:''}<span style="color:${ac}">~ $</span> ls<br><span style="color:${a2}">Documents</span> Music<br>notes.md &nbsp;todo.txt<br><span style="color:${ac}">~ $</span> ▍</div>
+<div id="web" class="w" style="background:${dark?'#1e1e1e':'#fff'};color:${dark?'#eee':'#222'}"><b style="background:${dark?'#303030':'#e9e9ec'}">Browser</b><p>Pages follow ${s.apps.toLowerCase()} mode</p><s></s><s style="width:70%"></s><s style="width:80%"></s></div>
+<div id="dock" style="${st}">${icons}</div>`;
+ if(s.under=='On'&&s.rain!='Off'&&s.tblur!='Off')$('#term').insertAdjacentHTML('beforeend',`<div style="inset:0;opacity:.45;color:${rc};white-space:pre;padding:3cqw 1.4cqw;letter-spacing:2.2cqw">${'0ア1カ7サ\n+1タ0ナ<\n'.repeat(4)}</div>`);
+ const ii=[...d.querySelectorAll('#dock i')];$('#dock').onpointermove=e=>ii.forEach(i=>{const b=i.getBoundingClientRect(),k=Math.max(0,1-Math.hypot(e.clientX-b.x-b.width/2,e.clientY-b.y-b.height/2)/(b.width*2));i.style.transform=`scale(${1+k*s.grow/100})`});$('#dock').onpointerleave=()=>ii.forEach(i=>i.style.transform='');
+}
+function skin(){const[bg,fg,ac]=pal(),e=document.documentElement.style;e.setProperty('--bg',bg);e.setProperty('--ink',fg);e.setProperty('--ac',ac);e.colorScheme=lum(bg)>128?'light':'dark'}
+const press=(k,v,l,c='')=>`<button data-k="${k}" data-v="${v}" aria-pressed="${s[k]==v}" ${c}>${l}</button>`;
+function draw(){
+ skin();desk();
+ $('#nav').innerHTML=Object.keys(ic).map(n=>`<button data-s="${n}" aria-current="${s.sec==n}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ic[n]}"/></svg>${n}</button>`).join('');
+ $('#rows').innerHTML=rows().map(r=>{let h='';
+  if(r.cards=='t')h=`<div class="cards">${['From wallpaper',...Object.keys(T)].map(n=>{const c=T[n]||P[s.wall][3];return press('colours',n,`<div class="tc" style="background:${c[0]}"><u style="background:${c[1]}"></u><u style="background:${c[2]}"></u><u style="background:${c[3]}"></u></div><span>${n}</span>`)}).join('')}</div>`;
+  else if(r.cards)h=`<div class="cards">${Object.keys(P).map(n=>press('wall',n,scene(n)+`<span>${n}</span>`)).join('')}</div>`;
+  else if(r.o)h=`<div class="ch">${r.o.map(o=>press(r.k,o,o)).join('')}</div>`;
+  else h=`<input type="range" id="r-${r.k}" data-k="${r.k}" min="${r.a}" max="${r.b}" value="${s[r.k]}" aria-label="${r.t}">`;
+  return `<div class="row${r.w||r.cards?' wide':''}${r.off?' off':''}"${r.off?' inert':''}>${r.t?`<h3>${r.t}${r.a!=null?`<span>${s[r.k]}${r.u}</span>`:''}</h3>`:''}${h}${r.n?`<small>${r.n}</small>`:''}</div>`}).join('');
+ $('#undo').disabled=!past.length;
+}
+const set=o=>{past.push({...s});Object.assign(s,o);draw()};
+$('#nav').onclick=e=>{const b=e.target.closest('[data-s]');if(b){s.sec=b.dataset.s;draw();$(`[data-s="${s.sec}"]`).focus()}};
+$('#rows').onclick=e=>{const b=e.target.closest('button[data-k]');if(!b)return;const{k,v}=b.dataset;if(k=='tab'){s.tab=v;draw()}else if(k=='look')set(v=='New'?{look:v,icons:'Theme',frame:'Moving'}:{look:v,icons:'Silhouette',frame:'Plain'});else set({[k]:v});document.querySelector(`button[data-k="${k}"][data-v="${v}"]`)?.focus()};
+let held=0;
+$('#rows').oninput=e=>{const i=e.target;if(i.type!='range')return;if(!held){past.push({...s});held=1}s[i.dataset.k]=+i.value;i.parentNode.querySelector('h3 span').textContent=i.value+(rows().find(r=>r.k==i.dataset.k).u);desk();$('#undo').disabled=false};
+$('#rows').onchange=()=>held=0;
+$('#undo').onclick=()=>{const p=past.pop();if(p){s={...p,sec:s.sec,tab:s.tab};draw()}};
+$('#reset').onclick=()=>{const o={};rows().forEach(r=>{const k=r.k||(r.cards=='t'?'colours':'wall');if(k!='tab')o[k]=D[k]});set(o)};
+draw();
+// The rain steps ten times a second, only in sight, and rests 15 s after the
+// last touch: left to the browser it kept a whole core busy under the blur.
+let until=performance.now()+15e3,seen=true;
+for(const e of ['pointerdown','keydown'])addEventListener(e,()=>until=performance.now()+15e3);
+new IntersectionObserver(l=>seen=l.at(-1).isIntersecting).observe($('#win'));
+const calm=matchMedia('(prefers-reduced-motion:reduce)');
+setInterval(()=>{if(document.hidden||!seen||calm.matches||performance.now()>until)return;
+ for(const a of $('#win').getAnimations({subtree:true}))if(a.animationName=='fall')a.currentTime+=100},100);
+}</script>
+</body>
+</html>

@@ -202,6 +202,7 @@ static DvTheme theme;
 
 /* What is on screen */
 static int occupied, fullscreen, autohide, revealed, shown;
+static int holdfd = -1, held;    /* Appearance or the settings are open: it stays out */
 static int dockmapped, zonemapped, zonebig;
 static int hover = -1, pressed = -1;
 static char **order; /* the dock's order for the session: an app keeps its slot while it stays */
@@ -1818,6 +1819,16 @@ readsettings(void)
 		hidedeadline = now() + hidedelay;
 }
 
+static void
+readhold(void)
+{
+	int was = held;
+
+	held = dv_dockheld(&holdfd);
+	if (held != was)
+		needupdate = 1;
+}
+
 /* ---------------------------------------------------- placing and drawing */
 
 
@@ -2960,7 +2971,7 @@ update(void)
 	autohide = !fullscreen && (visibility == VisHidden || (visibility == VisAuto && occupied));
 	if (!autohide)
 		revealed = 0;
-	shown = griddrag || (!fullscreen && (!autohide || revealed || menu.pid || settings.fd >= 0 || dragkey));
+	shown = griddrag || (!fullscreen && (!autohide || revealed || menu.pid || settings.fd >= 0 || held || dragkey));
 
 	/* It slides only on the tag it was already on: one arriving with a switch
 	 * of tag is where it belongs at once. */
@@ -4294,7 +4305,7 @@ tick(void)
 	}
 	if (hidedeadline && t >= hidedeadline) {
 		hidedeadline = 0;
-		if (revealed && !menu.pid && settings.fd < 0 && !dragkey && !pointerinzone()) {
+		if (revealed && !menu.pid && settings.fd < 0 && !held && !dragkey && !pointerinzone()) {
 			revealed = 0;
 			needupdate = 1;
 		}
@@ -4756,7 +4767,7 @@ wmain(int argc)
 	const char *home = getenv("HOME");
 	char path[PATH_MAX];
 	int ino, confwd, i, lockfd, ow[4], oh[4];
-	struct pollfd pfd[6];
+	struct pollfd pfd[7];
 	double wake;
 
 	if (argc >= 2)
@@ -4796,6 +4807,8 @@ wmain(int argc)
 	makedirs(path);
 	wallwd = inotify_add_watch(ino, path, IN_MOVED_TO);
 
+	holdfd = dv_dockfifo();
+	readhold();
 	for (;;) {
 		if (!dsurf && !gridopen) { /* after its output went away */
 			dsurf = dv_wlayer(wl, DV_WTOP, wanchor(), 1, 1, "sxn-dock", wdockconfigure, NULL);
@@ -4813,12 +4826,15 @@ wmain(int argc)
 		pfd[3] = (struct pollfd){ runfd, POLLIN, 0 };
 		pfd[4] = (struct pollfd){ reqfd, POLLIN, 0 };
 		pfd[5] = (struct pollfd){ settings.fd, POLLIN, 0 };
-		if (dv_wpoll(wl, pfd, 6, wake < 0 ? -1 : (int)ceil(wake)) < 0)
+		pfd[6] = (struct pollfd){ holdfd, POLLIN, 0 };
+		if (dv_wpoll(wl, pfd, 7, wake < 0 ? -1 : (int)ceil(wake)) < 0)
 			return 1; /* the compositor is gone */
 		/* a pipe's end comes as POLLHUP, which select counts as readable */
 		readfds(ino, confwd, pfd[0].revents & POLLIN, menu.fd >= 0 && pfd[1].revents & (POLLIN | POLLHUP | POLLERR),
 			vscan.fd >= 0 && pfd[2].revents & (POLLIN | POLLHUP | POLLERR),
 			settings.fd >= 0 && pfd[5].revents & (POLLIN | POLLHUP | POLLERR));
+		if (holdfd >= 0 && pfd[6].revents & (POLLIN | POLLHUP | POLLERR))
+			readhold();
 		if (runfd >= 0 && pfd[3].revents & POLLIN && dv_runchanged(runfd, "bar"))
 			wreadstate();
 		if (reqfd >= 0 && pfd[4].revents & POLLIN)
@@ -4864,6 +4880,8 @@ main(int argc, char *argv[])
 	for (i = 0; i < nappdirs; i++)
 		inotify_add_watch(ino, appdirs[i], IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE | IN_CREATE);
 
+	holdfd = dv_dockfifo();
+	readhold();
 	for (;;) {
 		while (XPending(dpy)) {
 			XNextEvent(dpy, &ev);
@@ -4888,6 +4906,10 @@ main(int argc, char *argv[])
 			FD_SET(settings.fd, &fds);
 			maxfd = maxfd > settings.fd ? maxfd : settings.fd;
 		}
+		if (holdfd >= 0) {
+			FD_SET(holdfd, &fds);
+			maxfd = maxfd > holdfd ? maxfd : holdfd;
+		}
 		/* Drawing reads replies, and with them any events that came first:
 		 * those wait in Xlib's queue, not on the socket, and select would
 		 * sleep past them (a screen resize then landed a change late). */
@@ -4905,5 +4927,7 @@ main(int argc, char *argv[])
 		readfds(ino, confwd, FD_ISSET(ino, &fds), menu.fd >= 0 && FD_ISSET(menu.fd, &fds),
 			vscan.fd >= 0 && FD_ISSET(vscan.fd, &fds),
 			settings.fd >= 0 && FD_ISSET(settings.fd, &fds));
+		if (holdfd >= 0 && FD_ISSET(holdfd, &fds))
+			readhold();
 	}
 }

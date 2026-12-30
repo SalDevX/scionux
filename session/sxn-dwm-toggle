@@ -54,7 +54,7 @@ case ${1:-menu} in
     choice="$(printf '%s\n' "Nightlight ($(sxn-nightlight state))" "Locking on idle ($(state xss-lock))" \
       "Silence notifications ($(sxn-notify quiet))" "Window colours ($(sxn-frame state))" \
       "Digital rain ($(sxn-rain state))" \
-      "App theme ($(sxn-apptheme state))" "Look ($(sxn-appearance state | sed -n 's/^look //p'))" "Theme settings" | sxn-ui menu "Toggle:")"
+      "App theme ($(sxn-apptheme state))" "Look ($(sxn-appearance state | sed -n 's/^look //p'))" "Appearance" | sxn-ui menu "Toggle:")"
     case $choice in
       Nightlight*) nightlight ;;
       "Locking on idle"*) idle ;;
@@ -63,7 +63,7 @@ case ${1:-menu} in
       "Digital rain"*) rain ;;
       "App theme"*) apps ;;
       "Look"*) look ;;
-      "Theme settings") sxn-appearance ;;
+      "Appearance") sxn-appearance ;;
     esac
     ;;
 esac
