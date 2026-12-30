@@ -40,6 +40,8 @@ Web apps: Install › Web App in the system menu asks for a name and an address 
 
 ## Emoji
 
+System Info in the system menu shows the logo with the system and the machine: the firmware, processor, heat and fans, the battery's health and cycles, memory and its modules, drives, graphics, displays, the Wi-Fi card, Bluetooth, sound and what's on USB (`session/sxn-info`, which prints the same in any terminal). From the menu it is a card for each part under the logo, in neon colours that shift as it goes, with a short glitch now and then and the text deciphered again every 9 seconds (`info/sxn-info`); the trackpad, the wheel or the arrows scroll, and q or Escape closes it. It leaves out your user and host names, serial numbers, addresses and the network's name, so a picture of it can be shared.
+
 The emoji picker is on `Super + Ctrl + E` and under Trigger in the system menu: `sxn-menu --grid` over an emoji list (`menu/emojis.tsv`), a grid you search by name. The emoji picked is pasted into the window you were in (through both selections and Shift + Insert); the clipboard is put back after, and clipboard history doesn't record it.
 
 ## Administrator passwords

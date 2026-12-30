@@ -103,9 +103,10 @@ Each program is a folder of its own, in C on the shared library in `lib/`, with 
 | `session/` | The session launchers and every `sxn-*` helper; the sessions put this folder on `PATH`. `sxn-dwm-*` belong to dwm, `sxn-dwl-*` to dwl, the rest serve both |
 | `tools/wl-test`, `tools/wl-pointer` | A headless dwl and a test pointer for it, to try a program on Wayland without a login |
 | `tools/hotkeys-pdf` | Draws `docs/hotkeys.pdf`, the keyboard map, and writes `docs/hotkeys.tsv`, the list `Super + K` shows (its categories are `CATEGORIES` there, what it says of each shortcut `ABOUT`), from `dwm/config.h` (`tools/hotkeys-pdf dwl` for dwl's) |
-| `brand/`, `tools/logo` | The logo as SVG: the mark (SXN with the blue wedge), the wordmark, the two side by side, and the icon (SXN on a dark tile). `tools/logo` draws them from exact geometry |
+| `brand/`, `tools/logo` | The logo as SVG: the mark (SXN with the blue wedge), the wordmark, the two side by side, and the icon (SXN on a dark tile), and the mark in block characters for `sxn-info`. `tools/logo` draws them from exact geometry |
 | `themes/`, `themed/` | Palettes as `colors.toml` files, and the templates rendered from them |
 | `frame/` | The colours moving round the focused window, in the dwm session |
+| `info/` | System Info's window: the logo in shifting colours and a card for each part, in a terminal (`session/sxn-info --wait`) |
 | `hold/` | Holds the screen's picture while picom rereads its settings, so it doesn't flash |
 | `appearance/` | Appearance: theme, wallpaper, windows, dock and bar in one window, with a small desktop that shows them |
 | `rain/` | Digital rain over the wallpaper, and living wallpapers drawn by the GPU, in the dwm session |

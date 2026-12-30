@@ -1,0 +1,388 @@
+#!/bin/bash
+# System Info: the logo, and beside it the system and the machine it runs on.
+# It leaves out what names you: no user, host name, serial number or address,
+# so a picture of it can be shared.
+#   sxn-info          print it
+#   sxn-info --wait   a window of it, kept up until it's closed (the system
+#                     menu's System Info): the logo in shifting neon colours
+#                     and a card for each part (info/sxn-info; where that isn't
+#                     built, what's printed, until a key is pressed)
+
+root="$(dirname "$(readlink -f "$0")")/.."
+state="${XDG_STATE_HOME:-$HOME/.local/state}/scionux"
+
+case ${1:-} in
+  ''|--wait) ;;
+  *) sed -n '2,11s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac
+
+names=() values=()
+# A row, unless there's nothing to say; one without a name continues the last.
+row() {
+  [[ -n $2 ]] || return 0
+  names+=("$1")
+  values+=("$2")
+}
+# The start of a part, its title in the value.
+part() { names+=("#"); values+=("$1"); }
+
+line() { local text=""; [[ -r $1 ]] && read -r text 2>/dev/null <"$1"; printf '%s' "$text"; }
+
+# A maker's short name.
+maker() {
+  if [[ $1 =~ \[(.+)\] ]]; then
+    printf '%s' "${BASH_REMATCH[1]}"
+  else
+    sed -E 's/,? (Corporation|Inc\.?|Co\.?,? Ltd\.?|Electronics|and subsidiaries)( .*)?$//' <<<"$1"
+  fi
+}
+
+pci="$(lspci -Dmm 2>/dev/null)"
+# The PCI devices matching a pattern, as slot|maker|model|driver.
+devices() {
+  local card slot make model driver
+  while IFS= read -r card; do
+    [[ -n $card ]] || continue
+    # class, maker and model are each in quotes
+    IFS='"' read -r slot _ _ make _ model _ <<<"$card"
+    slot=${slot%% *}
+    driver="$(readlink "/sys/bus/pci/devices/$slot/driver")"
+    printf '%s|%s|%s|%s\n' "$slot" "$(maker "$make")" "$model" "${driver##*/}"
+  done < <(grep -E "$1" <<<"$pci")
+}
+
+system() {
+  local NAME="" ID="" ID_LIKE="" VERSION_ID="" IMAGE_VERSION=""
+  . /etc/os-release 2>/dev/null
+  # the name an ISO from before the rename gave itself
+  [[ $ID == devos ]] && NAME=Scionux
+  [[ $ID_LIKE == arch ]] && NAME+=" (Arch-based)"
+  local version="${VERSION_ID:-$IMAGE_VERSION}"
+  row OS "${NAME:-Linux}${version:+ $version}"
+  row Kernel "$(uname -sr) $(uname -m)"
+
+  local up days hours minutes text=""
+  read -r up _ </proc/uptime
+  up=${up%.*}
+  days=$(( up / 86400 )) hours=$(( up % 86400 / 3600 )) minutes=$(( up % 3600 / 60 ))
+  (( days )) && text+="${days} d "
+  (( days || hours )) && text+="${hours} h "
+  row Uptime "$text$minutes min"
+
+  local date firmware
+  firmware="$(line /sys/class/dmi/id/bios_version)"
+  date="$(line /sys/class/dmi/id/bios_date)"
+  [[ $date =~ ^(..)/(..)/(....)$ ]] && date="${BASH_REMATCH[3]}-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
+  [[ -d /sys/firmware/efi ]] && date+="${date:+, }UEFI"
+  row Firmware "$firmware${date:+ ($date)}"
+
+  local packages=(/var/lib/pacman/local/*/)
+  [[ -d ${packages[0]} ]] && row Packages "${#packages[@]}"
+
+  local session="${XDG_CURRENT_DESKTOP:-}"
+  if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+    session="${session:-Wayland} (Wayland)"
+  elif [[ -n ${DISPLAY:-} ]]; then
+    session="${session:-X11} (X11)"
+  fi
+  row Session "$session"
+  row Shell "$(basename "${SHELL:-}")"
+  row Theme "$(line "$state/theme.name")"
+}
+
+# What /proc/cpuinfo calls it, without the trademarks; its cores and clock.
+processor() {
+  local name cores threads low high text="" cache="" level size flags
+  name="$(sed -n 's/^model name[^:]*: //p;T;q' /proc/cpuinfo |
+    sed -E 's/\((R|TM)\)//g; s/ CPU//; s/ +/ /g')"
+  row Processor "$name"
+  cores="$(lscpu -p=CORE,SOCKET 2>/dev/null | grep -v '^#' | sort -u | wc -l)"
+  threads="$(nproc --all)"
+  (( cores )) && text="$cores cores, $threads threads"
+  low="$(line /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_min_freq)"
+  high="$(line /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq)"
+  [[ -n $low && -n $high ]] &&
+    text+="$(awk -v l="$low" -v h="$high" 'BEGIN { printf ", %.1f to %.1f GHz", l / 1e6, h / 1e6 }')"
+  row Cores "${text#, }"
+  while read -r level size; do
+    cache+="${cache:+, }$level $size"
+  done < <(lscpu -C=NAME,ALL-SIZE 2>/dev/null |
+    awk 'NR > 1 { sub(/K$/, " KB", $2); sub(/M$/, " MB", $2); print $1, $2, $3 }')
+  row Cache "$cache"
+  flags=" $(sed -n 's/^flags[^:]*: //p;T;q' /proc/cpuinfo) "
+  text=""
+  [[ $flags == *" avx2 "* ]] && text+=", AVX2"
+  [[ $flags == *" avx512f "* ]] && text+=", AVX-512"
+  [[ $flags == *" aes "* ]] && text+=", AES"
+  [[ $flags == *" vmx "* ]] && text+=", VT-x"
+  [[ $flags == *" svm "* ]] && text+=", AMD-V"
+  row Features "${text#, }"
+}
+
+# The processor's temperature and the fans, a Mac's among them.
+heat() {
+  local folder fan text="" value
+  for folder in /sys/class/hwmon/hwmon*; do
+    case $(line "$folder/name") in
+      coretemp|k10temp)
+        value="$(line "$folder/temp1_input")"
+        [[ -n $value ]] && row Heat "$(( value / 1000 )) °C"
+        ;;
+    esac
+  done
+  for fan in /sys/class/hwmon/hwmon*/fan*_input /sys/devices/platform/applesmc.*/fan*_input; do
+    value="$(line "$fan")"
+    [[ $value =~ ^[0-9]+$ ]] || continue
+    text+=", $value"
+  done
+  [[ -n $text ]] && row Fans "${text#, } rpm"
+}
+
+graphics() {
+  local slot make model driver name=Graphics clock text file
+  while IFS='|' read -r slot make model driver; do
+    # the name it's sold by is in brackets, when there is one
+    [[ $model =~ \[(.+)\] ]] && model="${BASH_REMATCH[1]}"
+    row "$name" "$make $model"
+    text="${driver:+$driver driver}"
+    for file in "/sys/bus/pci/devices/$slot"/drm/card*/gt_max_freq_mhz; do
+      clock="$(line "$file")"
+      [[ -n $clock ]] && text+=", up to $clock MHz"
+    done
+    row "" "$text"
+    name=""
+  done < <(devices '"(VGA|3D|Display)[^"]*"')
+}
+
+memory() {
+  local key value total=0 free=0 swap=0 swapfree=0 count type speed form size
+  while read -r key value _; do
+    case $key in
+      MemTotal:) total=$value ;;
+      MemAvailable:) free=$value ;;
+      SwapTotal:) swap=$value ;;
+      SwapFree:) swapfree=$value ;;
+    esac
+  done </proc/meminfo
+  row Memory "$(awk -v t="$total" -v f="$free" \
+    'BEGIN { printf "%.1f of %.1f GiB used", (t - f) / 1048576, t / 1048576 }')"
+  # the modules, from what udev read of them at boot
+  while read -r count size type form speed; do
+    row Modules "$count × $(( size / 1073741824 )) GB $type${form:+ $form}${speed:+, $speed MT/s}"
+  done < <(udevadm info /sys/class/dmi/id 2>/dev/null | awk -F= '
+    match($1, /MEMORY_DEVICE_[0-9]+_/) {
+      n = substr($1, RSTART + 14, RLENGTH - 15); k = substr($1, RSTART + RLENGTH); v[n, k] = $2; seen[n] = 1
+    }
+    END { for (n in seen) if (v[n, "SIZE"] > 0) c[v[n, "SIZE"] " " v[n, "TYPE"] " " v[n, "FORM_FACTOR"] " " v[n, "SPEED_MTS"]]++
+          for (k in c) print c[k], k }')
+  (( swap )) && row Swap "$(awk -v t="$swap" -v f="$swapfree" \
+    'BEGIN { printf "%.1f of %.1f GiB used", (t - f) / 1048576, t / 1048576 }')"
+}
+
+# The drives, then the root's file system, and home's when it has its own.
+storage() {
+  local name=Drive where type used size percent device seen="" NAME MODEL SIZE ROTA TRAN kind
+  while IFS= read -r device; do
+    NAME="" MODEL="" SIZE="" ROTA="" TRAN=""
+    # NAME="sda" MODEL="..." ...
+    while [[ $device =~ ([A-Z]+)=\"([^\"]*)\"(.*) ]]; do
+      printf -v "${BASH_REMATCH[1]}" '%s' "${BASH_REMATCH[2]}"
+      device="${BASH_REMATCH[3]}"
+    done
+    [[ $NAME == zram* || $NAME == loop* || $SIZE == 0B ]] && continue
+    kind=SSD
+    (( ROTA )) && kind="hard disk"
+    [[ $MODEL == *SSD* && $kind == SSD ]] && kind=""
+    [[ $TRAN == usb ]] && kind=USB TRAN=""
+    row "$name" "${MODEL:-$NAME}, ${SIZE/%G/ GiB}${kind:+, $kind}${TRAN:+, ${TRAN^^}}"
+    name=""
+  done < <(lsblk -dnPo NAME,MODEL,SIZE,ROTA,TRAN 2>/dev/null)
+  name=Disk
+  while read -r device where type used size percent; do
+    [[ $device == "$seen" ]] && continue
+    seen=$device
+    [[ $where == / || $where == /home ]] || where=home
+    row "$name" "$where: $used of $size used ($percent, $type)"
+    name=""
+  done < <(df -h --output=source,target,fstype,used,size,pcent / "$HOME" 2>/dev/null | tail -n +2)
+}
+
+displays() {
+  local id title mode name=Display
+  [[ -x $root/display/sxn-display ]] || return 0
+  while IFS=$'\t' read -r id title mode; do
+    [[ -n $mode ]] || continue
+    row "$name" "$title, $mode"
+    name=""
+  done < <(timeout 3 "$root/display/sxn-display" --list 2>/dev/null)
+}
+
+# The cards and radios. The network's name and the addresses are left out.
+connections() {
+  local slot make model driver name=Wi-Fi card band text folder
+  while IFS='|' read -r slot make model driver; do
+    row "$name" "$make ${model% Wireless Network Adapter}"
+    text="${driver:+$driver driver}"
+    for card in "/sys/bus/pci/devices/$slot"/net/*; do
+      [[ -d $card ]] || continue
+      band="$(iw dev "${card##*/}" link 2>/dev/null | sed -n 's/^[[:space:]]*freq: \([0-9]*\).*/\1/p')"
+      if [[ -z $band ]]; then text+=", not connected"
+      elif (( band < 3000 )); then text+=", on 2.4 GHz"
+      elif (( band < 5925 )); then text+=", on 5 GHz"
+      else text+=", on 6 GHz"; fi
+    done
+    row "" "${text#, }"
+    name=""
+  done < <(devices '"(Network|Wireless)[^"]*controller"')
+  name=Ethernet
+  while IFS='|' read -r slot make model driver; do
+    row "$name" "$make $model"
+    name=""
+  done < <(devices '"Ethernet controller"')
+  for folder in /sys/class/bluetooth/hci*; do
+    [[ $folder == *:* || ! -e $folder/device ]] && continue
+    folder="$(readlink -f "$folder/device")/.."
+    row Bluetooth "$(maker "$(line "$folder/manufacturer")") $(line "$folder/product")"
+  done
+  while IFS='|' read -r slot make model driver; do
+    row Thunderbolt "$make ${model%% NHI*}"
+  done < <(devices 'Thunderbolt[^"]* NHI')
+}
+
+# Sound, the camera and what's on USB, hubs and the Bluetooth radio apart.
+devicesrows() {
+  local slot make model driver name=Sound codec folder product
+  while IFS= read -r codec; do
+    row "$name" "$codec"
+    name=""
+  done < <(sed -n 's/^Codec: //p' /proc/asound/card*/codec* 2>/dev/null)
+  while IFS='|' read -r slot make model driver; do
+    row Camera "$make $model${driver:-, no driver}"
+  done < <(devices '[Cc]amera' | sed 's/|\([^|][^|]*\)$/|, \1 driver/')
+  name=USB
+  for folder in /sys/bus/usb/devices/*; do
+    [[ -r $folder/product && $(line "$folder/bDeviceClass") != 09 ]] || continue
+    compgen -G "$folder/*/bluetooth" >/dev/null && continue
+    make="$(maker "$(line "$folder/manufacturer")")"
+    product="$(line "$folder/product")"
+    row "$name" "$make ${product#"$make "}"
+    name=""
+  done
+}
+
+battery() {
+  local folder status unit full design now volts health
+  for folder in /sys/class/power_supply/BAT*; do
+    [[ -r $folder/capacity ]] || continue
+    status="$(line "$folder/status")"
+    now="$(line "$folder/capacity")"
+    row Battery "$now%, ${status,,}"
+    # in ampere hours or in watt hours, as the battery counts
+    unit=charge
+    [[ -r $folder/charge_full ]] || unit=energy
+    full="$(line "$folder/${unit}_full")"
+    design="$(line "$folder/${unit}_full_design")"
+    if (( ${design:-0} > 0 && ${full:-0} > 0 )); then
+      health=$(( full * 100 / design ))
+      [[ $unit == charge ]] && unit=mAh || unit=mWh
+      row Health "$health% of new ($(( full / 1000 )) of $(( design / 1000 )) $unit)"
+    fi
+    now="$(line "$folder/cycle_count")"
+    (( ${now:-0} > 0 )) && row Cycles "$now"
+    now="$(line "$folder/power_now")"
+    volts="$(line "$folder/voltage_now")"
+    [[ -z $now ]] && now=$(( $(line "$folder/current_now")+0 )) && now=$(( now * (${volts:-0} / 1000) / 1000 ))
+    [[ $status == Discharging || $status == Charging ]] && (( now > 0 )) &&
+      row Power "$(awk -v p="$now" -v v="${volts:-0}" 'BEGIN { printf "%.1f W at %.1f V", p / 1e6, v / 1e6 }')"
+    row Cell "$(line "$folder/technology") $(line "$folder/manufacturer") $(line "$folder/model_name")"
+  done
+}
+
+computer() {
+  local slot make model driver
+  row Computer "$(maker "$(line /sys/class/dmi/id/sys_vendor)") $(line /sys/class/dmi/id/product_name)"
+  row Board "$(line /sys/class/dmi/id/board_name)"
+  while IFS='|' read -r slot make model driver; do
+    row Chipset "$make ${model%% LPC*}"
+  done < <(devices '"ISA bridge"')
+}
+
+mapfile -t logo <"$root/brand/mark.txt"
+logowidth=42   # as tools/logo --text draws it
+namewidth=12
+
+# The logo at the left with the rows beside it, or above them when the window
+# is too narrow for both. A value too long for the window is cut.
+draw() {
+  local width=1000 size left=$(( logowidth + 7 )) i top=1 room value count=${#names[@]}
+  # the terminal's own size; a pipe has none, and gets everything
+  if [[ -t 1 ]] && size="$(stty size </dev/tty 2>/dev/null)"; then width=${size#* }; fi
+  (( width )) || width=80
+  echo
+  if (( width < left + namewidth + 38 )); then
+    left=2
+    if (( width >= logowidth + 2 )); then
+      printf '  %s\n' "${logo[@]}"
+      echo
+    fi
+  fi
+  room=$(( width - left - namewidth - 1 ))
+  (( room < 1 )) && room=1
+  for (( i = 0; i < count || (left > 2 && i < top + ${#logo[@]}); i++ )); do
+    if (( left > 2 )); then
+      if (( i >= top && i < top + ${#logo[@]} )); then
+        printf '   %s    ' "${logo[i - top]}"
+      else
+        printf '%*s' "$left" ''
+      fi
+    else
+      printf '  '
+    fi
+    value="${values[i]:-}"
+    if [[ ${names[i]:-} == "#" ]]; then
+      printf '\e[1m%s\e[0m\n' "$value"
+      continue
+    fi
+    (( ${#value} > room )) && value="${value:0:room - 1}…"
+    printf '\e[1;34m%-*s\e[0m%s\n' "$namewidth" "${names[i]:-}" "$value"
+  done
+  echo
+}
+
+part System; system
+part Machine; computer; processor; heat
+compgen -G "/sys/class/power_supply/BAT*" >/dev/null && { part Power; battery; }
+part "Memory and storage"; memory; storage
+part "Graphics and display"; graphics; displays
+part Connections; connections
+part Devices; devicesrows
+
+# Whether the theme's background is a light one, which neon doesn't read on.
+lighttheme() {
+  local hex
+  hex="$(sed -n 's/^background *= *"#\([0-9a-fA-F]\{6\}\)".*/\1/p' \
+    "$state/current/theme/colors.toml" 2>/dev/null)"
+  [[ -n $hex ]] || return 1
+  (( 0x${hex:0:2} * 3 + 0x${hex:2:2} * 6 + 0x${hex:4:2} > 1280 ))
+}
+
+if [[ ${1:-} == --wait && -t 0 && -t 1 && -x $root/info/sxn-info ]]; then
+  args=()
+  lighttheme && args+=(--light)
+  for i in "${!names[@]}"; do args+=("${names[i]}" "${values[i]}"); done
+  exec "$root/info/sxn-info" "${args[@]}"
+fi
+
+if [[ -z ${1:-} || ! -t 1 ]]; then
+  draw
+  exit 0
+fi
+
+trap 'printf "\e[?25h"' EXIT
+show() { printf '\e[?25l\e[H\e[2J\e[3J'; draw; printf '  \e[2mAny key closes this\e[0m'; }
+trap show WINCH
+show
+# The key is read by a child: bash runs a trap at once while it waits for one,
+# but not in the middle of its own read.
+(trap - EXIT WINCH; read -rsn1) </dev/tty &
+while kill -0 $! 2>/dev/null; do wait $!; done

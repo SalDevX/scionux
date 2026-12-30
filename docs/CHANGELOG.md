@@ -4,6 +4,11 @@ Decisions and milestones, newest first, with the reason when it isn't obvious. A
 
 ## 2026-12-30
 
+- **System Info in the system menu** (the user: "something like our own neofetch with our own distro logo", then "the cyber punk version of it" and "all the hardware info u can gather"). A card for each part under the logo, whose colours shift with a short glitch every 7 s, the text deciphered as it opens and again every 9 s: `session/sxn-info` gathers the rows and `info/sxn-info` (C, nothing but libm) draws them in a terminal, sending only the characters that changed. `sxn-info` alone prints them once, the mark in block characters beside them (`brand/mark.txt`, from `tools/logo --text`). Memory modules come from udev, so nothing needs root.
+  - Five layouts were tried and the logo turning; the user picked the cards, "but no logo spinning only animation color and glitch", and only that is kept.
+  - User and host names, serial numbers, addresses and the network's name are left out, so a picture of it can be shared.
+  - Checked on hidden X screens, dark and light, wide, narrow and short. Not tried: the real desktop, dwl.
+
 - **A frosted dock, and icon colours from the wallpaper** (the user: "we need to implement glass morfic dock stile too. And some more feature like color picker from the wall paper for the icons"). Dock Settings has a fourth style, Frosted: what is behind the dock blurred, with a sheen and a lit rim. New sliders: opacity (Glass and Frosted) and blur (Frosted). Silhouettes and theme icons can take a colour from the wallpaper, a swatch or any point of its picture, made lighter or darker where it couldn't be read.
   - Checked on hidden X screens at 1 and 1.5 and in a headless dwl at 1: three themes, one light, four wallpapers, the three edges, a wallpaper changed under it, the panel's clicks, drags and keys. Glass, Solid and Minimal are pixel for pixel as before. Not tried: the real desktop, dwl at 1.5.
 

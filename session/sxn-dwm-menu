@@ -1,7 +1,7 @@
 #!/bin/bash
-# The system menu: Apps, Appearance, Trigger, Setup, Learn
-# and System, a level at a time in sxn-menu. Enter opens a submenu or runs
-# the row; Backspace, Left or a right click goes back up; Escape closes it.
+# The system menu: Apps, Appearance, Trigger, Setup, Learn,
+# System Info and System, a level at a time in sxn-menu. Enter opens a
+# submenu or runs the row; Backspace, Left or a right click goes back up; Escape closes it.
 # The bar's menu button opens it; Super + Escape opens it at System.
 #   sxn-dwm-menu [id]   open at a submenu, such as system or trigger.capture
 
@@ -19,6 +19,7 @@ setup|\U0000e615|Setup||
 install|\U000f0249|Install||
 remove|\U000f0b4c|Remove||compgen -G "${XDG_DATA_HOME:-$HOME/.local/share}/applications/sxn-webapp-*.desktop"
 learn|\U000f09d1|Learn||
+info|\U000f02fd|System Info|sxn-ui term "" sxn-info --wait|
 system|\U0000f011|System||
 
 trigger.capture|\U0000f030|Capture||
