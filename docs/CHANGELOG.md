@@ -16,6 +16,9 @@ Decisions and milestones, newest first, with the reason when it isn't obvious. A
   - In dwm picom now always runs on the session's copy of its settings, which leaves the dock out of picom's rounding: a square or attached dock lost its corners to it. The user's own `picom.conf` is untouched.
   - Checked on hidden X screens at 1 and 1.5 and in a headless dwl at 1: eight combinations on the three edges, the panel by pointer and keys, the hidden dock coming out. Not tried: the real desktop.
 
+- **Moving the pointer over the dock's icons no longer takes a whole core** (the user saw 30 to 90%). Every pointer event drew the whole dock again at once, and an app whose icon isn't found was looked for through the icon theme in every frame, 10 ms each. Now it draws once a frame (`framems`), only the icons changing size (`drawslots()`, `drawpart()`), and remembers a missing icon until a window or the app list changes (`retryicons()`). Constant hovering: 72% of a core to 12% with every icon found, 100% to 15% with some missing (at 1.5, icons of 44, on a hidden screen).
+  - Checked: drawn in part and drawn whole are the same pixels in nine looks, on three edges, at 1 and 1.5; hiding, dragging, an icon that comes late; a headless dwl.
+
 ## 2026-12-24
 
 - **The other text at shutdown** (the user: "still getting tty text"): logind's announcement, "Broadcast message from ... The system will power off now!", written on tty2, the desktop's own console. When SDDM stalls (it begins a new login screen as it is told to stop, then waits 5 s for it) the console is bare meanwhile. Our menus ask with `--no-wall`; SDDM's unit turns logind's announcements off as it starts, for Xfce, which asks logind itself (`systemctl poweroff` turns them on again), clears tty1 and tty2 as it stops, and has 2 s to stop.

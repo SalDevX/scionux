@@ -13,6 +13,7 @@ static const int shelfinset     = 2;    /* clear round the shelf, for its edge *
 static const int iconmagnify    = 15;   /* an icon under the pointer grows by this many percent, 0 to 40 */
 static const int shelfopacity   = 35;   /* Glass's and Frosted's: percent of the theme's background, until the panel sets another */
 static const int blurdefault    = 12;   /* Frosted's amount, 1 to 20, until the panel sets another */
+static const int framems        = 16;   /* ms between drawings while something in the dock moves */
 static const int liveframe      = 40;   /* ms between looks at what is behind it, while that changes */
 static const int slowframe      = 250;  /* and when only the moving frame or the rain does */
 static const int compwait       = 1500; /* ms without a compositor before the dock draws for none */

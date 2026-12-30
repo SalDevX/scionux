@@ -220,8 +220,11 @@ static double tuck, tuckfrom, tuckto, tuckstart, tuckdur;
 static double hidedeadline, lasttick, lastring;
 static int ringing; /* an app on the dock is playing: its ring turns */
 static int needring; /* only the rings moved: drawrings(), not draw() */
+static double part[4];             /* the part being drawn, in units; no width: all of it */
 static cairo_surface_t *dockimg; /* the dock as draw() last drew it, rings aside */
 static cairo_surface_t *docksurf; /* the dock's window, kept: making one asks the server */
+static int needslots;                       /* icons changed size and nothing else did: those in stale[] */
+static char stale[MAXITEMS + FIXED];
 static int needrebuild, needupdate, needdraw, needrescan, needconfig;
 
 static struct { pid_t pid; int fd; char *key; char buf[512]; size_t len; } menu = { .fd = -1 };
@@ -853,7 +856,7 @@ geticon(Item *it)
 
 	for (ic = icons; ic; ic = ic->next)
 		if (!strcmp(ic->key, it->key))
-			return ic;
+			return ic->surface ? ic : NULL;
 	/* silhouettes come from the theme's small set; colour from the set
 	 * for the size drawn (Gruvbox's 48px set is in colour) */
 	int lookup = iconstyle != IconsMono ? (iconpx() > 48 ? iconpx() : 48) : iconlookup;
@@ -866,10 +869,12 @@ geticon(Item *it)
 		themed = !!(s = dv_icon(it->wins[0]->class, lookup, iconpx()));
 	if (!s && it->entry)
 		themed = !!(s = dv_icon("application-x-executable", lookup, iconpx()));
-	if (!s)
-		return NULL; /* tried again next time: a window may set its icon late */
 	ic = ecalloc(1, sizeof *ic);
 	ic->key = xstrdup(it->key);
+	ic->next = icons;
+	icons = ic;
+	if (!s)
+		return NULL; /* kept too: looking through the icon theme takes 10 ms, too long for each frame */
 	ic->surface = s;
 	ic->mono = iconstyle == IconsMono && tinticons && themed && dv_iconmono(s);
 	if (iconstyle == IconsTheme) {
@@ -879,8 +884,6 @@ geticon(Item *it)
 			memcpy(t.accent, ink, sizeof t.accent);
 		dv_icontheme(s, &t);
 	}
-	ic->next = icons;
-	icons = ic;
 	return ic;
 }
 
@@ -896,11 +899,30 @@ forgeticons(void)
 	icongen++;
 	for (ic = icons; ic; ic = next) {
 		next = ic->next;
-		cairo_surface_destroy(ic->surface);
+		if (ic->surface)
+			cairo_surface_destroy(ic->surface);
 		free(ic->key);
 		free(ic);
 	}
 	icons = NULL;
+}
+
+/* The icons that weren't found are looked for again: a window may set its own
+ * late, and a new one may have what the last hadn't. */
+static void
+retryicons(void)
+{
+	Icon **at = &icons, *ic;
+
+	while ((ic = *at)) {
+		if (ic->surface) {
+			at = &ic->next;
+			continue;
+		}
+		*at = ic->next;
+		free(ic->key);
+		free(ic);
+	}
 }
 
 /* dwm's title bars show each window's icon as the dock does: the dock puts
@@ -2527,9 +2549,17 @@ drawshelf(cairo_t *cr)
 	cairo_stroke(cr);
 }
 
+/* How far the largest icon under the pointer reaches past its place, each way. */
+static double
+grown(void)
+{
+	return iconsize * (hoverscale() - 1) / 2 + 1;
+}
+
+/* Those that reach between from and to along the strip. */
 /* The icons, over whatever is there. */
 static void
-drawicons(cairo_t *cr)
+drawicons(cairo_t *cr, double from, double to)
 {
 	int i, x;
 	double s, alpha, t = now();
@@ -2541,7 +2571,7 @@ drawicons(cairo_t *cr)
 		/* the dragged app goes over the others, so it is drawn last */
 		if ((i >= FIXED && i - FIXED == dragslot && dragkey) != pass)
 			continue;
-		if ((x = slotx(i)) < 0)
+		if ((x = slotx(i)) < 0 || x - grown() >= to || x + iconsize + grown() <= from)
 			continue;
 		s = hoverscales[i];
 		cairo_save(cr);
@@ -2574,6 +2604,79 @@ drawicons(cairo_t *cr)
 	}
 }
 
+/* The part of the dock between from and to along the strip drawn again in
+ * place, and sent: its edges are whole pixels, so what's round it stays. */
+static void
+drawpart(double from, double to)
+{
+	double k, ky, x, y, w, h, x2, y2;
+	cairo_t *cr, *own;
+
+	cairo_surface_get_device_scale(dockimg, &k, &ky);
+	physrect(from, 0, to - from, dockh(), &x, &y, &w, &h);
+	x2 = ceil((x + w) * k) / k, y2 = ceil((y + h) * k) / k;
+	x = fmax(0, floor(x * k) / k), y = fmax(0, floor(y * k) / k);
+	part[0] = x, part[1] = y, part[2] = x2 - x, part[3] = y2 - y;
+
+	cr = cairo_create(dockimg);
+	cairo_rectangle(cr, part[0], part[1], part[2], part[3]);
+	cairo_clip(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+	cairo_set_source_rgba(cr, composited ? 0 : theme.bg[0], composited ? 0 : theme.bg[1],
+		composited ? 0 : theme.bg[2], !composited);
+	cairo_paint(cr);
+	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+	drawshelf(cr);
+	if (behind) {
+		own = cairo_create(iconlayer);
+		cairo_rectangle(own, part[0], part[1], part[2], part[3]);
+		cairo_clip(own);
+		cairo_set_operator(own, CAIRO_OPERATOR_CLEAR);
+		cairo_paint(own);
+		cairo_set_operator(own, CAIRO_OPERATOR_OVER);
+		drawicons(own, from, to);
+		cairo_destroy(own);
+		cairo_set_source_surface(cr, iconlayer, 0, 0);
+		cairo_paint(cr);
+	} else {
+		drawicons(cr, from, to);
+	}
+	cairo_destroy(cr);
+	if (!wl)
+		present(0);
+	part[2] = 0;
+}
+
+/* The icons that changed size, neighbours together; 0 when it takes all of the dock. */
+static int
+drawslots(double k)
+{
+	double from = 0, to = -1, a, b;
+	int i, x;
+
+	if (!dockmapped || needdraw || needshelf || !dockimg || (behind && !iconlayer)
+	|| cairo_image_surface_get_width(dockimg) != dv_pixels(imgw(), k)
+	|| cairo_image_surface_get_height(dockimg) != dv_pixels(imgh(), k))
+		return 0;
+	for (i = 0; i < nslots(); i++) {
+		if (!stale[i] || (x = slotx(i)) < 0)
+			continue;
+		a = x - grown(), b = x + iconsize + grown();
+		if (to >= from && a > to) {
+			drawpart(from, to);
+			to = from - 1;
+		}
+		if (to < from)
+			from = a;
+		to = b;
+	}
+	if (to >= from)
+		drawpart(from, to);
+	if (wl)
+		wpresent();
+	return 1;
+}
+
 static void
 draw(void)
 {
@@ -2581,6 +2684,13 @@ draw(void)
 	cairo_surface_t *img;
 	cairo_t *cr;
 
+	if (drawslots(k)) {
+		memset(stale, 0, sizeof stale);
+		needslots = 0;
+		return;
+	}
+	if (needslots)
+		needdraw = 1;
 	syncwall();
 	decideink();
 	if (!wl)
@@ -2605,20 +2715,21 @@ draw(void)
 
 			iconlayer = dv_scaledimage(CAIRO_FORMAT_ARGB32, imgw(), imgh(), k);
 			own = cairo_create(iconlayer);
-			drawicons(own);
+			drawicons(own, -1e9, 1e9);
 			cairo_destroy(own);
 		}
 		cairo_set_source_surface(cr, iconlayer, 0, 0);
 		cairo_paint(cr);
 	} else {
-		drawicons(cr);
+		drawicons(cr, -1e9, 1e9);
 	}
 	cairo_destroy(cr);
 	if (dockimg)
 		cairo_surface_destroy(dockimg);
 	dockimg = img;
 	present(0);
-	needdraw = needshelf = 0;
+	needdraw = needshelf = needslots = 0;
+	memset(stale, 0, sizeof stale);
 }
 
 /* Puts the dock on screen with the playing apps' rings over it: all of it,
@@ -2632,7 +2743,8 @@ present(int only)
 	cairo_surface_t *win, *sq;
 	cairo_t *cr, *sc;
 
-	needring = 0;
+	if (!part[2])
+		needring = 0;
 	if (wl) {
 		wpresent();
 		return;
@@ -2645,6 +2757,10 @@ present(int only)
 		dv_xresize(docksurf, w, h);
 	win = docksurf;
 	cr = cairo_create(win);
+	if (part[2]) {
+		cairo_rectangle(cr, part[0], part[1], part[2], part[3]);
+		cairo_clip(cr);
+	}
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
 	if (!only) {
 		cairo_set_source_surface(cr, dockimg, 0, 0);
@@ -4097,6 +4213,9 @@ handle(XEvent *ev)
 			} else if (ev->xproperty.atom == atom[NetWMIcon] && !clients[i].entry) {
 				forgeticons();
 				needdraw = 1;
+			} else if (ev->xproperty.atom == atom[NetWMIcon]) {
+				retryicons(); /* its app's icon may have been missing */
+				needdraw = 1;
 			}
 		}
 		break;
@@ -4146,7 +4265,9 @@ tick(void)
 			hoverscales[i] += (target - hoverscales[i]) * k;
 			if (fabs(hoverscales[i] - target) < 0.002)
 				hoverscales[i] = target;
-			needdraw = moving = 1;
+			if (dragkey || griddrag)
+				needdraw = 1;
+			stale[i] = needslots = moving = 1;
 		}
 	}
 	for (i = nslots(); i < MAXITEMS + FIXED; i++)
@@ -4519,8 +4640,9 @@ winput(const DvWinput *e, void *data)
 static double
 frame(void)
 {
-	int i, moving;
-	double wake, look;
+	static double lastdraw = -1e9;
+	int i, moving, drew = 0;
+	double wake, look, wait = 0;
 
 	if (needrescan) {
 		/* the app grid stays on the app in focus, if it's still there */
@@ -4542,6 +4664,7 @@ frame(void)
 		needrebuild = 1;
 	}
 	if (needrebuild) {
+		retryicons();
 		rebuild();
 		needrebuild = 0;
 	}
@@ -4553,9 +4676,17 @@ frame(void)
 	if (needupdate)
 		update();
 	look = lookbehind();
-	if (needdraw || needshelf)
-		draw();
-	else if (needring)
+	/* one drawing a frame, however many times the pointer moves in it */
+	if (needdraw || needshelf || needslots) {
+		if (dockmapped)
+			wait = lastdraw + framems - now();
+		if (wait <= 0) {
+			lastdraw = now();
+			draw();
+			drew = 1;
+		}
+	}
+	if (needring && !needdraw && !needshelf)
 		present(1);
 	if (wl && needpresent)
 		wpresent();
@@ -4564,9 +4695,11 @@ frame(void)
 
 	wake = -1;
 	if (moving || tuckdur)
-		wake = 16;
+		wake = drew ? fmax(1, lastdraw + framems - now()) : framems;
 	else if (ringing)
 		wake = fmax(1, ringframe - (now() - lastring));
+	if (wait > 0)
+		wake = wake < 0 ? wait : fmin(wake, wait);
 	if (hidedeadline) {
 		double left = fmax(0, hidedeadline - now());
 		wake = wake < 0 ? left : fmin(wake, left);
@@ -4763,6 +4896,7 @@ main(int argc, char *argv[])
 		if (wake < 0) {
 			lasttick = 0;
 		} else {
+			wake = ceil(wake); /* rounded down it would wake early, and again */
 			tv.tv_sec = (long)wake / 1000;
 			tv.tv_usec = ((long)wake % 1000) * 1000;
 		}
