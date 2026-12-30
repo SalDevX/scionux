@@ -19,6 +19,11 @@ Decisions and milestones, newest first, with the reason when it isn't obvious. A
 - **Moving the pointer over the dock's icons no longer takes a whole core** (the user saw 30 to 90%). Every pointer event drew the whole dock again at once, and an app whose icon isn't found was looked for through the icon theme in every frame, 10 ms each. Now it draws once a frame (`framems`), only the icons changing size (`drawslots()`, `drawpart()`), and remembers a missing icon until a window or the app list changes (`retryicons()`). Constant hovering: 72% of a core to 12% with every icon found, 100% to 15% with some missing (at 1.5, icons of 44, on a hidden screen).
   - Checked: drawn in part and drawn whole are the same pixels in nine looks, on three edges, at 1 and 1.5; hiding, dragging, an icon that comes late; a headless dwl.
 
+## 2026-12-26
+
+- **Super + K explains the shortcut chosen** (the user: "for the keybinding app we need to add a section for the selected feature explanation"). A section under the list says in a sentence or two what it does and what one wouldn't guess: that the same key stops a recording, that a shortcut works in the scrolling layout alone. It follows the arrows and the pointer. The texts are `ABOUT` in `tools/hotkeys-pdf`, which reports an action without one, and where dwm and dwl differ each has its own.
+  - Checked on hidden X screens at 1 and 1.5 and in a headless dwl at 1: keys, search, a set opened, the pointer, clicks on the section and on a row, a pick printed, a light theme, 180% text. On a 1280x1024 screen at 180% the longest texts are cut. Not tried: the real desktop.
+
 ## 2026-12-24
 
 - **The other text at shutdown** (the user: "still getting tty text"): logind's announcement, "Broadcast message from ... The system will power off now!", written on tty2, the desktop's own console. When SDDM stalls (it begins a new login screen as it is told to stop, then waits 5 s for it) the console is bare meanwhile. Our menus ask with `--no-wall`; SDDM's unit turns logind's announcements off as it starts, for Xfce, which asks logind itself (`systemctl poweroff` turns them on again), clears tty1 and tty2 as it stops, and has 2 s to stop.

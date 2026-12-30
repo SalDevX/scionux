@@ -41,7 +41,7 @@ runs every entry that matches a key, so a duplicate does both things at once.
   with Shift it moves the window and follows.
 - `tools/hotkeys-pdf` redraws `docs/hotkeys.pdf`, the printable map of every key,
   and writes `docs/hotkeys.tsv`, the list Super + K shows by category (`tools/hotkeys-pdf
-  dwl` for dwl's; a new action needs a line in its `CATEGORIES`, or it says so); run it after changing keys, and update `docs/guide.md`'s tables if the change
+  dwl` for dwl's; a new action needs a line in its `CATEGORIES` and a sentence or two in its `ABOUT`, or it says so); run it after changing keys, and update `docs/guide.md`'s tables if the change
   is one they list.
 
 Programs that hold the keyboard while open (the app grid, menus, panels, the

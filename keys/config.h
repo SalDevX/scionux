@@ -25,6 +25,7 @@ static const int catsize    = 19;
 static const int headsize   = 19;
 static const int capsize    = 18;    /* on the keycaps */
 static const int hintsize   = 16;
+static const int aboutsize  = 19;    /* what the shortcut chosen does, under the list */
 
 static const int cath       = 50;
 static const int headh      = 54;
@@ -33,6 +34,8 @@ static const int caph       = 38;
 static const int capminw    = 40;
 static const int cappad     = 11;
 static const int capgap     = 6;
+static const int aboutpad   = 14;    /* above and below what's said there */
+static const double aboutmost = 0.5;  /* of the height between header and footer; longer texts are cut */
 static const int labelgap   = 28;    /* at least this between a label and its keys, or they go under it */
 
 /* Contrast against what they're on (WCAG's ratio): text of any size, and

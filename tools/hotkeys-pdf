@@ -426,6 +426,172 @@ CATEGORIES = (
 )
 CATEGORYORDER = ("Apps and tools", "Windows", "Workspaces", "Layout", "Capture", "Copy and paste", "Sound and screen",
                  "Notifications", "System and look")
+# What Super + K says of the shortcut chosen, under the list: by the words in the
+# list (a numbered set by its own, "Workspace 1 – 9"), a text for both sessions
+# or one for each. Two or three short sentences: what it does, then what one
+# wouldn't guess. One that's missing is reported.
+ABOUT = {
+    # Apps and tools
+    "App launcher": "Type the name of a program or a command, and Enter runs it.",
+    "App grid": "Every app you have as an icon, over the whole screen. Type to narrow them; the same key closes it.",
+    "Terminal": "Opens a new terminal window.",
+    "Browser": "Opens the web browser.",
+    "Browser, private": "Opens a private browser window: no history or cookies are kept once it's closed.",
+    "Files": "Opens the file manager.",
+    "Editor": "Opens the text editor (Neovim) in a terminal.",
+    "Calculator": "Opens a calculator in a terminal. It takes units and currencies too, such as \"5 miles to km\".",
+    "AI agent": "Opens your coding agent in a new terminal. It works in a sandbox: its own folder, with the rest of your home "
+                "out of sight.",
+    "Console": "Drops a terminal down over whatever you're doing, on any workspace, and puts it away again. It holds your "
+               "coding agent until you send another window there.",
+    "Send to console": "Makes the window you're in the console, which Super + ` drops down and puts away. On the console "
+                       "itself, it takes it out again.",
+    "Ask local AI": "Asks a question of the AI model you run yourself. Text you have selected goes along with it, and the "
+                    "answer is copied as well.",
+    "Dictate": "Press it and speak, then press it again: what you said is typed into the window you're in.",
+    "World clock": "The time in the cities you choose, with their weather and day or night. Space shows the globe large.",
+    "Reminder": "Asks for how many minutes and what to say, then shows it over everything when it's time. Reminders don't "
+                "outlast logging out.",
+    "Convert a file": "Turns a picture or video into another kind or size, a GIF say. The new file is saved beside the old "
+                      "one and copied.",
+    # Windows
+    "Mission Control": "Shows every window and workspace at once. Pick a window to go to it, or drag it to another "
+                       "workspace.",
+    "Close window": "Closes the window you're in. The app may ask about unsaved work first.",
+    "Float or tile window": "Lifts the window out of the layout, to move and resize freely with Super and a drag. Again "
+                            "puts it back in line.",
+    "Title bars on/off (floating windows)": "Hides or shows the bar above floating windows, with its minimize, maximize, "
+                                            "tile and close buttons. The choice is kept.",
+    "Pop out window": "Keeps the window large, above the others and on every workspace: a video to watch while you work. "
+                      "Again puts it back where it was.",
+    "Full screen": "The window fills the whole screen, over the bar too. Again brings it back.",
+    "Swap with main window": "The window takes the main, largest place in the layout. If it's there already, the next one "
+                             "does.",
+    "Previous window": "Goes to the window before this one. In the scrolling layout, Left goes to the column on the left "
+                       "and Up to the window above.",
+    "Next window": "Goes to the window after this one. In the scrolling layout, Right goes to the column on the right and "
+                   "Down to the window below.",
+    "Move window left": "The window trades places with the one on its left. In the scrolling layout, its whole column "
+                        "moves.",
+    "Move window right": "The window trades places with the one on its right. In the scrolling layout, its whole column "
+                         "moves.",
+    "Move window up": "The window trades places with the one above it.",
+    "Move window down": "The window trades places with the one below it.",
+    "Go to the next monitor": "Moves to the next monitor, when more than one is connected. The windows stay where they are.",
+    "Go to the previous monitor": "Moves to the previous monitor, when more than one is connected. The windows stay where "
+                                  "they are.",
+    "Window to previous monitor": "Sends the window you're in to the previous monitor, when more than one is connected.",
+    "Window to next monitor": "Sends the window you're in to the next monitor, when more than one is connected.",
+    # Workspaces
+    "Next workspace": "Goes to the workspace after this one, and from the last round to the first.",
+    "Previous workspace": "Goes to the workspace before this one, and from the first round to the last.",
+    "Back to the last workspace": "Returns to the workspace you were on before this one. Again goes back, so it switches "
+                                  "between the two.",
+    "Show all workspaces": "Brings the windows of every workspace together on one screen. Super + Ctrl + Tab goes back.",
+    "Window on all workspaces": "Keeps the window in view on whichever workspace you go to. Super + Shift and a number "
+                                "puts it on that one alone.",
+    "Workspace 1 – 9": "Goes to the workspace with that number. Each holds windows of its own, so work can be kept apart.",
+    "Move window to workspace 1 – 9 and follow": "Moves the window you're in to that workspace and takes you there with it.",
+    "Send window to workspace 1 – 9": "Moves the window you're in to that workspace, while you stay on this one.",
+    "Show workspace 1 – 9 too": "Shows that workspace's windows together with those in view. Again hides them.",
+    "Window also on workspace 1 – 9": "Puts the window on that workspace as well as this one. Again takes it off.",
+    # Layout
+    "First column (scrolling)": "Goes to the column at the left end of the strip. It works in the scrolling layout alone, "
+                                "which Super + L steps to.",
+    "Last column (scrolling)": "Goes to the column at the right end of the strip. It works in the scrolling layout alone, "
+                               "which Super + L steps to.",
+    "Into or out of column, left (scrolling)": "A window alone joins the column on its left, under the others there. One "
+                                               "sharing a column leaves it for a column of its own on the left.",
+    "Into or out of column, right (scrolling)": "A window alone joins the column on its right, under the others there. One "
+                                                "sharing a column leaves it for a column of its own on the right.",
+    "Column width (scrolling)": "Steps the column wider: a third of the screen, a half, two thirds, and round again.",
+    "Column width back (scrolling)": "Steps the column narrower: two thirds of the screen, a half, a third, and round "
+                                     "again.",
+    "Column fills the screen (scrolling)": "Makes the column as wide as the screen. Again gives it back the width it had.",
+    "Main area or column narrower": "Takes 5% of the screen's width from the main window, or from the column in the "
+                                    "scrolling layout. With Alt as well, 1%.",
+    "Main area or column wider": "Gives 5% more of the screen's width to the main window, or to the column in the "
+                                 "scrolling layout. With Alt as well, 1%.",
+    "Main area or column narrower, a bit": "Takes 1% of the screen's width from the main window, or from the column in the "
+                                           "scrolling layout.",
+    "Main area or column wider, a bit": "Gives 1% more of the screen's width to the main window, or to the column in the "
+                                        "scrolling layout.",
+    "Fewer main windows (tile layout)": "One window fewer shares the large main area; it joins the stack at the side.",
+    "More main windows (tile layout)": "One window more from the stack at the side shares the large main area.",
+    "Next layout": {
+        "dwm": "Arranges this workspace's windows another way: dwindle, tile, one at a time, zones, scrolling, then "
+               "floating. Each workspace keeps its own.",
+        "dwl": "Arranges the windows another way: dwindle, tile, one at a time, scrolling, then floating. Each monitor "
+               "keeps its own."},
+    "Previous layout": {
+        "dwm": "Steps back through the ways to arrange this workspace's windows. Each workspace keeps its own.",
+        "dwl": "Steps back through the ways to arrange the windows. Each monitor keeps its own."},
+    "Gaps on/off": "Removes the space around and between the tiled windows, or puts it back.",
+    # Capture
+    "Capture menu": "Everything that takes from the screen, in one menu: screenshots of a region, a long page or the whole "
+                    "screen, recording, colours and text.",
+    "Screenshot": "Draw a box to take a picture of it, or press S to scroll and take a page longer than the screen. It's "
+                  "saved in Pictures and copied.",
+    "Record the screen, asking about sound": "Choose the sound, then draw a box: it records to your Videos folder. The same "
+                                             "key stops it, and a red dot by the clock says it's going.",
+    "Record the screen without sound": "Draw a box and it records to your Videos folder, silently. The same key stops it, "
+                                       "and a red dot by the clock says it's going.",
+    "Colour picker": "Point at anything on the screen and click to copy its colour, as a code such as #33ccff.",
+    "Copy text (OCR)": "Draw a box round words you can't select, in a picture or a video say. They are read on this "
+                       "machine and copied.",
+    # Copy and paste
+    "Copy": "Copies what's selected. It works the same in every app, terminals too.",
+    "Paste": "Pastes what was copied last. It works the same in every app, terminals too.",
+    "Cut": "Takes out what's selected and copies it, to paste elsewhere.",
+    "Select all": "Selects everything in the app or the field you're in.",
+    "Clipboard history": "Lists what you copied before. The one you pick is copied again, ready to paste.",
+    "Emoji": "Find an emoji by name; the one you pick is pasted into the window you're in.",
+    # Sound and screen
+    "Display panel": "Brightness, scale, text size, the night light, and how other displays are arranged.",
+    "Volume up": "Raises the volume by 5%, and unmutes it. With Alt as well, by 1%.",
+    "Volume down": "Lowers the volume by 5%, and unmutes it. With Alt as well, by 1%.",
+    "Volume up a bit": "Raises the volume by 1%, for a finer setting.",
+    "Volume down a bit": "Lowers the volume by 1%, for a finer setting.",
+    "Mute": "Silences the sound. Again brings it back as loud as it was.",
+    "Mic mute": "Turns the microphone off for every app, or on again.",
+    "Screen brighter": "Makes the screen 5% brighter. With Alt as well, 1%; with Shift, as bright as it goes.",
+    "Screen dimmer": "Makes the screen 5% dimmer. With Alt as well, 1%; with Shift, as dim as it goes.",
+    "Screen brightest": "Sets the screen as bright as it goes.",
+    "Screen dimmest": "Sets the screen as dim as it goes while still being lit.",
+    "Screen brighter a bit": "Makes the screen 1% brighter, for a finer setting.",
+    "Screen dimmer a bit": "Makes the screen 1% dimmer, for a finer setting.",
+    "Keyboard light up": "Makes the light under the keys 10% brighter.",
+    "Keyboard light down": "Makes the light under the keys 10% dimmer.",
+    "Play / pause": "Pauses the music or video that's playing, or goes on with it, whichever window you're in.",
+    "Next track": "Skips to the next track in the app that's playing.",
+    "Previous track": "Goes back a track in the app that's playing.",
+    "Eject": "Opens the disc drive, if one is connected.",
+    # Notifications
+    "Act on notification": "Does what a click on the newest notification would: its action, or bringing up its app.",
+    "Dismiss notification": "Closes the newest notification.",
+    "Dismiss all notifications": "Closes every notification on the screen.",
+    "Notification history": "Brings back the last few notifications that closed, for those you missed.",
+    "Notifications by keyboard": "Selects the newest notification: the arrows move, Enter opens, Delete dismisses, a number "
+                                 "presses its button and Esc leaves.",
+    "Silence notifications": "Holds back all but critical notifications until you turn them on again. Those held back wait "
+                             "in the history.",
+    # System and look
+    "System menu": "Lock the screen, suspend, log out, restart or shut down.",
+    "Toggle menu": "Turns things on and off: the night light, locking when idle, notifications and the look. It opens the "
+                   "theme settings too.",
+    "Power panel": "The battery's charge, its last day and its health, and the power mode.",
+    "Key map (PDF)": "Opens these shortcuts drawn on a keyboard, a page for each modifier key, to read or print.",
+    "Find a shortcut": "Opens this list. The same key closes it.",
+    "Idle lock on/off": "The screen locks after five minutes without use. Turn that off to keep it awake, and on again "
+                        "after.",
+    "Wallpaper": "Choose a wallpaper from pictures of them all. It's kept for the next login.",
+    "Theme": "Choose the colours of the whole desktop: windows, bar, menus and terminals.",
+    "Bar on/off": "Hides the bar at the top, giving the windows its space, or shows it again.",
+    "Quit " + SESSION: "The keys end the session at once and close every window, without asking. Run from this list, it "
+                       "opens the system menu instead.",
+    "Text console 1 – 12": "Switches to a text-only login, with the desktop left running. To come back, press Ctrl + Alt "
+                           "and the desktop's own F key, usually F2.",
+}
 NUMBERED = (  # the workspace keys, which come after the rest
     (r"Workspace (\d)", r"Workspace \1"), (r"Move to (\d)", r"Move window to workspace \1 and follow"),
     (r"Send to (\d)", r"Send window to workspace \1"), (r"Show (\d) too", r"Show workspace \1 too"),
@@ -445,9 +611,11 @@ MODNAME = {SUPER: "Super", SHIFT: "Shift", CTRL: "Ctrl", ALT: "Alt"}
 
 def writelist(bindings, path):
     """A line a binding: what it does, its keys, "<modifier mask> <keysym>",
-    its category, and for one of a numbered set (a workspace's keys) the set's
-    name and keys, which the list shows as one until it's opened."""
+    its category, what's said of it (ABOUT), and for one of a numbered set (a
+    workspace's keys) the set's name and keys, which the list shows as one until
+    it's opened."""
     lines = {name: [] for name in CATEGORYORDER}
+    unsaid = set()
     for mods, key, label in bindings:
         if SESSION == "dwm" and re.fullmatch(r"Console \d+", label):
             continue  # the X server's own, not dwm's to run
@@ -469,12 +637,19 @@ def writelist(bindings, path):
         if not category:
             category = CATEGORYORDER[-1]
             print(f"no category: {words} (CATEGORIES)", file=sys.stderr)
-        line = [words, " + ".join(held + [name]), request, category]
+        fkeys = key.startswith("F")
+        group = re.sub(r"\d+", "1 – 12" if fkeys else "1 – 9", words) if number else ""
+        about = ABOUT.get(group or words, "")
+        if isinstance(about, dict):
+            about = about[SESSION]
+        if not about:
+            unsaid.add(group or words)
+        line = [words, " + ".join(held + [name]), request, category, about]
         if number:
-            fkeys = key.startswith("F")
-            line += [re.sub(r"\d+", "1 – 12" if fkeys else "1 – 9", words),
-                     " + ".join(held + ["F1 – F12" if fkeys else "1 – 9"])]
-        lines[category].append((bool(number), line[4] if number else "", int(number or 0), "\t".join(line) + "\n"))
+            line += [group, " + ".join(held + ["F1 – F12" if fkeys else "1 – 9"])]
+        lines[category].append((bool(number), group, int(number or 0), "\t".join(line) + "\n"))
+    for words in sorted(unsaid):
+        print(f"no explanation: {words} (ABOUT)", file=sys.stderr)
     with open(path, "w") as f:
         for name in CATEGORYORDER:
             f.writelines(line for *_, line in sorted(lines[name], key=lambda x: x[:3]))

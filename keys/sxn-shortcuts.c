@@ -3,16 +3,17 @@
  * to find and run (Super + K, session/sxn-keys search).
  *
  *   sxn-shortcuts <list>    a list tools/hotkeys-pdf writes: a line a shortcut,
- *                           "<what it does>\t<keys>\t<request>\t<category>",
- *                           then for one of a numbered set the set's name and
- *                           keys. Prints the request of the one picked; exit 1
- *                           when cancelled
+ *                           "<name>\t<keys>\t<request>\t<category>\t<what it
+ *                           does>", then for one of a numbered set the set's
+ *                           name and keys. Prints the request of the one
+ *                           picked; exit 1 when cancelled
  *
  * The categories are down the left, the shortcuts under their headings on the
  * right, each with its keys drawn as keycaps. Up and Down choose, Left, Right
  * and Tab change category, typing narrows all of them, Enter runs, Escape
  * clears what's typed and then closes. Shortcuts that do the same share a row,
- * and a numbered set (workspaces 1 to 9) is one row that Enter opens.
+ * and a numbered set (workspaces 1 to 9) is one row that Enter opens. Under
+ * them is what the one chosen does, in a sentence or two.
  *
  * Ctrl and + or - (or the buttons at the top) make everything larger or
  * smaller, kept in ~/.local/state/scionux/shortcuts-size (a percentage).
@@ -51,12 +52,13 @@ typedef struct {
 	char *label, *flabel;           /* and case-folded */
 	char *keys[MAXCOMBOS];          /* "Super + K", each way to do it */
 	char *req;                      /* the first one's request */
+	char *about;                    /* what it does, "" when the list doesn't say */
 	GString *words;                 /* what else finds it: its keys and category */
 	int ncombos, cat, set, score;   /* set: the numbered set it's in, or -1 */
 } Row;
 
 typedef struct {
-	char *label, *keys;
+	char *label, *keys, *about;
 	int cat, open;
 } Set;
 
@@ -92,6 +94,8 @@ static double xk = 1;
 static int mw, mh;                      /* the monitor or output, in units */
 static double cardx, cardy, cardw, cardh, z;   /* the card, and what multiplies its contents */
 static double vw, vh, barw;             /* the card in its contents' own units; the sidebar */
+static double abouth;                   /* the explanation's section, 0 for none */
+static int aboutlines, abouttitle;      /* its lines of text, and whether the name fits above */
 static int sized;
 static DvWl *wl;
 static DvWsurface *wsurf;
@@ -100,7 +104,8 @@ static int armed, armx = -1, army;
 static DvRect smaller, larger, closebox;
 
 static DvTheme theme;
-static double dim[3], heading[3], line[3], chosen[3], onchosen[3], cap[3], capline[3], oncap[3], side[3], fg[3];
+static double dim[3], heading[3], line[3], chosen[3], onchosen[3], cap[3], capline[3], oncap[3], side[3], fg[3],
+	onside[3], abouthead[3];
 
 /* ----------------------------------------------------------------- colours */
 
@@ -156,6 +161,8 @@ colours(void)
 	readable(mid, theme.bg, dimcontrast, dim);
 	blend(theme.bg, fg, 0.05, side);
 	readable(dim, side, dimcontrast, dim);
+	readable(fg, side, textcontrast, onside);
+	readable(theme.accent, side, dimcontrast, abouthead);
 	readable(theme.accent, theme.bg, dimcontrast, heading);
 	readable(theme.accent, theme.bg, linecontrast, line);
 	blend(theme.bg, theme.accent, 0.22, chosen);
@@ -228,17 +235,17 @@ readlist(const char *path)
 		int c, set = -1;
 
 		buf[strcspn(buf, "\n")] = '\0';
-		p = g_strsplit(buf, "\t", 6);
+		p = g_strsplit(buf, "\t", 7);
 		if (g_strv_length(p) < 3) {
 			g_strfreev(p);
 			continue;
 		}
 		c = category(p[3] && *p[3] ? p[3] : "Shortcuts");
-		if (p[3] && p[4] && p[5]) {
-			for (set = 0; set < nsets && strcmp(sets[set].label, p[4]); set++);
+		if (g_strv_length(p) == 7) {
+			for (set = 0; set < nsets && strcmp(sets[set].label, p[5]); set++);
 			if (set == nsets) {
 				sets = need(realloc(sets, (nsets + 1) * sizeof *sets));
-				sets[nsets++] = (Set){ need(strdup(p[4])), need(strdup(p[5])), c, 0 };
+				sets[nsets++] = (Set){ need(strdup(p[5])), need(strdup(p[6])), need(strdup(p[4])), c, 0 };
 			}
 		}
 		/* the same thing by other keys */
@@ -254,6 +261,7 @@ readlist(const char *path)
 			r->label = need(strdup(p[0]));
 			r->flabel = g_utf8_casefold(p[0], -1);
 			r->req = need(strdup(p[2]));
+			r->about = need(strdup(p[3] && p[4] ? p[4] : ""));
 			r->words = g_string_new(fc);
 			r->cat = c;
 			r->set = set;
@@ -411,16 +419,66 @@ labelof(const Line *l)
 	return l->kind == Heading ? cats[l->i] : l->kind == Numbered ? sets[l->i].label : rows[l->i].label;
 }
 
+static const char *
+aboutof(const Line *l)
+{
+	return l->kind == Numbered ? sets[l->i].about : l->kind == Shortcut ? rows[l->i].about : "";
+}
+
 static double
 bodyh(void)
 {
 	return vh - headerh - footerh;
 }
 
+/* The shortcuts' part of it, over what's said of the one chosen. */
+static double
+listh(void)
+{
+	return bodyh() - abouth;
+}
+
+static PangoLayout *
+abouttext(cairo_t *cr, const char *text)
+{
+	PangoLayout *l = dv_text(cr, font, text, aboutsize, PANGO_WEIGHT_NORMAL);
+
+	pango_layout_set_width(l, (int)((listw() - 2 * 14) * PANGO_SCALE));
+	pango_layout_set_wrap(l, PANGO_WRAP_WORD_CHAR);
+	return l;
+}
+
+/* The section is as high as the longest text needs, so the list stays put as
+ * the choice moves. Where that takes too much of a small card (at a large text
+ * size) the name, which the list has too, goes first, and then lines do. */
+static void
+sizeabout(void)
+{
+	double lineh = dv_textheight(measure, font, aboutsize), titleh = dv_textheight(measure, font, labelsize) + 4;
+	double room = bodyh() * aboutmost - 2 * aboutpad;
+	int i, most = 0;
+
+	for (i = 0; i < nrows; i++) {
+		PangoLayout *l;
+
+		if (!*rows[i].about)
+			continue;
+		l = abouttext(measure, rows[i].about);
+		if (pango_layout_get_line_count(l) > most)
+			most = pango_layout_get_line_count(l);
+		g_object_unref(l);
+	}
+	abouttitle = room >= titleh + most * lineh;
+	aboutlines = (int)fmin(most, floor((room - (abouttitle ? titleh : 0)) / lineh));
+	if (aboutlines < 1)
+		aboutlines = abouttitle = 0;
+	abouth = aboutlines ? ceil(2 * aboutpad + (abouttitle ? titleh : 0) + aboutlines * lineh) : 0;
+}
+
 static void
 clamp(void)
 {
-	double most = fmax(0, contenth - bodyh()), all = (ncats + 1) * cath + 16;
+	double most = fmax(0, contenth - listh()), all = (ncats + 1) * cath + 16;
 
 	scroll = fmin(fmax(scroll, 0), most);
 	catscroll = fmin(fmax(catscroll, 0), fmax(0, all - bodyh()));
@@ -532,8 +590,8 @@ show(void)
 		bottom = top + lines[sel].h + 8;
 		if (sel && lines[sel - 1].kind == Heading)
 			top = lines[sel - 1].y;
-		if (bottom > scroll + bodyh())
-			scroll = bottom - bodyh();
+		if (bottom > scroll + listh())
+			scroll = bottom - listh();
 		if (top < scroll)
 			scroll = top;
 	}
@@ -557,6 +615,7 @@ resize(void)
 	vw = cardw / z;
 	vh = cardh / z;
 	barw = vw < narrow ? narrowbarw : sidebarw;
+	sizeabout();
 	sized = 1;
 }
 
@@ -762,7 +821,7 @@ drawline(cairo_t *cr, const Line *l, double x, double y, double w, int on)
 static void
 drawlist(cairo_t *cr)
 {
-	double x = barw + pad - 6, w = listw() + 6, h = bodyh();
+	double x = barw + pad - 6, w = listw() + 6, h = listh();
 	int i;
 
 	cairo_save(cr);
@@ -784,6 +843,39 @@ drawlist(cairo_t *cr)
 		cairo_fill(cr);
 	}
 	cairo_restore(cr);
+}
+
+/* What the shortcut chosen does, under the list. */
+static void
+drawabout(cairo_t *cr)
+{
+	double x = barw + pad + 8, y = vh - footerh - abouth;
+	const Line *l = sel >= 0 ? &lines[sel] : NULL;
+	PangoLayout *t;
+
+	if (!abouth)
+		return;
+	dv_rgba(cr, side, 1);
+	cairo_rectangle(cr, barw, y, vw - barw, abouth);
+	cairo_fill(cr);
+	dv_rgba(cr, cap, 1);
+	cairo_rectangle(cr, barw, y, vw - barw, 1);
+	cairo_fill(cr);
+	if (!l || !*aboutof(l))
+		return;
+	y += aboutpad;
+	if (abouttitle) {
+		dv_rgba(cr, abouthead, 1);
+		dv_label(cr, font, labelof(l), labelsize, PANGO_WEIGHT_BOLD, x, y, listw() - 2 * 14, DV_LEFT);
+		y += dv_textheight(cr, font, labelsize) + 4;
+	}
+	t = abouttext(cr, aboutof(l));
+	pango_layout_set_height(t, -aboutlines);
+	pango_layout_set_ellipsize(t, PANGO_ELLIPSIZE_END);
+	dv_rgba(cr, onside, 1);
+	cairo_move_to(cr, x, y);
+	pango_cairo_show_layout(cr, t);
+	g_object_unref(t);
 }
 
 static void
@@ -852,6 +944,7 @@ draw(void)
 	cairo_scale(cr, z, z);
 	drawcats(cr);
 	drawlist(cr);
+	drawabout(cr);
 	drawheader(cr);
 	drawfooter(cr);
 	dv_rgba(cr, cap, 1);
@@ -921,9 +1014,9 @@ choose(int l)
 		int last = sel;
 
 		for (i = sel; i < nlines && (i == sel || (lines[i].kind == Shortcut && rows[lines[i].i].set == set)); i++)
-			if (lines[i].y + lines[i].h - lines[sel].y < bodyh())
+			if (lines[i].y + lines[i].h - lines[sel].y < listh())
 				last = i;
-		scroll = fmax(scroll, lines[last].y + lines[last].h + 8 - bodyh());
+		scroll = fmax(scroll, lines[last].y + lines[last].h + 8 - listh());
 	}
 	show();
 }
@@ -976,7 +1069,7 @@ retyped(void)
 static void
 keyact(KeySym ks, const char *buf, int n, unsigned int state)
 {
-	int page = (int)(bodyh() / (rowh + 4)) - 1;
+	int page = (int)(listh() / (rowh + 4)) - 1;
 
 	if (page < 1)
 		page = 1;
@@ -1042,7 +1135,7 @@ lineat(double x, double y)
 {
 	int i;
 
-	if (x < barw || x >= vw - 14 || y < headerh || y >= vh - footerh)
+	if (x < barw || x >= vw - 14 || y < headerh || y >= vh - footerh - abouth)
 		return -1;
 	y += scroll - headerh;
 	for (i = 0; i < nlines; i++)
