@@ -2003,10 +2003,10 @@ readwall(void)
 static cairo_surface_t *
 soften(cairo_surface_t *from, double share, double vivid, double *shrink)
 {
-	double sigma = dv_blurwidth(blur) / share, lum, c;
+	double sigma = dv_blurwidth(blur) / share;
 	cairo_surface_t *to;
-	int w, h, x, y, i, stride;
-	unsigned char *p;
+	int w, h, x, y, i, stride, lum, c, much = (int)lround(256 * vivid); /* in 256ths */
+	unsigned char *p, *data;
 	cairo_t *cr;
 
 	/* three passes of radius 2 are 2.45 pixels wide, of radius 1 1.41 */
@@ -2023,15 +2023,16 @@ soften(cairo_surface_t *from, double share, double vivid, double *shrink)
 	cairo_destroy(cr);
 	cairo_surface_flush(to);
 	stride = cairo_image_surface_get_stride(to);
+	data = cairo_image_surface_get_data(to);
 	for (i = 0; i < 3; i++)
-		dv_boxblur(cairo_image_surface_get_data(to), w, h, stride, sigma < 2 ? 1 : 2);
+		dv_boxblur(data, w, h, stride, sigma < 2 ? 1 : 2);
 	for (y = 0; y < h; y++)
 		for (x = 0; x < w; x++) {
-			p = cairo_image_surface_get_data(to) + y * stride + 4 * x;
-			lum = 0.0722 * p[0] + 0.7152 * p[1] + 0.2126 * p[2];
+			p = data + y * stride + 4 * x;
+			lum = (19 * p[0] + 183 * p[1] + 54 * p[2]) * (256 - much);
 			for (i = 0; i < 3; i++) {
-				c = lum + (p[i] - lum) * vivid;
-				p[i] = c < 0 ? 0 : c > 255 ? 255 : (unsigned char)lround(c);
+				c = (lum + 256 * much * p[i] + (1 << 15)) >> 16;
+				p[i] = c < 0 ? 0 : c > 255 ? 255 : c;
 			}
 		}
 	cairo_surface_mark_dirty(to);
@@ -2326,8 +2327,9 @@ lookbehind(void)
 		return due;
 	lastshot = now();
 
-	/* halved until two of the small picture's pixels are the blur's width */
-	while (n < (int)LENGTH(steps) - 1 && sigma / (2 << n) >= 2.45)
+	/* halved, by the server, while the blur is still a pixel and a half of the
+	 * small picture's wide: what is left to do here is little */
+	while (n < (int)LENGTH(steps) - 1 && sigma / (2 << n) >= 1.5)
 		n++;
 	reach = (int)ceil(1.5 * sigma);
 	x = MAX(0, (int)floor(box[0] * xk) - reach), y = MAX(0, (int)floor(box[1] * xk) - reach);

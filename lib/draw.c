@@ -164,29 +164,51 @@ void
 dv_boxblur(unsigned char *data, int w, int h, int stride, int r)
 {
 	unsigned char *tmp = malloc((size_t)stride * h);
-	int x, y, i, c, n, sum[4];
+	int *sums = malloc((size_t)w * 4 * sizeof *sums);
+	int x, y, i, c, n = 2 * r + 1, sum[4];
+	/* a sum over n, without dividing: exact while 255 n squared is under
+	 * 2 to the 20th */
+	const int by = n < 64 ? (1 << 20) / n + 1 : 0;
 
-	if (!tmp)
+	if (!tmp || !sums) {
+		free(tmp);
+		free(sums);
 		return;
-	for (y = 0; y < h; y++)
-		for (x = 0; x < w; x++) {
-			sum[0] = sum[1] = sum[2] = sum[3] = n = 0;
-			for (i = x - r; i <= x + r; i++, n++)
-				for (c = 0; c < 4; c++)
-					sum[c] += data[y * stride + (i < 0 ? 0 : i >= w ? w - 1 : i) * 4 + c];
+	}
+	/* a running sum: each step adds the pixel it reaches and drops the one it
+	 * leaves, the edge's standing for those past it */
+	for (y = 0; y < h; y++) {
+		const unsigned char *from = data + (size_t)y * stride, *in, *out;
+		unsigned char *to = tmp + (size_t)y * stride;
+
+		sum[0] = sum[1] = sum[2] = sum[3] = 0;
+		for (i = -r; i <= r; i++)
 			for (c = 0; c < 4; c++)
-				tmp[y * stride + x * 4 + c] = sum[c] / n;
-		}
-	for (y = 0; y < h; y++)
+				sum[c] += from[(i < 0 ? 0 : i >= w ? w - 1 : i) * 4 + c];
 		for (x = 0; x < w; x++) {
-			sum[0] = sum[1] = sum[2] = sum[3] = n = 0;
-			for (i = y - r; i <= y + r; i++, n++)
-				for (c = 0; c < 4; c++)
-					sum[c] += tmp[(i < 0 ? 0 : i >= h ? h - 1 : i) * stride + x * 4 + c];
-			for (c = 0; c < 4; c++)
-				data[y * stride + x * 4 + c] = sum[c] / n;
+			in = from + (x + r + 1 >= w ? w - 1 : x + r + 1) * 4;
+			out = from + (x - r < 0 ? 0 : x - r) * 4;
+			for (c = 0; c < 4; c++) {
+				to[x * 4 + c] = by ? sum[c] * by >> 20 : sum[c] / n;
+				sum[c] += in[c] - out[c];
+			}
 		}
+	}
+	for (x = 0; x < 4 * w; x++)
+		for (sums[x] = 0, i = -r; i <= r; i++)
+			sums[x] += tmp[(size_t)(i < 0 ? 0 : i >= h ? h - 1 : i) * stride + x];
+	for (y = 0; y < h; y++) {
+		const unsigned char *in = tmp + (size_t)(y + r + 1 >= h ? h - 1 : y + r + 1) * stride;
+		const unsigned char *out = tmp + (size_t)(y - r < 0 ? 0 : y - r) * stride;
+		unsigned char *to = data + (size_t)y * stride;
+
+		for (x = 0; x < 4 * w; x++) {
+			to[x] = by ? sums[x] * by >> 20 : sums[x] / n;
+			sums[x] += in[x] - out[x];
+		}
+	}
 	free(tmp);
+	free(sums);
 }
 
 double
