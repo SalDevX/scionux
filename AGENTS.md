@@ -24,7 +24,7 @@ are.
   there, not into both.
 - One folder a program: `bar/`, `dock/`, `menu/`, `keys/`, `notify/`, `lock/`,
   `osd/`, `mission/`, `media/`, and the panels `audio/`, `network/`,
-  `bluetooth/`, `power/`, `display/`, `calendar/`, `elsewhen/`, `agents/`,
+  `bluetooth/`, `power/`, `display/`, `calendar/`, `elsewhen/`, `appmenu/`, `agents/`,
   `colab/`; `shot/` takes screenshots, `clip/` puts a file on X's clipboard.
   Each has `sxn-<name>.c`, a `config.h` with its sizes, and often
   a `demo.c`. `moon/` is an app in C++ on the same library.

@@ -119,6 +119,15 @@ dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESK
 # PhotoCraft): one left from the other session gives those the wrong display.
 systemctl --user try-restart flatpak-session-helper.service 2>/dev/null
 
+# The focused app's menu is in the bar (appmenu/): GTK 3 apps hand theirs over
+# through appmenu-gtk-module, where it's installed, and then draw no menu bar
+# of their own. UBUNTU_MENUPROXY=0 before a command keeps an app's own.
+if [[ -x $root/appmenu/sxn-appmenu && -e /usr/lib/gtk-3.0/modules/libappmenu-gtk-module.so ]]; then
+  [[ :${GTK_MODULES:-}: == *:appmenu-gtk-module:* ]] \
+    || export GTK_MODULES=${GTK_MODULES:+$GTK_MODULES:}appmenu-gtk-module
+  export UBUNTU_MENUPROXY=1
+fi
+
 sxn-theme restore
 sxn-background restore
 # How many workspaces there are, as Mission Control's "+" and ✕ last left it:
@@ -172,6 +181,8 @@ if [[ -x $root/polkit/sxn-polkit ]]; then
 else
   start /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1
 fi
+# What apps announce their menus to; they look for it as they start.
+[[ -x $root/appmenu/sxn-appmenu ]] && start "$root/appmenu/sxn-appmenu" daemon
 start sxn-dwm-bar               # the top bar
 start sxn-dock                  # the dock
 start sxn-fileshow start        # folders other apps open, and "show in folder": Folio

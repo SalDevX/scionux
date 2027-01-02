@@ -69,6 +69,10 @@ static const int medialabelms = 25;
 static const char *mediaplay  = "\U000f040a";
 static const char *mediapause = "\U000f03e4";
 
+/* The focused window's app, by name, after the workspaces (dwm only so far):
+ * a click opens its menu (appmenu/sxn-appmenu). Cut at appnamew. */
+static int appnamew = 160;
+
 /* The tray: icons stay tucked behind a chevron until the pointer comes to it,
  * 0 shows them all the time. */
 static const int traydrawer  = 1;

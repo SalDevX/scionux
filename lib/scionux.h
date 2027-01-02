@@ -283,6 +283,13 @@ int dv_iconmono(cairo_surface_t *s);
  * one, so a two-colour logo still reads. One colour becomes the accent. */
 void dv_icontheme(cairo_surface_t *s, const DvTheme *t);
 
+/* ------------------------------------------------------------------- app.c */
+
+/* The name of the app a window belongs to, by its WM_CLASS (either part may
+ * be NULL): its desktop file's, in the user's language, else the class with
+ * a capital. Reads every desktop file the first time. Needs gio-unix-2.0. */
+void dv_appname(const char *instance, const char *class_, char *out, size_t size);
+
 /* ----------------------------------------------------------------- image.c */
 
 /* A JPEG, WebP or PNG file, by its first bytes; a JPEG at the smallest of

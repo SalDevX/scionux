@@ -97,7 +97,7 @@ static const char *atomnames[AtomLast] = {
 
 /* _SXN_BAR_STATE, as dwm's config.h writes it */
 enum { BarOn, BarOccupied, BarUrgent, BarView, BarFullscreen, BarLast };
-enum { RegMenu, RegTag, RegModule, RegClock, RegTray, RegMedia, RegTrayItem };
+enum { RegMenu, RegTag, RegModule, RegClock, RegTray, RegMedia, RegTrayItem, RegApp };
 
 typedef struct { const char *name; char glyph[64]; char label[128]; int urgent; } Module;
 typedef struct { int x0, x1, kind, arg; } Hit;
@@ -117,6 +117,7 @@ static long state[BarLast] = { 1, 0, 0, 1, 0 };
 static int ntags = 9, mapped = -1, nshown = 5;
 static char layout[16];
 static int altclock;
+static char appname[128];    /* the focused window's app; empty without one */
 static char clocktext[128];
 
 static Module modules[LENGTH(centermodules) + LENGTH(rightmodules) + MAXPLUGINS];
@@ -295,6 +296,37 @@ readstate(void)
 		XFree(s);
 	}
 	needdraw = 1;
+}
+
+/* The focused window's app. Looked up again only when it's another app's. */
+static void
+readapp(void)
+{
+	static char lastclass[256];
+	char key[256], name[sizeof appname] = "";
+	XClassHint ch = { 0 };
+	unsigned long n;
+	Window *w;
+
+	if ((w = (Window *)getprop(root, atom[NetActiveWindow], XA_WINDOW, &n))) {
+		if (n && *w && XGetClassHint(dpy, *w, &ch)) {
+			snprintf(key, sizeof key, "%s\n%s", ch.res_name ? ch.res_name : "", ch.res_class ? ch.res_class : "");
+			if (strcmp(key, lastclass) || !*appname)
+				dv_appname(ch.res_name, ch.res_class, name, sizeof name);
+			else
+				snprintf(name, sizeof name, "%s", appname);
+			snprintf(lastclass, sizeof lastclass, "%s", key);
+			if (ch.res_name)
+				XFree(ch.res_name);
+			if (ch.res_class)
+				XFree(ch.res_class);
+		}
+		XFree(w);
+	}
+	if (strcmp(name, appname)) {
+		snprintf(appname, sizeof appname, "%s", name);
+		needdraw = 1;
+	}
 }
 
 static void
@@ -920,7 +952,7 @@ loadplugins(void)
 			ok = strcmp(e->d_name, centermodules[i]) != 0;
 		for (i = 0; ok && i < LENGTH(rightmodules); i++)
 			ok = strcmp(e->d_name, rightmodules[i]) != 0;
-		ok = ok && strcmp(e->d_name, "menu") && strcmp(e->d_name, "clock") && strcmp(e->d_name, "bar");
+		ok = ok && strcmp(e->d_name, "menu") && strcmp(e->d_name, "clock") && strcmp(e->d_name, "appmenu") && strcmp(e->d_name, "bar");
 		snprintf(path, sizeof path, "%s/%s/status", dir, e->d_name);
 		if (ok && access(path, X_OK) == 0)
 			snprintf(pluginnames[nplugins++], sizeof pluginnames[0], "%s", e->d_name);
@@ -1415,7 +1447,7 @@ draw(void)
 	cairo_t *cr = cairo_create(surface);
 	char num[16];
 	const char *glyph;
-	int x, w, i, n, cw;
+	int x, w, i, n, cw, left;
 	unsigned int j;
 	Module *m;
 
@@ -1445,6 +1477,8 @@ draw(void)
 		addregion(x, x + tagslot + tagspacing, RegTag, i);
 		x += tagslot + tagspacing;
 	}
+
+	left = x + 8;
 
 	/* Middle: the clock in the centre, the toggles that are on before it. */
 	cw = measure(cr, clocktext, textfont);
@@ -1499,6 +1533,23 @@ draw(void)
 		if (mediaclipw)
 			drawlabel(cr, scrolloffset());
 		addregion(x, x + w, RegMedia, 0);
+	}
+
+	/* The focused app's name, in what's left of the room before those. */
+	if (*appname && (w = MIN(appnamew, x - left - 12)) >= 24) {
+		int tw, th;
+		PangoLayout *l = textlayout(cr, appname, textfont, &tw, &th);
+
+		if (tw > w) {
+			pango_layout_set_width(l, w * PANGO_SCALE);
+			pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
+			tw = w;
+		}
+		cairo_set_source_rgba(cr, ink[0], ink[1], ink[2], 1);
+		cairo_move_to(cr, left, (barheight - th) / 2.0);
+		pango_cairo_show_layout(cr, l);
+		g_object_unref(l);
+		addregion(left - 6, left + tw + 6, RegApp, 0);
 	}
 
 	/* Right, from the edge in: the modules, then the tray. */
@@ -1652,6 +1703,9 @@ click(int x, unsigned int button)
 	case RegMedia:
 		action("media", button, (r->x0 + r->x1) / 2);
 		break;
+	case RegApp: /* the menu's left side goes at the button's */
+		action("appmenu", button, r->x0);
+		break;
 	case RegTray:
 		if (traydrawer)
 			settrayopen(1);
@@ -1801,8 +1855,10 @@ handle(XEvent *ev)
 				|| ev->xproperty.atom == atom[NetNumberOfDesktops] || ev->xproperty.atom == atom[SxnWorkspaces]) {
 				readstate();
 				place();
-			} else if (ev->xproperty.atom == atom[NetActiveWindow] && mapped > 0) {
-				XRaiseWindow(dpy, barwin); /* above a floating window that came forward */
+			} else if (ev->xproperty.atom == atom[NetActiveWindow]) {
+				readapp();
+				if (mapped > 0)
+					XRaiseWindow(dpy, barwin); /* above a floating window that came forward */
 			} else if (ev->xproperty.atom == atom[SxnTheme]) {
 				loadcolors();
 			} else if (ev->xproperty.atom == atom[SxnMedia]) {
@@ -1890,6 +1946,7 @@ setup(void)
 	loadcolors();
 	textsizechanged(); /* set while no bar ran: start again at it */
 	readstate();
+	readapp();
 	readmedia();
 	setuptray();
 	place();
@@ -2201,7 +2258,7 @@ static void
 scalesizes(void)
 {
 	int *px[] = { &barheight, &sidemargin, &textsize, &glyphsize, &iconslot,
-		&tagslot, &tagspacing, &medialabelw, &trayicon };
+		&tagslot, &tagspacing, &medialabelw, &appnamew, &trayicon };
 	unsigned int i;
 
 	for (i = 0; i < sizeof px / sizeof *px; i++)

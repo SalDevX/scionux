@@ -1,6 +1,6 @@
 # libscionux: linked statically into each of the session's programs.
 
-PKGS    = x11 xext xinerama cairo cairo-xlib pangocairo librsvg-2.0 libjpeg libwebp wayland-client xkbcommon
+PKGS    = x11 xext xinerama cairo cairo-xlib pangocairo gio-unix-2.0 librsvg-2.0 libjpeg libwebp wayland-client xkbcommon
 CFLAGS  ?= -O2
 CFLAGS  += -std=c99 -D_DEFAULT_SOURCE -Wall -Wextra -Wno-unused-parameter $(shell pkg-config --cflags $(PKGS)) -I.
 
@@ -11,7 +11,7 @@ PROTO   = wlr-layer-shell-unstable-v1 xdg-shell cursor-shape-v1 tablet-unstable-
 PROTOH  = $(PROTO:%=%-client-protocol.h)
 PROTOO  = $(PROTO:%=%-protocol.o)
 
-OBJ = theme.o color.o draw.o x11.o icons.o widgets.o image.o wallpaper.o media.o models.o moon.o astro.o run.o wl.o $(PROTOO)
+OBJ = theme.o app.o color.o draw.o x11.o icons.o widgets.o image.o wallpaper.o media.o models.o moon.o astro.o run.o wl.o $(PROTOO)
 
 libscionux.a: $(OBJ)
 	$(AR) rcs $@ $(OBJ)
