@@ -2,6 +2,11 @@
 
 Decisions and milestones, newest first, with the reason when it isn't obvious. Add an entry when something lands or a direction changes.
 
+## 2027-01-02
+
+- **Switching layouts and workspaces no longer floods dwm** (the user: "graphical glitces when I open many windows and switching betwin layouts and workspaces"). After every window event dwm read three properties of every window again and restacked the 12 handles round each floating one, and each of those moves was an event too. `ewmhevent()` now does that once a burst, when no event is left waiting. Ten windows, three of them floating, going from scrolling to floating: 226,000 property reads and four seconds of backlog before, 121 reads and none to speak of now.
+  - Checked on hidden X screens, one monitor and two, against the dwm from before: held keys, drags, title bars, pop-outs, scrolling, and every window in the same place at each step. Not tried: the real desktop, picom, and whether the glitches seen were this.
+
 ## 2026-12-31
 
 - **The resize arrow no longer stays on the bar** (the user: moving from a window's edge onto the bar, "the resize pointer hangs"). In the gap between tiled windows dwm gives the root window the arrow, and a window without a pointer of its own shows the root's; nothing put it back on the way out. dwm does now, as the pointer leaves the root (`rootcursor()`), and the bar has its own.

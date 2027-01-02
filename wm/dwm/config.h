@@ -2650,16 +2650,12 @@ setuphooks(void)
 	handler[EnterNotify] = titleenter;
 	handler[Expose] = titleexpose;
 	handler[LeaveNotify] = titleleave;
-	/* Every event that can add, drop or move a window, or change the tags in
-	 * view, is followed by ewmhevent()'s update; see below. Property changes
-	 * mark windows urgent, the first Expose is dwm's bar appearing at start,
-	 * and ConfigureNotify brings new bars when monitors change. */
-	static const int changes[] = { KeyPress, ButtonPress, MapRequest, UnmapNotify,
-		DestroyNotify, ClientMessage, PropertyNotify, Expose, ConfigureNotify, ConfigureRequest };
-	unsigned int i;
-	for (i = 0; i < LENGTH(changes); i++) {
-		ewmhnext[changes[i]] = handler[changes[i]];
-		handler[changes[i]] = ewmhevent;
+	/* Every event goes through ewmhevent(), those dwm has no handler for too:
+	 * its update waits for the last of a burst, whatever that one is. */
+	int i;
+	for (i = KeyPress; i < LASTEvent; i++) {
+		ewmhnext[i] = handler[i];
+		handler[i] = ewmhevent;
 	}
 }
 
@@ -4303,31 +4299,69 @@ syncbar(void)
 	}
 }
 
+/* The events that can add, drop or move a window, or change the tags in view.
+ * Property changes mark windows urgent, the first Expose is dwm's bar
+ * appearing at start, and ConfigureNotify brings new bars when monitors
+ * change. */
+static int
+changesthings(int type)
+{
+	switch (type) {
+	case KeyPress:
+	case ButtonPress:
+	case MapRequest:
+	case UnmapNotify:
+	case DestroyNotify:
+	case ClientMessage:
+	case PropertyNotify:
+	case Expose:
+	case ConfigureNotify:
+	case ConfigureRequest:
+		return 1;
+	}
+	return 0;
+}
+
+/* The update after them (the properties, the bar, the title bars and handles)
+ * runs once a burst, when no event is left waiting. Laying out n windows
+ * brings n events or more, the update reads every window's properties and
+ * restacks each floating one's handles, and each of those moves is an event
+ * too: run after every event, ten windows took 226,000 reads and four seconds
+ * to change layout. */
 static void
 ewmhevent(XEvent *e)
 {
+	static int due, restackdue;
 	Client *hc, *c;
+	int type = e->type;
+	/* the handles' and title bars' own moves, which the update made */
+	int own = type == ConfigureNotify && (handleof(e->xconfigure.window, &hc) ||
+	    titleindex(e->xconfigure.window) >= 0);
 
-	if (ewmhnext[e->type])
-		ewmhnext[e->type](e);
-	synctaglayout();
-	/* The scrolling layout: focus moved by anything but the pointer, or a
-	 * click on a window not whole in view, brings its column in. */
-	if (e->type == ButtonPress && e->xbutton.button <= Button3 && (c = wintoclient(e->xbutton.window))
-	    && c == selmon->sel && isscroll(c->mon) && !c->isfloating
-	    && (c->x < c->mon->wx || c->x + WIDTH(c) > c->mon->wx + c->mon->ww))
-		revealed(c->mon) = 0;
-	if (isscroll(selmon) && (c = selmon->sel) && !c->isfloating && ISVISIBLE(c) && c->win != revealed(selmon))
-		arrange(selmon);
-	if (npopped && e->type != PropertyNotify && e->type != Expose)
+	if (ewmhnext[type])
+		ewmhnext[type](e);
+	if (changesthings(type) && !own) {
+		synctaglayout();
+		/* The scrolling layout: focus moved by anything but the pointer, or a
+		 * click on a window not whole in view, brings its column in. */
+		if (type == ButtonPress && e->xbutton.button <= Button3 && (c = wintoclient(e->xbutton.window))
+		    && c == selmon->sel && isscroll(c->mon) && !c->isfloating
+		    && (c->x < c->mon->wx || c->x + WIDTH(c) > c->mon->wx + c->mon->ww))
+			revealed(c->mon) = 0;
+		if (isscroll(selmon) && (c = selmon->sel) && !c->isfloating && ISVISIBLE(c) && c->win != revealed(selmon))
+			arrange(selmon);
+		due = 1;
+		if (type != PropertyNotify && type != Expose)
+			restackdue = 1;
+	}
+	if (!due || XEventsQueued(dpy, QueuedAfterReading))
+		return;
+	if (npopped && restackdue)
 		raisepopped();
 	syncewmh();
 	syncbar();
-	/* the handles' own moves come back as ConfigureNotify: not again */
-	if (e->type == ConfigureNotify && (handleof(e->xconfigure.window, &hc) ||
-	    titleindex(e->xconfigure.window) >= 0))
-		return;
-	synchandles(e->type != PropertyNotify && e->type != Expose);
+	synchandles(restackdue);
+	due = restackdue = 0;
 }
 
 /* Web apps (sxn-webapp's --app windows, whose instance is the site, and
